@@ -23,3 +23,9 @@ macOS and Windows. Game transfer and library management are a later project.
 
 Source code and hardware work will follow the maintainer discussion and focused tests.
 This project is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
+
+## Use of AI
+
+I lead the engineering work on this project and make the design and release decisions. I use
+AI coding assistants to help write and review code, develop tests, and draft documentation.
+I decide what ships and take responsibility for each release.
