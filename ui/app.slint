@@ -54,19 +54,20 @@ export component AppWindow inherits Window {
             ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.preserve-available = false; root.preserve-data = false; root.backup-ready = false; root.confirmation = ""; } }
             Button { text: "Refresh cards"; enabled: !root.busy; clicked => { root.refresh-targets(); } }
         }
-        Text { text: "For your only card, make a verified whole-card backup first. Choose a new .img.xz path on a disk with enough free space:"; wrap: word-wrap; }
+        Text { text: "Optional: back up the whole card before reinstalling. Choose a new .img.xz path on a disk with enough free space:"; wrap: word-wrap; }
         HorizontalBox {
             LineEdit { text <=> root.backup-path; enabled: !root.busy; }
             Button { text: "Back up card"; enabled: !root.busy && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
         }
-        Button { text: "Check for a compatible data-preserving reinstall"; enabled: !root.busy && root.image-ready && root.target-index >= 0 && root.backup-ready; clicked => { root.check-preserve(); } }
-        CheckBox { text: "Keep existing NIBOS-DATA games and saves"; checked <=> root.preserve-data; enabled: !root.busy && root.preserve-available && root.backup-ready; }
-        Text { text: root.preserve-data ? "The system will be replaced; NIBOS-DATA will be kept. Back up your only card first. Power loss may still leave it unbootable." : "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
+        Text { text: root.backup-ready ? "A verified backup was made for this card in this session." : "No backup has been made in this session."; }
+        Button { text: "Check for a compatible data-preserving reinstall"; enabled: !root.busy && root.image-ready && root.target-index >= 0; clicked => { root.check-preserve(); } }
+        CheckBox { text: "Keep existing NIBOS-DATA games and saves"; checked <=> root.preserve-data; enabled: !root.busy && root.preserve-available; }
+        Text { text: root.preserve-data ? "The system will be replaced; NIBOS-DATA will be kept. Back up any data you need. Power loss may still leave the card unbootable." : "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
         Text { text: root.preserve-data ? "Type KEEP to confirm the reinstall:" : "Type ERASE to confirm this fresh install:"; }
         LineEdit { text <=> root.confirmation; enabled: !root.busy; }
         Button {
             text: "Write card and verify read-back";
-            enabled: !root.busy && root.image-ready && root.target-index >= 0 && (root.preserve-data ? (root.preserve-available && root.backup-ready && root.confirmation == "KEEP") : root.confirmation == "ERASE");
+            enabled: !root.busy && root.image-ready && root.target-index >= 0 && (root.preserve-data ? (root.preserve-available && root.confirmation == "KEEP") : root.confirmation == "ERASE");
             clicked => { root.write-card(); }
         }
         ProgressIndicator { progress: root.progress-value; }

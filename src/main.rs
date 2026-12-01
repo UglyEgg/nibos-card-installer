@@ -26,18 +26,11 @@ struct BackupRequest {
     target: target::Target,
 }
 
-struct BackupRecord {
-    target: target::Target,
-    path: PathBuf,
-    raw_sha256: String,
-}
-
 #[derive(Default)]
 struct Selection {
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
     targets: Vec<target::Target>,
-    backup: Option<BackupRecord>,
 }
 
 fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
@@ -110,18 +103,6 @@ fn request_from_selection(
         .targets
         .get(ui.get_target_index() as usize)
         .context("select a card first")?;
-    if mode == write::DataMode::Preserve {
-        let backup = state
-            .backup
-            .as_ref()
-            .context("make a verified whole-card backup first")?;
-        ensure!(
-            backup.target.identity_matches(target)
-                && backup.path.is_file()
-                && !backup.raw_sha256.is_empty(),
-            "backup is missing or belongs to another card"
-        );
-    }
     ensure!(
         image.path.to_string_lossy() == ui.get_image_path().as_str()
             && sums.to_string_lossy() == ui.get_sums_path().as_str(),
@@ -307,7 +288,6 @@ fn run_ui() -> Result<()> {
         ui.set_progress_value(0.0);
         ui.set_status("Authorizing a read-only whole-card backup…".into());
         let weak = weak.clone();
-        let state = state.clone();
         std::thread::spawn(move || {
             let result = (|| {
                 let mut child = Command::new("pkexec")
@@ -335,7 +315,6 @@ fn run_ui() -> Result<()> {
                 let staged = staged?;
                 ensure!(process.status.success(), "{}", String::from_utf8_lossy(&process.stderr).trim());
                 let hash = staged.publish()?;
-                state.lock().unwrap().backup = Some(BackupRecord { target, path: output.clone(), raw_sha256: hash.clone() });
                 Ok::<_, anyhow::Error>((output, hash))
             })();
             let _ = slint::invoke_from_event_loop(move || {
@@ -384,7 +363,7 @@ fn run_ui() -> Result<()> {
                     match result {
                         Ok(()) => {
                             ui.set_preserve_available(true);
-                            ui.set_status("Compatible NIBOS-DATA found. You may choose to keep games and saves after making a backup.".into());
+                            ui.set_status("Compatible NIBOS-DATA found. You may keep games and saves; back up any data you need first.".into());
                         }
                         Err(error) => ui.set_status(format!("Preservation is unavailable: {error:#}").into()),
                     }

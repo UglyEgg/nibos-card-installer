@@ -25,9 +25,11 @@ whole card. Nothing is preselected. A fresh install erases existing games and sa
 card. Type `ERASE` to enable the write button; `pkexec` asks for administrator authorization.
 If the card is absent from the list, unmount its partitions through the desktop file manager
 and refresh; the app refuses mounted or busy cards.
-For a card that already runs nibOS, enter a new backup filename ending in `.img.xz` on a
-different drive with at least the full card capacity plus 1 GiB free. **Back up card** reads
-the whole card, verifies the archive, and publishes it with a JSON manifest only on success.
+For a card that already runs nibOS, a whole-card backup is recommended if it holds anything
+you need. Enter a new backup filename ending in `.img.xz` on a different drive with at least
+the full card capacity plus 1 GiB free. **Back up card** reads the whole card, verifies the
+archive, and publishes it with a JSON manifest only on success. You can skip this step for a
+clean test card whose contents you are willing to lose.
 Then **Check for a compatible data-preserving reinstall** checks the existing GPT partition
 offsets, `nibos-data` identity, and `NIBOS-DATA` exFAT label. If it passes, select **Keep existing
 NIBOS-DATA games and saves** and type `KEEP`. The helper repeats the compatibility check after
@@ -61,8 +63,9 @@ needs a physical-card test before we call it validated.
 
 ## Next work
 
-1. Run the spare-card acceptance matrix, including a boot and recovery run. The current
-   owner's only card is not a substitute for that hardware gate without a verified backup.
+1. Run the hardware acceptance matrix, including a boot and recovery run. A clean test card
+   can exercise preservation with a disposable sentinel file, but a spare card is still needed
+   before recommending the app to others.
 2. Add provisioning and recovery through the backup archive.
 3. Compare a Raspberry Pi Imager custom catalog with the guided flow and perform user tests.
 
