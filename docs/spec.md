@@ -1,8 +1,9 @@
 # Linux card installer: product and engineering specification
 
-Status: proposal, 2026-12-01; discussion in
-[nibOS issue #2](https://github.com/abradburne/nibos/issues/2). No implementation or device
-validation is implied by this document. The first release targets Linux desktops and the
+Status: proposed product contract, 2026-12-01; implementation status is tracked in the
+[README](../README.md). Discussion is in
+[nibOS issue #2](https://github.com/abradburne/nibos/issues/2). No device validation
+is implied by this document. The first release targets Linux desktops and the
 Anbernic RG DS+. This is a community proposal, not an official nibOS release.
 
 ## Decision and purpose

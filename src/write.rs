@@ -1,0 +1,426 @@
+use crate::image::CheckedImage;
+use crate::target::{Target, revalidate};
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::sync::atomic::{AtomicBool, Ordering};
+use xz2::read::XzDecoder;
+
+const CHUNK: usize = 4 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
+const BLKFLSBUF: libc::c_ulong = 0x1261;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Preparing,
+    Writing,
+    Flushing,
+    Verifying,
+    Complete,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparing",
+            Self::Writing => "writing",
+            Self::Flushing => "flushing",
+            Self::Verifying => "verifying",
+            Self::Complete => "complete",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    pub phase: Phase,
+    pub done: u64,
+    pub total: u64,
+}
+
+fn cancelled(flag: &AtomicBool) -> Result<()> {
+    if flag.load(Ordering::Relaxed) {
+        bail!("write cancelled; the card may be incomplete")
+    }
+    Ok(())
+}
+
+fn zero_at<D: Write + Seek>(device: &mut D, offset: u64, size: u64) -> Result<()> {
+    device.seek(SeekFrom::Start(offset))?;
+    let zeros = [0_u8; 1024 * 1024];
+    let mut left = size;
+    while left > 0 {
+        let n = left.min(zeros.len() as u64) as usize;
+        device
+            .write_all(&zeros[..n])
+            .context("clear stale card metadata")?;
+        left -= n as u64;
+    }
+    Ok(())
+}
+
+fn verify_zero_at<D: Read + Seek>(device: &mut D, offset: u64, size: u64) -> Result<()> {
+    device.seek(SeekFrom::Start(offset))?;
+    let mut buffer = [0_u8; 1024 * 1024];
+    let mut left = size;
+    while left > 0 {
+        let n = left.min(buffer.len() as u64) as usize;
+        device
+            .read_exact(&mut buffer[..n])
+            .context("read cleared card metadata")?;
+        ensure!(
+            buffer[..n].iter().all(|byte| *byte == 0),
+            "stale card metadata survived write"
+        );
+        left -= n as u64;
+    }
+    Ok(())
+}
+
+/// The only byte-writing routine. The caller owns a bound, exclusive target handle.
+/// A failed call leaves the destination explicitly incomplete; it cannot roll back bytes.
+pub fn write_to<D: Read + Write + Seek>(
+    device: &mut D,
+    device_size: u64,
+    image: &CheckedImage,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<()> {
+    write_to_with_flush(
+        device,
+        device_size,
+        image,
+        cancel,
+        &mut progress,
+        |device| device.flush().context("flush card writes"),
+    )
+}
+
+fn write_to_with_flush<D: Read + Write + Seek>(
+    device: &mut D,
+    device_size: u64,
+    image: &CheckedImage,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+    flush: impl FnOnce(&mut D) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        device_size >= image.data_start + MIB,
+        "card has no room for its data partition"
+    );
+    ensure!(
+        image.raw_bytes < image.data_start,
+        "image overlaps data partition"
+    );
+    cancelled(cancel)?;
+    progress(Progress {
+        phase: Phase::Preparing,
+        done: 0,
+        total: image.raw_bytes,
+    });
+
+    // The old p6 exFAT header is past the image's end. Clear it so first boot cannot
+    // mistake a fresh installation for a compatible reinstall.
+    zero_at(device, image.data_start, MIB)?;
+    // A stale backup GPT at the physical end conflicts with the image's GPT copy.
+    zero_at(device, device_size - MIB, MIB)?;
+    cancelled(cancel)?;
+
+    device.seek(SeekFrom::Start(0))?;
+    let input = File::open(&image.path).context("reopen verified image")?;
+    let mut decoder = XzDecoder::new(input);
+    let mut buffer = vec![0_u8; CHUNK];
+    let mut raw_hash = Sha256::new();
+    let mut written = 0_u64;
+    loop {
+        cancelled(cancel)?;
+        let n = decoder
+            .read(&mut buffer)
+            .context("decompress image during write")?;
+        if n == 0 {
+            break;
+        }
+        written = written
+            .checked_add(n as u64)
+            .context("image size overflow")?;
+        ensure!(written <= image.raw_bytes, "image grew after review");
+        raw_hash.update(&buffer[..n]);
+        device
+            .write_all(&buffer[..n])
+            .context("write image to card")?;
+        progress(Progress {
+            phase: Phase::Writing,
+            done: written,
+            total: image.raw_bytes,
+        });
+    }
+    ensure!(written == image.raw_bytes, "image shortened after review");
+    ensure!(
+        format!("{:x}", raw_hash.finalize()) == image.raw_sha256,
+        "image changed after review"
+    );
+    progress(Progress {
+        phase: Phase::Flushing,
+        done: written,
+        total: image.raw_bytes,
+    });
+    flush(device)?;
+    cancelled(cancel)?;
+
+    device.seek(SeekFrom::Start(0))?;
+    let mut read_hash = Sha256::new();
+    let mut left = image.raw_bytes;
+    while left > 0 {
+        cancelled(cancel)?;
+        let n = left.min(CHUNK as u64) as usize;
+        device
+            .read_exact(&mut buffer[..n])
+            .context("read card for verification")?;
+        read_hash.update(&buffer[..n]);
+        left -= n as u64;
+        progress(Progress {
+            phase: Phase::Verifying,
+            done: image.raw_bytes - left,
+            total: image.raw_bytes,
+        });
+    }
+    ensure!(
+        format!("{:x}", read_hash.finalize()) == image.raw_sha256,
+        "read-back differs from the image"
+    );
+    verify_zero_at(device, image.data_start, MIB)?;
+    verify_zero_at(device, device_size - MIB, MIB)?;
+    progress(Progress {
+        phase: Phase::Complete,
+        done: image.raw_bytes,
+        total: image.raw_bytes,
+    });
+    Ok(())
+}
+
+fn block_size(file: &File) -> Result<u64> {
+    let mut bytes = 0_u64;
+    // SAFETY: BLKGETSIZE64 writes one u64 to the supplied valid pointer.
+    let rc = unsafe { libc::ioctl(file.as_raw_fd(), BLKGETSIZE64, &mut bytes) };
+    ensure!(rc == 0 && bytes > 0, "cannot read block-device capacity");
+    Ok(bytes)
+}
+
+pub fn write_block(
+    expected: &Target,
+    image: &CheckedImage,
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<()> {
+    ensure!(cfg!(target_os = "linux"), "physical writing is Linux-only");
+    // SAFETY: geteuid has no arguments and reads process credentials.
+    ensure!(
+        unsafe { libc::geteuid() } == 0,
+        "physical writing requires administrator authorization"
+    );
+    let target = revalidate(expected)?;
+    ensure!(
+        target.size >= 15_000_000_000,
+        "a 16 GB or larger microSD card is required"
+    );
+    let mut device = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&target.device_path)
+        .context("open selected card exclusively")?;
+    let meta = device.metadata()?;
+    ensure!(
+        meta.file_type().is_block_device(),
+        "target is not a block device"
+    );
+    let (major, minor) = target
+        .major_minor
+        .split_once(':')
+        .context("invalid disk major:minor")?;
+    let major: u32 = major.parse().context("invalid disk major")?;
+    let minor: u32 = minor.parse().context("invalid disk minor")?;
+    ensure!(
+        libc::major(meta.rdev()) == major && libc::minor(meta.rdev()) == minor,
+        "opened card changed identity"
+    );
+    ensure!(
+        block_size(&device)? == target.size,
+        "opened card changed capacity"
+    );
+    revalidate(&target)?;
+    let result = write_to_with_flush(
+        &mut device,
+        target.size,
+        image,
+        cancel,
+        progress,
+        |device| {
+            device.sync_all().context("sync card")?;
+            // SAFETY: BLKFLSBUF takes no pointer argument; it flushes and invalidates this block device.
+            let rc = unsafe { libc::ioctl(device.as_raw_fd(), BLKFLSBUF) };
+            ensure!(
+                rc == 0,
+                "could not invalidate card cache before verification"
+            );
+            Ok(())
+        },
+    );
+    if result.is_err() {
+        let _ = device.sync_all();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::Edition;
+    use std::io::Cursor;
+    use xz2::write::XzEncoder;
+
+    fn test_image(raw: &[u8], data_start: u64) -> (tempfile::TempDir, CheckedImage) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dslot-test-rg-ds-plus.img.xz");
+        let file = File::create(&path).unwrap();
+        let mut encoder = XzEncoder::new(file, 1);
+        encoder.write_all(raw).unwrap();
+        encoder.finish().unwrap();
+        let image = CheckedImage {
+            path,
+            compressed_sha256: String::new(),
+            raw_sha256: format!("{:x}", Sha256::digest(raw)),
+            raw_bytes: raw.len() as u64,
+            data_start,
+            edition: Edition::DSlot,
+            version: "test".into(),
+        };
+        (dir, image)
+    }
+
+    #[test]
+    fn fresh_write_clears_old_data_and_verifies() {
+        let raw = vec![0x5a; 4096];
+        let (_dir, image) = test_image(&raw, 8192);
+        let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
+        let mut phases = Vec::new();
+        write_to(&mut output, 3 * MIB, &image, &AtomicBool::new(false), |p| {
+            phases.push(p.phase)
+        })
+        .unwrap();
+        assert_eq!(&output.get_ref()[..raw.len()], &raw);
+        assert!(
+            output.get_ref()[8192..8192 + MIB as usize]
+                .iter()
+                .all(|v| *v == 0)
+        );
+        assert_eq!(phases.last(), Some(&Phase::Complete));
+    }
+
+    #[test]
+    fn cancellation_before_write_preserves_destination() {
+        let (_dir, image) = test_image(&[7; 4096], 8192);
+        let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
+        let result = write_to(&mut output, 3 * MIB, &image, &AtomicBool::new(true), |_| {});
+        assert!(result.is_err());
+        assert!(output.get_ref().iter().all(|v| *v == 0x33));
+    }
+
+    #[test]
+    fn too_small_target_is_unchanged() {
+        let (_dir, image) = test_image(&[7; 4096], 8192);
+        let mut output = Cursor::new(vec![0x33; 4096]);
+        assert!(write_to(&mut output, 4096, &image, &AtomicBool::new(false), |_| {}).is_err());
+        assert!(output.get_ref().iter().all(|v| *v == 0x33));
+    }
+
+    #[test]
+    fn disposable_regular_file_write_and_readback() {
+        let (_dir, image) = test_image(&vec![0x7a; 16 * 1024], 32 * 1024);
+        let output = tempfile::tempfile().unwrap();
+        output.set_len(3 * MIB).unwrap();
+        let mut output = output;
+        write_to(
+            &mut output,
+            3 * MIB,
+            &image,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        output.seek(SeekFrom::Start(0)).unwrap();
+        let mut prefix = vec![0; 16 * 1024];
+        output.read_exact(&mut prefix).unwrap();
+        assert!(prefix.iter().all(|byte| *byte == 0x7a));
+        output.seek(SeekFrom::Start(image.data_start)).unwrap();
+        let mut old_data = vec![0xff; MIB as usize];
+        output.read_exact(&mut old_data).unwrap();
+        assert!(old_data.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn readback_mismatch_is_a_failure() {
+        let (_dir, image) = test_image(&[0x5a; 4096], 8192);
+        let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
+        let result = write_to_with_flush(
+            &mut output,
+            3 * MIB,
+            &image,
+            &AtomicBool::new(false),
+            |_| {},
+            |device| {
+                device.get_mut()[0] ^= 0xff;
+                Ok(())
+            },
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("read-back differs")
+        );
+    }
+
+    #[test]
+    fn cancellation_during_write_never_completes() {
+        let (_dir, image) = test_image(&vec![0x5a; CHUNK + 4096], (CHUNK + 8192) as u64);
+        let mut output = Cursor::new(vec![0x33; 8 * MIB as usize]);
+        let cancel = AtomicBool::new(false);
+        let mut complete = false;
+        let result = write_to(&mut output, 8 * MIB, &image, &cancel, |progress| {
+            if progress.phase == Phase::Writing {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            complete |= progress.phase == Phase::Complete;
+        });
+        assert!(result.is_err());
+        assert!(!complete);
+    }
+
+    #[test]
+    fn stale_data_header_readback_is_a_failure() {
+        let (_dir, image) = test_image(&[0x5a; 4096], 8192);
+        let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
+        let result = write_to_with_flush(
+            &mut output,
+            3 * MIB,
+            &image,
+            &AtomicBool::new(false),
+            |_| {},
+            |device| {
+                device.get_mut()[8192] = 1;
+                Ok(())
+            },
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("stale card metadata")
+        );
+    }
+}

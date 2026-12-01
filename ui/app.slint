@@ -1,0 +1,62 @@
+import { VerticalBox, HorizontalBox, Button, LineEdit, ComboBox, ProgressIndicator } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "nibOS card installer";
+    width: 780px;
+    height: 680px;
+    in-out property <string> image-path;
+    in-out property <string> sums-path;
+    in-out property <[string]> targets;
+    in-out property <int> target-index: -1;
+    in-out property <int> edition-index: 0;
+    in-out property <string> image-details: "Choose an official download or a local image and SHA256SUMS file.";
+    in-out property <string> status: "Ready";
+    in-out property <float> progress-value: 0;
+    in-out property <bool> busy: false;
+    in-out property <bool> image-ready: false;
+    in-out property <string> confirmation;
+    callback download-image();
+    callback inspect-image();
+    callback refresh-targets();
+    callback write-card();
+
+    VerticalBox {
+        padding: 24px;
+        spacing: 12px;
+        Text { text: "Make an RG DS+ firmware card"; font-size: 26px; font-weight: 700; }
+        Text { text: "For playing games, choose nibOS + DSlot. Plain nibOS boots to a shell for custom frontends. Both support development."; wrap: word-wrap; }
+        HorizontalBox {
+            spacing: 8px;
+            ComboBox { model: ["nibOS + DSlot (recommended)", "Plain nibOS (advanced)"]; current-index <=> root.edition-index; enabled: !root.busy; }
+            Button { text: "Download current official image"; enabled: !root.busy; clicked => { root.download-image(); } }
+        }
+        Text { text: "Or use a downloaded image and its release SHA256SUMS:"; }
+        HorizontalBox {
+            Text { text: "Image"; width: 75px; }
+            LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; } }
+        }
+        HorizontalBox {
+            Text { text: "Checksums"; width: 75px; }
+            LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; } }
+        }
+        Button { text: "Verify image"; enabled: !root.busy; clicked => { root.inspect-image(); } }
+        Text { text: root.image-details; wrap: word-wrap; }
+        Rectangle { height: 1px; background: #bbbbbb; }
+        Text { text: "Select the whole removable card. No disk is preselected."; font-weight: 700; }
+        HorizontalBox {
+            ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; } }
+            Button { text: "Refresh cards"; enabled: !root.busy; clicked => { root.refresh-targets(); } }
+        }
+        Text { text: "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
+        Text { text: "Type ERASE to confirm this fresh install:"; }
+        LineEdit { text <=> root.confirmation; enabled: !root.busy; }
+        Button {
+            text: "Write card and verify read-back";
+            enabled: !root.busy && root.image-ready && root.target-index >= 0 && root.confirmation == "ERASE";
+            clicked => { root.write-card(); }
+        }
+        ProgressIndicator { progress: root.progress-value; }
+        Text { text: root.status; wrap: word-wrap; }
+        Text { text: "After a verified write, safely eject the card, insert it in TF1, and allow first boot to finish. A failed write may leave the card unbootable."; wrap: word-wrap; }
+    }
+}
