@@ -1,8 +1,8 @@
 # nibOS Card Installer (working name)
 
 A community Rust/Slint desktop installer for the Anbernic RG DS+ firmware card. It is not an
-official nibOS or DSlot release. The Linux prototype has not written or validated
-a physical card.
+official nibOS or DSlot release. Its Linux preservation writer has passed one physical-card
+test; this is still a development prototype.
 
 The app offers the official nibOS image, checks its release checksum and RG DS+ layout, asks
 you to choose a removable whole card, then writes and reads back the image. The DSlot edition,
@@ -45,10 +45,11 @@ To inspect a local image without opening any card:
 cargo run -- --inspect /path/to/dslot-VERSION-rg-ds-plus.img.xz /path/to/SHA256SUMS
 ```
 
-This is a development prototype. The regular-file writer and safety rules have automated
-tests, including a sparse disposable-card preservation test and an exFAT label test, but
-physical-card writing, booting, first-boot data creation, GUI usability, and distribution
-packaging remain unvalidated. Optional `provision.toml` setup, safe eject, and macOS/Windows
+The regular-file writer and safety rules have automated tests, including a sparse
+disposable-card preservation test and an exFAT label test. One physical preservation run is
+documented below. The complete GUI flow, fresh-install mode, plain nibOS edition, backup and
+recovery, cancellation and failure handling on hardware, and distribution packaging remain
+unvalidated. Optional `provision.toml` setup, app-controlled safe eject, and macOS/Windows
 adapters are not implemented. A whole-card backup is the recovery path if a real reinstall fails.
 The backup manifest records both archive and expanded-image SHA-256 values. If recovery is
 needed, verify the archive against that manifest, then write its `.img.xz` through Raspberry Pi
@@ -61,13 +62,28 @@ needs a physical-card test before we call it validated.
 - [Scope decision](docs/decisions/0001-scope.md)
 - [Upstream discussion](https://github.com/abradburne/nibos/issues/2)
 
+## Physical-card evidence
+
+On Fedora 45, the headless helper used by the GUI selected only a 59.5 GiB removable card in
+an MXT USB reader; a separate 6 TB USB disk was excluded. The official RG DS+ DSlot beta 2
+image passed compressed and expanded image checks. The existing nibOS card passed the strict
+preservation probe. A disposable file was written to `NIBOS-DATA`, and the helper replaced
+the system image, flushed it, and read back all 7,265,583,104 written bytes successfully.
+Its preservation checks passed. The owner then booted the card in TF1 and confirmed DSlot
+started. After first boot, the card returned to the reader with partition 6 recreated as
+exFAT `nibos-data`; the file's SHA-256 still matched. No whole-card backup was made because
+this was a clean test install whose contents the owner was willing to lose. The card was
+safely ejected after each reader session. This tested the headless preservation path and
+device boot, not the full graphical workflow or any other card and reader combination.
+
 ## Next work
 
-1. Run the hardware acceptance matrix, including a boot and recovery run. A clean test card
-   can exercise preservation with a disposable sentinel file, but a spare card is still needed
-   before recommending the app to others.
-2. Add provisioning and recovery through the backup archive.
-3. Compare a Raspberry Pi Imager custom catalog with the guided flow and perform user tests.
+1. Add and test optional `provision.toml` setup for Wi-Fi, SSH keys, and other first-boot
+   settings. The current image leaves SSH disabled without a provisioned key.
+2. Walk through the complete GUI, add app-controlled safe eject, and package the Linux app.
+3. Run the remaining hardware matrix, including fresh install, plain nibOS, backup recovery,
+   and failure handling, on a spare card before recommending it to others.
+4. Compare a Raspberry Pi Imager custom catalog with the guided flow and perform user tests.
 
 This project is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
 
