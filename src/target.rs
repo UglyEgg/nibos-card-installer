@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const COLUMNS: &str = "PATH,TYPE,SIZE,RM,RO,TRAN,MOUNTPOINTS,MODEL,SERIAL,MAJ:MIN,DISKSEQ,FSTYPE";
+const COLUMNS: &str = "PATH,TYPE,SIZE,RM,RO,TRAN,MOUNTPOINTS,MODEL,SERIAL,MAJ:MIN,FSTYPE";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
@@ -186,17 +186,54 @@ pub fn discover() -> Result<Vec<Target>> {
     if !cfg!(target_os = "linux") {
         bail!("disk discovery is implemented for Linux only");
     }
-    let output = Command::new("lsblk")
-        .args(["--json", "--bytes", "--tree", "--output", COLUMNS])
-        .output()
-        .context("run lsblk")?;
-    ensure!(
-        output.status.success(),
-        "lsblk failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
     let paths = stable_paths()?;
-    parse(std::str::from_utf8(&output.stdout)?, &paths, true)
+    let mut eligible = Vec::new();
+    for device in paths.keys() {
+        let Some(name) = device.file_name() else {
+            continue;
+        };
+        let sys = Path::new("/sys/class/block").join(name);
+        let Ok(size_sectors) = fs::read_to_string(sys.join("size")) else {
+            continue;
+        };
+        let Ok(sectors) = size_sectors.trim().parse::<u64>() else {
+            continue;
+        };
+        let size = sectors.saturating_mul(512);
+        if !(15_000_000_000..=2_000_000_000_000).contains(&size)
+            || !fs::read_to_string(sys.join("removable")).is_ok_and(|value| value.trim() == "1")
+        {
+            continue;
+        }
+        let Ok(diskseq) = fs::read_to_string(sys.join("diskseq")) else {
+            continue;
+        };
+        let Ok(diskseq) = diskseq.trim().parse::<u64>() else {
+            continue;
+        };
+        let output = Command::new("lsblk")
+            .args(["--json", "--bytes", "--tree", "--output", COLUMNS])
+            .arg(device)
+            .output()
+            .context("run lsblk for removable card")?;
+        ensure!(
+            output.status.success(),
+            "lsblk failed for {}: {}",
+            device.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        let mut root: Value = serde_json::from_slice(&output.stdout).context("parse lsblk JSON")?;
+        let nodes = root
+            .get_mut("blockdevices")
+            .and_then(Value::as_array_mut)
+            .context("lsblk omitted devices")?;
+        for node in nodes {
+            node["diskseq"] = Value::from(diskseq);
+        }
+        eligible.extend(parse(&root.to_string(), &paths, true)?);
+    }
+    eligible.sort_by(|a, b| a.stable_path.cmp(&b.stable_path));
+    Ok(eligible)
 }
 
 pub fn revalidate(expected: &Target) -> Result<Target> {
