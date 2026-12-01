@@ -1,0 +1,7 @@
+/target/
+/out/
+*.img
+*.img.xz
+*.img.zst
+*.part
+*.log
