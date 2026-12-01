@@ -65,7 +65,7 @@ export component AppWindow inherits Window {
         Text { text: root.backup-ready ? "A verified backup was made for this card in this session." : "No backup has been made in this session."; }
         Button { text: "Check for a compatible data-preserving reinstall"; enabled: !root.busy && root.image-ready && root.target-index >= 0; clicked => { root.check-preserve(); } }
         CheckBox { text: "Keep existing NIBOS-DATA games and saves"; checked <=> root.preserve-data; enabled: !root.busy && root.preserve-available; }
-        Text { text: root.preserve-data ? "The system will be replaced; NIBOS-DATA will be kept. Back up any data you need. Power loss may still leave the card unbootable." : "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
+        Text { text: root.preserve-data ? "NIBOS-DATA games and saves stay. The system and state partition are replaced, so saved Wi-Fi networks and SSH keys need setup again below or on the handheld. Back up any data you need." : "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
         Rectangle { height: 1px; background: #bbbbbb; }
         Text { text: "Optional first-boot setup"; font-weight: 700; }
         Text { text: "Settings are written to the NIBOS boot partition and applied at the next boot. Leave every field blank to keep the image defaults."; wrap: word-wrap; }

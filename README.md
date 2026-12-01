@@ -35,6 +35,9 @@ offsets, `nibos-data` identity, and `NIBOS-DATA` exFAT label. If it passes, sele
 NIBOS-DATA games and saves** and type `KEEP`. The helper repeats the compatibility check after
 opening the card. It replaces the system image while keeping the data partition. The app checks
 the preserved partition's first and last MiB afterward; this does not validate every game file.
+The state partition is replaced too. Saved Wi-Fi networks, SSH keys, login password, time zone,
+and data-card choice are not retained by this mode; set them again through provisioning or on
+the handheld. nibOS may restore separate home settings from its data-partition mirror.
 The privileged helper rechecks the image and selected disk before an exclusive open. A failed
 write can leave the card incomplete. After a verified result, eject it through your desktop
 and put it in TF1.
@@ -87,11 +90,24 @@ this was a clean test install whose contents the owner was willing to lose. The 
 safely ejected after each reader session. This tested the headless preservation path and
 device boot, not the full graphical workflow or any other card and reader combination.
 
+A second run used the same preservation path with a dedicated SSH public key. Full image
+readback, `provision.toml` readback, and the data-preservation checks passed. The file on the
+boot partition contained only the intended key. On the handheld, `nibos-provision` reported
+that it applied the file, `sshd.socket` was active, and SSH login with the dedicated key
+succeeded. After a manual mount of p6, the sentinel still matched on the device. The old
+Wi-Fi configuration was gone because p5 was replaced, so Wi-Fi was reconnected on the device.
+This did **not** validate Wi-Fi provisioning through the installer. p6 was recreated and
+labelled correctly but did not mount automatically at `/mnt/roms`: `nibos-mount-cards` exited
+successfully while the partition's sysfs `uevent` lacked the `PARTNAME` field its detector
+uses. This appears to be a separate nibOS mount issue; the manual mount is not a persistent
+fix. The complete GUI write flow remains untested on hardware.
+
 ## Next work
 
-1. Test optional Wi-Fi and SSH provisioning through the GUI and on a disposable card, then
-   extend setup to time zone, login password, and TF1/TF2 data choice.
-2. Walk through the complete GUI, add app-controlled safe eject, and package the Linux app.
+1. Test Wi-Fi provisioning and the complete GUI write flow on hardware, then extend setup to
+   time zone, login password, and TF1/TF2 data choice.
+2. Resolve the separate nibOS p6 automount issue before treating the card as ready for games;
+   add app-controlled safe eject and package the Linux app.
 3. Run the remaining hardware matrix, including fresh install, plain nibOS, backup recovery,
    and failure handling, on a spare card before recommending it to others.
 4. Compare a Raspberry Pi Imager custom catalog with the guided flow and perform user tests.

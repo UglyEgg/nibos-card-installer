@@ -77,7 +77,9 @@ flowchart TD
    disks and ambiguous devices as unavailable with a reason. Refresh on insertion/removal.
 5. **Data choice.** Offer "Erase card data and install" and, only when recognized as compatible,
    "Keep games and saves, then reinstall". Explain that preservation covers NIBOS-DATA,
-   including games and saves, while system files are replaced. Say that a backup is advisable.
+   including games and saves, while the system and state partition are replaced. Explain that
+   saved Wi-Fi networks, SSH keys, password, time zone and data-card choice need setup again.
+   Say that a backup is advisable.
    Fresh install must prevent the old data partition from being reused on first boot; removing
    a partition entry alone is insufficient. Do not describe this as secure erasure.
 6. **Setup.** Optional time zone, Wi-Fi, login password, SSH public keys, and TF1/TF2 data-card
