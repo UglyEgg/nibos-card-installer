@@ -1,5 +1,6 @@
 use crate::compat::{PreserveProof, probe, verify_preserved};
 use crate::image::CheckedImage;
+use crate::provision;
 use crate::target::{Target, revalidate};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -22,12 +23,20 @@ pub enum DataMode {
     Preserve,
 }
 
+#[derive(Clone, Copy)]
+struct WriteOptions<'a> {
+    data_mode: DataMode,
+    provision_text: Option<&'a str>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Preparing,
     Writing,
     Flushing,
     Verifying,
+    Provisioning,
+    VerifyingProvision,
     Complete,
 }
 
@@ -38,6 +47,8 @@ impl Phase {
             Self::Writing => "writing",
             Self::Flushing => "flushing",
             Self::Verifying => "verifying",
+            Self::Provisioning => "provisioning",
+            Self::VerifyingProvision => "verifying provision",
             Self::Complete => "complete",
         }
     }
@@ -114,13 +125,28 @@ pub fn write_to_mode<D: Read + Write + Seek>(
     image: &CheckedImage,
     mode: DataMode,
     cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<()> {
+    write_to_mode_with_provision(device, device_size, image, mode, None, cancel, progress)
+}
+
+pub fn write_to_mode_with_provision<D: Read + Write + Seek>(
+    device: &mut D,
+    device_size: u64,
+    image: &CheckedImage,
+    mode: DataMode,
+    provision_text: Option<&str>,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
     write_to_with_flush(
         device,
         device_size,
         image,
-        mode,
+        WriteOptions {
+            data_mode: mode,
+            provision_text,
+        },
         cancel,
         &mut progress,
         |device| device.flush().context("flush card writes"),
@@ -131,10 +157,10 @@ fn write_to_with_flush<D: Read + Write + Seek>(
     device: &mut D,
     device_size: u64,
     image: &CheckedImage,
-    mode: DataMode,
+    options: WriteOptions<'_>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
-    flush: impl FnOnce(&mut D) -> Result<()>,
+    mut flush: impl FnMut(&mut D) -> Result<()>,
 ) -> Result<()> {
     ensure!(
         device_size >= image.data_start + MIB,
@@ -152,12 +178,12 @@ fn write_to_with_flush<D: Read + Write + Seek>(
     });
 
     // Reject incompatible data before touching the card.
-    let proof = if mode == DataMode::Preserve {
+    let proof = if options.data_mode == DataMode::Preserve {
         Some(probe(device, device_size, image)?)
     } else {
         None
     };
-    if mode == DataMode::Fresh {
+    if options.data_mode == DataMode::Fresh {
         zero_at(device, image.data_start, MIB)?;
         zero_at(device, device_size - MIB, MIB)?;
     } else {
@@ -236,6 +262,20 @@ fn write_to_with_flush<D: Read + Write + Seek>(
         verify_zero_at(device, image.data_start, MIB)?;
         verify_zero_at(device, device_size - MIB, MIB)?;
     }
+    if let Some(text) = options.provision_text {
+        cancelled(cancel)?;
+        progress(Progress {
+            phase: Phase::Provisioning,
+            done: 0,
+            total: 1,
+        });
+        provision::write_and_verify(device, image, text, &mut flush)?;
+        progress(Progress {
+            phase: Phase::VerifyingProvision,
+            done: 1,
+            total: 1,
+        });
+    }
     progress(Progress {
         phase: Phase::Complete,
         done: image.raw_bytes,
@@ -312,6 +352,7 @@ pub fn write_block(
     expected: &Target,
     image: &CheckedImage,
     mode: DataMode,
+    provision_text: Option<&str>,
     cancel: &AtomicBool,
     progress: impl FnMut(Progress),
 ) -> Result<()> {
@@ -320,7 +361,10 @@ pub fn write_block(
         &mut device,
         target.size,
         image,
-        mode,
+        WriteOptions {
+            data_mode: mode,
+            provision_text,
+        },
         cancel,
         progress,
         |device| {
@@ -431,6 +475,45 @@ mod tests {
     }
 
     #[test]
+    fn writer_completes_only_after_provision_readback() {
+        let mut raw = vec![0_u8; 18 * MIB as usize];
+        fatfs::format_volume(
+            Cursor::new(&mut raw[MIB as usize..17 * MIB as usize]),
+            fatfs::FormatVolumeOptions::new(),
+        )
+        .unwrap();
+        let (_dir, mut image) = test_image(&raw, 20 * MIB);
+        image.system_partitions[1] = PartitionSpan {
+            start_lba: MIB / 512,
+            end_lba: 17 * MIB / 512 - 1,
+        };
+        let settings = crate::provision::Settings::from_form(
+            "TestNet",
+            "correct horse",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN5ZmKEUPNxLeq8mi7VYyk9F1oj1bV0G9Ae/s+H7Osnx test",
+        )
+        .unwrap()
+        .unwrap();
+        let text = settings.render().unwrap();
+        let mut destination = Cursor::new(vec![0x33; 24 * MIB as usize]);
+        let mut phases = Vec::new();
+        write_to_mode_with_provision(
+            &mut destination,
+            24 * MIB,
+            &image,
+            DataMode::Fresh,
+            Some(&text),
+            &AtomicBool::new(false),
+            |progress| phases.push(progress.phase),
+        )
+        .unwrap();
+        assert_eq!(phases.last(), Some(&Phase::Complete));
+        assert!(phases.contains(&Phase::Provisioning));
+        assert!(phases.contains(&Phase::VerifyingProvision));
+        assert_eq!(&destination.get_ref()[..MIB as usize], &raw[..MIB as usize]);
+    }
+
+    #[test]
     fn readback_mismatch_is_a_failure() {
         let (_dir, image) = test_image(&[0x5a; 4096], 8192);
         let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
@@ -438,7 +521,10 @@ mod tests {
             &mut output,
             3 * MIB,
             &image,
-            DataMode::Fresh,
+            WriteOptions {
+                data_mode: DataMode::Fresh,
+                provision_text: None,
+            },
             &AtomicBool::new(false),
             |_| {},
             |device| {
@@ -478,7 +564,10 @@ mod tests {
             &mut output,
             3 * MIB,
             &image,
-            DataMode::Fresh,
+            WriteOptions {
+                data_mode: DataMode::Fresh,
+                provision_text: None,
+            },
             &AtomicBool::new(false),
             |_| {},
             |device| {

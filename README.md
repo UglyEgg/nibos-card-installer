@@ -39,6 +39,15 @@ The privileged helper rechecks the image and selected disk before an exclusive o
 write can leave the card incomplete. After a verified result, eject it through your desktop
 and put it in TF1.
 
+Before writing, you can optionally enter a Wi-Fi name and password and paste one SSH **public**
+key line from a `.pub` file. Leave the password empty for an open network; leave all fields
+empty for the image defaults. Wi-Fi passwords must be 8–63 bytes. SSH remains off until a
+public key is provisioned. The installer generates `provision.toml` on the image's `NIBOS`
+boot partition after image readback, flushes it, and reads the file back before reporting
+success. The password is masked in the form, cleared after submission, and sent to the
+privileged helper over stdin rather than a command-line argument. nibOS applies and erases
+the file on the next boot. A rejected file is retained there with an error explanation.
+
 To inspect a local image without opening any card:
 
 ```sh
@@ -49,8 +58,10 @@ The regular-file writer and safety rules have automated tests, including a spars
 disposable-card preservation test and an exFAT label test. One physical preservation run is
 documented below. The complete GUI flow, fresh-install mode, plain nibOS edition, backup and
 recovery, cancellation and failure handling on hardware, and distribution packaging remain
-unvalidated. Optional `provision.toml` setup, app-controlled safe eject, and macOS/Windows
-adapters are not implemented. A whole-card backup is the recovery path if a real reinstall fails.
+unvalidated. The new `provision.toml` writer has passed regular-file and beta 2 boot-partition
+copy tests, but has not been tried on a physical card or through first boot. App-controlled
+safe eject and macOS/Windows adapters are not implemented. A whole-card backup is the recovery
+path if a real reinstall fails.
 The backup manifest records both archive and expanded-image SHA-256 values. If recovery is
 needed, verify the archive against that manifest, then write its `.img.xz` through Raspberry Pi
 Imager's custom-image option to the **same explicitly selected card**. That recovery path also
@@ -78,8 +89,8 @@ device boot, not the full graphical workflow or any other card and reader combin
 
 ## Next work
 
-1. Add and test optional `provision.toml` setup for Wi-Fi, SSH keys, and other first-boot
-   settings. The current image leaves SSH disabled without a provisioned key.
+1. Test optional Wi-Fi and SSH provisioning through the GUI and on a disposable card, then
+   extend setup to time zone, login password, and TF1/TF2 data choice.
 2. Walk through the complete GUI, add app-controlled safe eject, and package the Linux app.
 3. Run the remaining hardware matrix, including fresh install, plain nibOS, backup recovery,
    and failure handling, on a spare card before recommending it to others.

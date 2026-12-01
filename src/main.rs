@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for, inspect};
+use nibos_card_installer::provision;
 use nibos_card_installer::{backup, release, target, write};
 use serde::{Deserialize, Serialize};
 use slint::{ModelRc, SharedString, VecModel};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
@@ -19,6 +20,8 @@ struct WriteRequest {
     raw_sha256: String,
     target: target::Target,
     mode: write::DataMode,
+    #[serde(default)]
+    provision: Option<provision::Settings>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,11 +62,19 @@ fn checked_request(request: &str) -> Result<(WriteRequest, CheckedImage, target:
 
 fn helper(request: &str) -> Result<()> {
     let (request, image, actual) = checked_request(request)?;
+    let provision_text = request.provision.as_ref().map(|p| p.render()).transpose()?;
     let cancel = AtomicBool::new(false);
-    write::write_block(&actual, &image, request.mode, &cancel, |progress| {
-        let event = serde_json::json!({"phase": progress.phase.as_str(), "done": progress.done, "total": progress.total});
-        println!("{event}");
-    })?;
+    write::write_block(
+        &actual,
+        &image,
+        request.mode,
+        provision_text.as_deref(),
+        &cancel,
+        |progress| {
+            let event = serde_json::json!({"phase": progress.phase.as_str(), "done": progress.done, "total": progress.total});
+            println!("{event}");
+        },
+    )?;
     Ok(())
 }
 
@@ -115,6 +126,7 @@ fn request_from_selection(
         raw_sha256: image.raw_sha256.clone(),
         target: target.clone(),
         mode,
+        provision: None,
     })
 }
 
@@ -380,10 +392,19 @@ fn run_ui() -> Result<()> {
         let mode = if ui.get_preserve_data() { write::DataMode::Preserve } else { write::DataMode::Fresh };
         if (mode == write::DataMode::Preserve && (!ui.get_preserve_available() || ui.get_confirmation().as_str() != "KEEP"))
             || (mode == write::DataMode::Fresh && ui.get_confirmation().as_str() != "ERASE") { return; }
-        let request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
+        let mut request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
             Ok(request) => request,
             Err(error) => { ui.set_status(format!("Cannot write: {error:#}").into()); ui.set_image_ready(false); return; }
         };
+        request.provision = match provision::Settings::from_form(
+            ui.get_wifi_ssid().as_str(),
+            ui.get_wifi_password().as_str(),
+            ui.get_ssh_public_key().as_str(),
+        ) {
+            Ok(settings) => settings,
+            Err(error) => { ui.set_status(format!("First-boot settings rejected: {error:#}").into()); return; }
+        };
+        ui.set_wifi_password("".into());
         ui.set_busy(true);
         ui.set_status("Requesting administrator authorization for this card…".into());
         let weak = weak.clone();
@@ -391,8 +412,10 @@ fn run_ui() -> Result<()> {
             let result = (|| {
                 let executable = std::env::current_exe()?;
                 let request_json = serde_json::to_string(&request)?;
-                let mut child = Command::new("pkexec").arg(executable).arg("--write-helper").arg(request_json)
-                    .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("start privileged card writer")?;
+                let mut child = Command::new("pkexec").arg(executable).arg("--write-helper-stdin")
+                    .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+                    .spawn().context("start privileged card writer")?;
+                child.stdin.take().context("writer input unavailable")?.write_all(request_json.as_bytes())?;
                 let stdout = child.stdout.take().context("writer output unavailable")?;
                 for line in BufReader::new(stdout).lines() {
                     let line = line?;
@@ -428,9 +451,13 @@ fn main() -> Result<()> {
     let _program = args.next();
     match args.next().as_deref() {
         None => run_ui(),
-        Some("--write-helper") => {
-            let request = args.next().context("missing write request")?;
+        Some("--write-helper-stdin") => {
             ensure!(args.next().is_none(), "unexpected writer arguments");
+            let mut request = String::new();
+            std::io::stdin()
+                .take(64 * 1024)
+                .read_to_string(&mut request)
+                .context("read write request")?;
             helper(&request)
         }
         Some("--probe-helper") => {
