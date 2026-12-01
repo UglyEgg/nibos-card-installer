@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for, inspect};
-use nibos_card_installer::{release, target, write};
+use nibos_card_installer::{backup, release, target, write};
 use serde::{Deserialize, Serialize};
 use slint::{ModelRc, SharedString, VecModel};
 use std::io::{BufRead, BufReader};
@@ -18,6 +18,18 @@ struct WriteRequest {
     compressed_sha256: String,
     raw_sha256: String,
     target: target::Target,
+    mode: write::DataMode,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BackupRequest {
+    target: target::Target,
+}
+
+struct BackupRecord {
+    target: target::Target,
+    path: PathBuf,
+    raw_sha256: String,
 }
 
 #[derive(Default)]
@@ -25,6 +37,7 @@ struct Selection {
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
     targets: Vec<target::Target>,
+    backup: Option<BackupRecord>,
 }
 
 fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
@@ -32,7 +45,7 @@ fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
     inspect(image_path, &expected)
 }
 
-fn helper(request: &str) -> Result<()> {
+fn checked_request(request: &str) -> Result<(WriteRequest, CheckedImage, target::Target)> {
     let request: WriteRequest = serde_json::from_str(request).context("invalid write request")?;
     let image = checked_local(&request.image_path, &request.sums_path)?;
     ensure!(
@@ -48,12 +61,32 @@ fn helper(request: &str) -> Result<()> {
         actual.identity_matches(&request.target),
         "card changed after review"
     );
+    Ok((request, image, actual))
+}
+
+fn helper(request: &str) -> Result<()> {
+    let (request, image, actual) = checked_request(request)?;
     let cancel = AtomicBool::new(false);
-    write::write_block(&actual, &image, &cancel, |progress| {
+    write::write_block(&actual, &image, request.mode, &cancel, |progress| {
         let event = serde_json::json!({"phase": progress.phase.as_str(), "done": progress.done, "total": progress.total});
         println!("{event}");
     })?;
     Ok(())
+}
+
+fn probe_helper(request: &str) -> Result<()> {
+    let (_, image, actual) = checked_request(request)?;
+    let proof = write::probe_block(&actual, &image)?;
+    println!(
+        "{}",
+        serde_json::json!({"data_start": proof.data_start, "data_end": proof.data_end})
+    );
+    Ok(())
+}
+
+fn backup_helper(request: &str) -> Result<()> {
+    let request: BackupRequest = serde_json::from_str(request).context("invalid backup request")?;
+    write::stream_backup_block(&request.target, std::io::stdout().lock())
 }
 
 fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
@@ -64,6 +97,44 @@ fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
             ui.set_busy(busy);
         }
     });
+}
+
+fn request_from_selection(
+    ui: &AppWindow,
+    state: &Selection,
+    mode: write::DataMode,
+) -> Result<WriteRequest> {
+    let image = state.image.as_ref().context("verify an image first")?;
+    let sums = state.sums.as_ref().context("checksum file is missing")?;
+    let target = state
+        .targets
+        .get(ui.get_target_index() as usize)
+        .context("select a card first")?;
+    if mode == write::DataMode::Preserve {
+        let backup = state
+            .backup
+            .as_ref()
+            .context("make a verified whole-card backup first")?;
+        ensure!(
+            backup.target.identity_matches(target)
+                && backup.path.is_file()
+                && !backup.raw_sha256.is_empty(),
+            "backup is missing or belongs to another card"
+        );
+    }
+    ensure!(
+        image.path.to_string_lossy() == ui.get_image_path().as_str()
+            && sums.to_string_lossy() == ui.get_sums_path().as_str(),
+        "image path changed; verify it again"
+    );
+    Ok(WriteRequest {
+        image_path: image.path.clone(),
+        sums_path: sums.clone(),
+        compressed_sha256: image.compressed_sha256.clone(),
+        raw_sha256: image.raw_sha256.clone(),
+        target: target.clone(),
+        mode,
+    })
 }
 
 fn run_ui() -> Result<()> {
@@ -78,6 +149,9 @@ fn run_ui() -> Result<()> {
         let sums_path = PathBuf::from(ui.get_sums_path().to_string());
         ui.set_busy(true);
         ui.set_image_ready(false);
+        ui.set_preserve_available(false);
+        ui.set_preserve_data(false);
+        ui.set_confirmation("".into());
         ui.set_status("Checking image checksum, decompression, and card layout…".into());
         let state = state.clone();
         let weak = weak.clone();
@@ -123,6 +197,9 @@ fn run_ui() -> Result<()> {
         };
         ui.set_busy(true);
         ui.set_image_ready(false);
+        ui.set_preserve_available(false);
+        ui.set_preserve_data(false);
+        ui.set_confirmation("".into());
         ui.set_status("Finding and downloading the current official release…".into());
         let weak = weak.clone();
         let state = state.clone();
@@ -183,6 +260,8 @@ fn run_ui() -> Result<()> {
         ui.set_busy(true);
         ui.set_target_index(-1);
         ui.set_confirmation("".into());
+        ui.set_preserve_available(false);
+        ui.set_preserve_data(false);
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
         let state = state.clone();
@@ -207,22 +286,125 @@ fn run_ui() -> Result<()> {
     });
 
     let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_backup_card(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let target = {
+            let guard = state.lock().unwrap();
+            guard.targets.get(ui.get_target_index() as usize).cloned()
+        };
+        let Some(target) = target else { ui.set_status("Select a card first.".into()); return };
+        let output = PathBuf::from(ui.get_backup_path().to_string());
+        if let Err(error) = backup::check_destination(&output, target.size) {
+            ui.set_status(format!("Backup destination rejected: {error:#}").into());
+            return;
+        }
+        ui.set_backup_ready(false);
+        ui.set_preserve_available(false);
+        ui.set_preserve_data(false);
+        ui.set_confirmation("".into());
+        ui.set_busy(true);
+        ui.set_progress_value(0.0);
+        ui.set_status("Authorizing a read-only whole-card backup…".into());
+        let weak = weak.clone();
+        let state = state.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let mut child = Command::new("pkexec")
+                    .arg(std::env::current_exe()?)
+                    .arg("--backup-helper")
+                    .arg(serde_json::to_string(&BackupRequest { target: target.clone() })?)
+                    .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+                    .context("start read-only backup helper")?;
+                let stdout = child.stdout.take().context("backup stream unavailable")?;
+                let mut last_report = 0_u64;
+                let staged = backup::stage_from(stdout, target.size, &output, |done, total| {
+                    if done - last_report >= 256 * 1024 * 1024 || done == total {
+                        last_report = done;
+                        let weak = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_progress_value(done as f32 / total as f32);
+                                ui.set_status(format!("Backing up: {:.1} / {:.1} GiB", done as f64 / 1024_f64.powi(3), total as f64 / 1024_f64.powi(3)).into());
+                            }
+                        });
+                    }
+                });
+                if staged.is_err() { let _ = child.kill(); }
+                let process = child.wait_with_output()?;
+                let staged = staged?;
+                ensure!(process.status.success(), "{}", String::from_utf8_lossy(&process.stderr).trim());
+                let hash = staged.publish()?;
+                state.lock().unwrap().backup = Some(BackupRecord { target, path: output.clone(), raw_sha256: hash.clone() });
+                Ok::<_, anyhow::Error>((output, hash))
+            })();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    match result {
+                        Ok((path, hash)) => {
+                            ui.set_backup_ready(true);
+                            ui.set_status(format!("Verified whole-card backup: {} (SHA-256 {}). You can check preservation now.", path.display(), hash).into());
+                        }
+                        Err(error) => ui.set_status(format!("Backup failed: {error:#}. No completed backup was published.").into()),
+                    }
+                    ui.set_busy(false);
+                }
+            });
+        });
+    });
+
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_check_preserve(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_preserve_available(false);
+        ui.set_preserve_data(false);
+        ui.set_confirmation("".into());
+        let request = match request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Preserve) {
+            Ok(request) => request,
+            Err(error) => { ui.set_status(format!("Cannot check card: {error:#}").into()); return; }
+        };
+        ui.set_busy(true);
+        ui.set_status("Authorizing a read-only compatibility check…".into());
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let output = Command::new("pkexec")
+                    .arg(std::env::current_exe()?)
+                    .arg("--probe-helper")
+                    .arg(serde_json::to_string(&request)?)
+                    .output()
+                    .context("run read-only compatibility check")?;
+                ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).context("invalid compatibility result")?;
+                Ok::<_, anyhow::Error>(())
+            })();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    match result {
+                        Ok(()) => {
+                            ui.set_preserve_available(true);
+                            ui.set_status("Compatible NIBOS-DATA found. You may choose to keep games and saves after making a backup.".into());
+                        }
+                        Err(error) => ui.set_status(format!("Preservation is unavailable: {error:#}").into()),
+                    }
+                    ui.set_busy(false);
+                }
+            });
+        });
+    });
+
+    let weak = ui.as_weak();
     let state = selected;
     ui.on_write_card(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_confirmation().as_str() != "ERASE" { return; }
-        let index = ui.get_target_index();
-        let guard = state.lock().unwrap();
-        let Some(image) = guard.image.clone() else { return };
-        let Some(sums) = guard.sums.clone() else { return };
-        let Some(target) = guard.targets.get(index as usize).cloned() else { return };
-        if image.path.to_string_lossy() != ui.get_image_path().as_str() || sums.to_string_lossy() != ui.get_sums_path().as_str() {
-            ui.set_status("Image path changed. Verify it again before writing.".into());
-            ui.set_image_ready(false);
-            return;
-        }
-        drop(guard);
-        let request = WriteRequest { image_path: image.path, sums_path: sums, compressed_sha256: image.compressed_sha256, raw_sha256: image.raw_sha256, target };
+        let mode = if ui.get_preserve_data() { write::DataMode::Preserve } else { write::DataMode::Fresh };
+        if (mode == write::DataMode::Preserve && (!ui.get_preserve_available() || ui.get_confirmation().as_str() != "KEEP"))
+            || (mode == write::DataMode::Fresh && ui.get_confirmation().as_str() != "ERASE") { return; }
+        let request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
+            Ok(request) => request,
+            Err(error) => { ui.set_status(format!("Cannot write: {error:#}").into()); ui.set_image_ready(false); return; }
+        };
         ui.set_busy(true);
         ui.set_status("Requesting administrator authorization for this card…".into());
         let weak = weak.clone();
@@ -252,7 +434,7 @@ fn run_ui() -> Result<()> {
                 Ok::<_, anyhow::Error>(())
             })();
             match result {
-                Ok(()) => set_status(&weak, "Card write and read-back verified. Safely eject it, then insert it in TF1.".into(), false),
+                Ok(()) => set_status(&weak, if mode == write::DataMode::Preserve { "System image verified and NIBOS-DATA edges unchanged. Safely eject, insert in TF1, and check games and saves after first boot." } else { "Card write and read-back verified. Safely eject it, then insert it in TF1." }.into(), false),
                 Err(error) => set_status(&weak, format!("Write failed or was cancelled: {error:#}. If writing started, the card may be incomplete; retry from the beginning."), false),
             }
         });
@@ -271,6 +453,16 @@ fn main() -> Result<()> {
             let request = args.next().context("missing write request")?;
             ensure!(args.next().is_none(), "unexpected writer arguments");
             helper(&request)
+        }
+        Some("--probe-helper") => {
+            let request = args.next().context("missing probe request")?;
+            ensure!(args.next().is_none(), "unexpected probe arguments");
+            probe_helper(&request)
+        }
+        Some("--backup-helper") => {
+            let request = args.next().context("missing backup request")?;
+            ensure!(args.next().is_none(), "unexpected backup arguments");
+            backup_helper(&request)
         }
         Some("--inspect") => {
             let image = PathBuf::from(args.next().context("missing image path")?);

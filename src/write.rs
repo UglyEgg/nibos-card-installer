@@ -1,6 +1,8 @@
+use crate::compat::{PreserveProof, probe, verify_preserved};
 use crate::image::CheckedImage;
 use crate::target::{Target, revalidate};
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -13,6 +15,12 @@ const CHUNK: usize = 4 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
 const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
 const BLKFLSBUF: libc::c_ulong = 0x1261;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataMode {
+    Fresh,
+    Preserve,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -88,12 +96,31 @@ pub fn write_to<D: Read + Write + Seek>(
     device_size: u64,
     image: &CheckedImage,
     cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<()> {
+    write_to_mode(
+        device,
+        device_size,
+        image,
+        DataMode::Fresh,
+        cancel,
+        progress,
+    )
+}
+
+pub fn write_to_mode<D: Read + Write + Seek>(
+    device: &mut D,
+    device_size: u64,
+    image: &CheckedImage,
+    mode: DataMode,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
     write_to_with_flush(
         device,
         device_size,
         image,
+        mode,
         cancel,
         &mut progress,
         |device| device.flush().context("flush card writes"),
@@ -104,6 +131,7 @@ fn write_to_with_flush<D: Read + Write + Seek>(
     device: &mut D,
     device_size: u64,
     image: &CheckedImage,
+    mode: DataMode,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
     flush: impl FnOnce(&mut D) -> Result<()>,
@@ -123,11 +151,20 @@ fn write_to_with_flush<D: Read + Write + Seek>(
         total: image.raw_bytes,
     });
 
-    // The old p6 exFAT header is past the image's end. Clear it so first boot cannot
-    // mistake a fresh installation for a compatible reinstall.
-    zero_at(device, image.data_start, MIB)?;
-    // A stale backup GPT at the physical end conflicts with the image's GPT copy.
-    zero_at(device, device_size - MIB, MIB)?;
+    // Reject incompatible data before touching the card.
+    let proof = if mode == DataMode::Preserve {
+        Some(probe(device, device_size, image)?)
+    } else {
+        None
+    };
+    if mode == DataMode::Fresh {
+        zero_at(device, image.data_start, MIB)?;
+        zero_at(device, device_size - MIB, MIB)?;
+    } else {
+        // Only the backup GPT is outside p6. Clearing a whole MiB here would
+        // overwrite the end of a full-sized data partition.
+        zero_at(device, device_size - 33 * 512, 33 * 512)?;
+    }
     cancelled(cancel)?;
 
     device.seek(SeekFrom::Start(0))?;
@@ -192,8 +229,13 @@ fn write_to_with_flush<D: Read + Write + Seek>(
         format!("{:x}", read_hash.finalize()) == image.raw_sha256,
         "read-back differs from the image"
     );
-    verify_zero_at(device, image.data_start, MIB)?;
-    verify_zero_at(device, device_size - MIB, MIB)?;
+    if let Some(proof) = proof {
+        verify_preserved(device, &proof)?;
+        verify_zero_at(device, device_size - 33 * 512, 33 * 512)?;
+    } else {
+        verify_zero_at(device, image.data_start, MIB)?;
+        verify_zero_at(device, device_size - MIB, MIB)?;
+    }
     progress(Progress {
         phase: Phase::Complete,
         done: image.raw_bytes,
@@ -210,26 +252,21 @@ fn block_size(file: &File) -> Result<u64> {
     Ok(bytes)
 }
 
-pub fn write_block(
-    expected: &Target,
-    image: &CheckedImage,
-    cancel: &AtomicBool,
-    progress: impl FnMut(Progress),
-) -> Result<()> {
+fn open_bound_target(expected: &Target, writable: bool) -> Result<(Target, File)> {
     ensure!(cfg!(target_os = "linux"), "physical writing is Linux-only");
     // SAFETY: geteuid has no arguments and reads process credentials.
     ensure!(
         unsafe { libc::geteuid() } == 0,
-        "physical writing requires administrator authorization"
+        "card access requires administrator authorization"
     );
     let target = revalidate(expected)?;
     ensure!(
         target.size >= 15_000_000_000,
         "a 16 GB or larger microSD card is required"
     );
-    let mut device = OpenOptions::new()
+    let device = OpenOptions::new()
         .read(true)
-        .write(true)
+        .write(writable)
         .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&target.device_path)
         .context("open selected card exclusively")?;
@@ -253,10 +290,37 @@ pub fn write_block(
         "opened card changed capacity"
     );
     revalidate(&target)?;
+    Ok((target, device))
+}
+
+pub fn probe_block(expected: &Target, image: &CheckedImage) -> Result<PreserveProof> {
+    let (target, mut device) = open_bound_target(expected, false)?;
+    probe(&mut device, target.size, image)
+}
+
+pub fn stream_backup_block(expected: &Target, mut output: impl Write) -> Result<()> {
+    let (target, device) = open_bound_target(expected, false)?;
+    let copied = std::io::copy(&mut device.take(target.size), &mut output)
+        .context("stream whole-card backup")?;
+    ensure!(copied == target.size, "card ended during backup");
+    output.flush().context("flush backup stream")?;
+    revalidate(&target).context("card changed during backup")?;
+    Ok(())
+}
+
+pub fn write_block(
+    expected: &Target,
+    image: &CheckedImage,
+    mode: DataMode,
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<()> {
+    let (target, mut device) = open_bound_target(expected, true)?;
     let result = write_to_with_flush(
         &mut device,
         target.size,
         image,
+        mode,
         cancel,
         progress,
         |device| {
@@ -279,7 +343,7 @@ pub fn write_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image::Edition;
+    use crate::image::{Edition, PartitionSpan};
     use std::io::Cursor;
     use xz2::write::XzEncoder;
 
@@ -296,6 +360,10 @@ mod tests {
             raw_sha256: format!("{:x}", Sha256::digest(raw)),
             raw_bytes: raw.len() as u64,
             data_start,
+            system_partitions: [PartitionSpan {
+                start_lba: 1,
+                end_lba: 2,
+            }; 5],
             edition: Edition::DSlot,
             version: "test".into(),
         };
@@ -370,6 +438,7 @@ mod tests {
             &mut output,
             3 * MIB,
             &image,
+            DataMode::Fresh,
             &AtomicBool::new(false),
             |_| {},
             |device| {
@@ -409,6 +478,7 @@ mod tests {
             &mut output,
             3 * MIB,
             &image,
+            DataMode::Fresh,
             &AtomicBool::new(false),
             |_| {},
             |device| {

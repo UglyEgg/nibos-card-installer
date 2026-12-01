@@ -1,7 +1,7 @@
 # nibOS Card Installer (working name)
 
 A community Rust/Slint desktop installer for the Anbernic RG DS+ firmware card. It is not an
-official nibOS or DSlot release. The Linux fresh-install prototype has not written or validated
+official nibOS or DSlot release. The Linux prototype has not written or validated
 a physical card.
 
 The app offers the official nibOS image, checks its release checksum and RG DS+ layout, asks
@@ -23,6 +23,16 @@ Choose an official download or enter an existing `.img.xz` path and the matching
 `SHA256SUMS` path, then select **Verify image**. Use **Refresh cards** and select the intended
 whole card. Nothing is preselected. A fresh install erases existing games and saves on that
 card. Type `ERASE` to enable the write button; `pkexec` asks for administrator authorization.
+If the card is absent from the list, unmount its partitions through the desktop file manager
+and refresh; the app refuses mounted or busy cards.
+For a card that already runs nibOS, enter a new backup filename ending in `.img.xz` on a
+different drive with at least the full card capacity plus 1 GiB free. **Back up card** reads
+the whole card, verifies the archive, and publishes it with a JSON manifest only on success.
+Then **Check for a compatible data-preserving reinstall** checks the existing GPT partition
+offsets, `nibos-data` identity, and `NIBOS-DATA` exFAT label. If it passes, select **Keep existing
+NIBOS-DATA games and saves** and type `KEEP`. The helper repeats the compatibility check after
+opening the card. It replaces the system image while keeping the data partition. The app checks
+the preserved partition's first and last MiB afterward; this does not validate every game file.
 The privileged helper rechecks the image and selected disk before an exclusive open. A failed
 write can leave the card incomplete. After a verified result, eject it through your desktop
 and put it in TF1.
@@ -34,9 +44,14 @@ cargo run -- --inspect /path/to/dslot-VERSION-rg-ds-plus.img.xz /path/to/SHA256S
 ```
 
 This is a development prototype. The regular-file writer and safety rules have automated
-tests, but physical-card writing, booting, first-boot data creation, GUI usability, and
-distribution packaging remain unvalidated. Optional `provision.toml` setup, compatible
-reinstall that preserves NIBOS-DATA, safe eject, and macOS/Windows adapters are not implemented.
+tests, including a sparse disposable-card preservation test and an exFAT label test, but
+physical-card writing, booting, first-boot data creation, GUI usability, and distribution
+packaging remain unvalidated. Optional `provision.toml` setup, safe eject, and macOS/Windows
+adapters are not implemented. A whole-card backup is the recovery path if a real reinstall fails.
+The backup manifest records both archive and expanded-image SHA-256 values. If recovery is
+needed, verify the archive against that manifest, then write its `.img.xz` through Raspberry Pi
+Imager's custom-image option to the **same explicitly selected card**. That recovery path also
+needs a physical-card test before we call it validated.
 
 ## Current documents
 
@@ -46,8 +61,9 @@ reinstall that preserves NIBOS-DATA, safe eject, and macOS/Windows adapters are 
 
 ## Next work
 
-1. Run the disposable-image and spare-card acceptance matrix, including a boot and recovery run.
-2. Add provisioning and compatible reinstall after their data-preservation tests pass.
+1. Run the spare-card acceptance matrix, including a boot and recovery run. The current
+   owner's only card is not a substitute for that hardware gate without a verified backup.
+2. Add provisioning and recovery through the backup archive.
 3. Compare a Raspberry Pi Imager custom catalog with the guided flow and perform user tests.
 
 This project is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).

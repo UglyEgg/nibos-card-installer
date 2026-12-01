@@ -1,3 +1,5 @@
+pub mod backup;
+pub mod compat;
 pub mod image;
 pub mod release;
 pub mod target;

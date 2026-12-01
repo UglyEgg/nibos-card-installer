@@ -1,9 +1,9 @@
-import { VerticalBox, HorizontalBox, Button, LineEdit, ComboBox, ProgressIndicator } from "std-widgets.slint";
+import { VerticalBox, HorizontalBox, Button, LineEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView } from "std-widgets.slint";
 
 export component AppWindow inherits Window {
     title: "nibOS card installer";
     width: 780px;
-    height: 680px;
+    height: 720px;
     in-out property <string> image-path;
     in-out property <string> sums-path;
     in-out property <[string]> targets;
@@ -14,12 +14,19 @@ export component AppWindow inherits Window {
     in-out property <float> progress-value: 0;
     in-out property <bool> busy: false;
     in-out property <bool> image-ready: false;
+    in-out property <bool> preserve-available: false;
+    in-out property <bool> preserve-data: false;
+    in-out property <bool> backup-ready: false;
+    in-out property <string> backup-path;
     in-out property <string> confirmation;
     callback download-image();
     callback inspect-image();
     callback refresh-targets();
+    callback check-preserve();
+    callback backup-card();
     callback write-card();
 
+    ScrollView {
     VerticalBox {
         padding: 24px;
         spacing: 12px;
@@ -33,30 +40,38 @@ export component AppWindow inherits Window {
         Text { text: "Or use a downloaded image and its release SHA256SUMS:"; }
         HorizontalBox {
             Text { text: "Image"; width: 75px; }
-            LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; } }
+            LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.preserve-available = false; root.preserve-data = false; root.confirmation = ""; } }
         }
         HorizontalBox {
             Text { text: "Checksums"; width: 75px; }
-            LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; } }
+            LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.preserve-available = false; root.preserve-data = false; root.confirmation = ""; } }
         }
         Button { text: "Verify image"; enabled: !root.busy; clicked => { root.inspect-image(); } }
         Text { text: root.image-details; wrap: word-wrap; }
         Rectangle { height: 1px; background: #bbbbbb; }
         Text { text: "Select the whole removable card. No disk is preselected."; font-weight: 700; }
         HorizontalBox {
-            ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; } }
+            ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.preserve-available = false; root.preserve-data = false; root.backup-ready = false; root.confirmation = ""; } }
             Button { text: "Refresh cards"; enabled: !root.busy; clicked => { root.refresh-targets(); } }
         }
-        Text { text: "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
-        Text { text: "Type ERASE to confirm this fresh install:"; }
+        Text { text: "For your only card, make a verified whole-card backup first. Choose a new .img.xz path on a disk with enough free space:"; wrap: word-wrap; }
+        HorizontalBox {
+            LineEdit { text <=> root.backup-path; enabled: !root.busy; }
+            Button { text: "Back up card"; enabled: !root.busy && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
+        }
+        Button { text: "Check for a compatible data-preserving reinstall"; enabled: !root.busy && root.image-ready && root.target-index >= 0 && root.backup-ready; clicked => { root.check-preserve(); } }
+        CheckBox { text: "Keep existing NIBOS-DATA games and saves"; checked <=> root.preserve-data; enabled: !root.busy && root.preserve-available && root.backup-ready; }
+        Text { text: root.preserve-data ? "The system will be replaced; NIBOS-DATA will be kept. Back up your only card first. Power loss may still leave it unbootable." : "Fresh install erases the selected card's games, saves, and system. This is not a secure wipe. Back up anything you need first."; wrap: word-wrap; color: #a02020; }
+        Text { text: root.preserve-data ? "Type KEEP to confirm the reinstall:" : "Type ERASE to confirm this fresh install:"; }
         LineEdit { text <=> root.confirmation; enabled: !root.busy; }
         Button {
             text: "Write card and verify read-back";
-            enabled: !root.busy && root.image-ready && root.target-index >= 0 && root.confirmation == "ERASE";
+            enabled: !root.busy && root.image-ready && root.target-index >= 0 && (root.preserve-data ? (root.preserve-available && root.backup-ready && root.confirmation == "KEEP") : root.confirmation == "ERASE");
             clicked => { root.write-card(); }
         }
         ProgressIndicator { progress: root.progress-value; }
         Text { text: root.status; wrap: word-wrap; }
         Text { text: "After a verified write, safely eject the card, insert it in TF1, and allow first boot to finish. A failed write may leave the card unbootable."; wrap: word-wrap; }
+    }
     }
 }

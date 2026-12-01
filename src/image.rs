@@ -24,8 +24,15 @@ pub struct CheckedImage {
     pub raw_sha256: String,
     pub raw_bytes: u64,
     pub data_start: u64,
+    pub system_partitions: [PartitionSpan; 5],
     pub edition: Edition,
     pub version: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartitionSpan {
+    pub start_lba: u64,
+    pub end_lba: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,13 +143,14 @@ pub fn inspect(path: &Path, expected_compressed_hash: &str) -> Result<CheckedIma
         raw_bytes.is_multiple_of(SECTOR),
         "image length is not sector aligned"
     );
-    let data_start = parse_gpt(&prefix, raw_bytes)?;
+    let (data_start, system_partitions) = parse_gpt_layout(&prefix, raw_bytes)?;
     Ok(CheckedImage {
         path: canonical,
         compressed_sha256: actual_compressed,
         raw_sha256: format!("{:x}", raw_hash.finalize()),
         raw_bytes,
         data_start,
+        system_partitions,
         edition,
         version,
     })
@@ -166,9 +174,7 @@ fn le_u64(bytes: &[u8], offset: usize) -> Result<u64> {
     ))
 }
 
-pub fn parse_gpt(prefix: &[u8], raw_bytes: u64) -> Result<u64> {
-    ensure!(raw_bytes >= 8 * 1024 * 1024, "image is too short");
-    ensure!(raw_bytes <= MAX_IMAGE, "image is too large");
+pub(crate) fn gpt_entries(prefix: &[u8], backup_lba: u64) -> Result<&[u8]> {
     ensure!(prefix.len() >= 34 * SECTOR as usize, "short GPT prefix");
     ensure!(
         prefix.get(510..512) == Some(&[0x55, 0xaa][..]),
@@ -186,8 +192,8 @@ pub fn parse_gpt(prefix: &[u8], raw_bytes: u64) -> Result<u64> {
     );
     ensure!(le_u64(header, 24)? == 1, "GPT is not at sector 1");
     ensure!(
-        le_u64(header, 32)? == raw_bytes / SECTOR - 1,
-        "GPT backup is not at image end"
+        le_u64(header, 32)? == backup_lba,
+        "GPT backup is not at expected end"
     );
     let entry_lba = le_u64(header, 72)?;
     let entry_count = le_u32(header, 80)? as usize;
@@ -215,9 +221,24 @@ pub fn parse_gpt(prefix: &[u8], raw_bytes: u64) -> Result<u64> {
         crc32fast::hash(table) == le_u32(header, 88)?,
         "GPT entry checksum mismatch"
     );
+    Ok(table)
+}
+
+pub fn parse_gpt(prefix: &[u8], raw_bytes: u64) -> Result<u64> {
+    Ok(parse_gpt_layout(prefix, raw_bytes)?.0)
+}
+
+fn parse_gpt_layout(prefix: &[u8], raw_bytes: u64) -> Result<(u64, [PartitionSpan; 5])> {
+    ensure!(raw_bytes >= 8 * 1024 * 1024, "image is too short");
+    ensure!(raw_bytes <= MAX_IMAGE, "image is too large");
+    let table = gpt_entries(prefix, raw_bytes / SECTOR - 1)?;
     let mut last_end = 0_u64;
+    let mut spans = [PartitionSpan {
+        start_lba: 0,
+        end_lba: 0,
+    }; 5];
     for (i, expected) in EXPECTED_LABELS.iter().enumerate() {
-        let entry = &table[i * entry_size..(i + 1) * entry_size];
+        let entry = &table[i * 128..(i + 1) * 128];
         ensure!(
             entry[..16].iter().any(|x| *x != 0),
             "partition {} is missing",
@@ -248,12 +269,14 @@ pub fn parse_gpt(prefix: &[u8], raw_bytes: u64) -> Result<u64> {
             "unexpected partition {} size",
             i + 1
         );
+        spans[i] = PartitionSpan {
+            start_lba: start,
+            end_lba: end,
+        };
         last_end = end;
     }
     ensure!(
-        table[5 * entry_size..6 * entry_size]
-            .iter()
-            .all(|x| *x == 0),
+        table[5 * 128..6 * 128].iter().all(|x| *x == 0),
         "image already has a data partition"
     );
     let data_lba = (last_end + 1 + 16_384).div_ceil(2_048) * 2_048;
@@ -262,7 +285,7 @@ pub fn parse_gpt(prefix: &[u8], raw_bytes: u64) -> Result<u64> {
         raw_bytes < data_start,
         "image overlaps future data partition"
     );
-    Ok(data_start)
+    Ok((data_start, spans))
 }
 
 #[cfg(test)]
