@@ -3,14 +3,24 @@ use super::*;
 use slint::ComponentHandle;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-struct RenderPlatform(Rc<MinimalSoftwareWindow>);
+struct RenderPlatform {
+    window: Rc<RefCell<Rc<MinimalSoftwareWindow>>>,
+    clock: Rc<Cell<std::time::Duration>>,
+}
 impl Platform for RenderPlatform {
     fn create_window_adapter(
         &self,
     ) -> std::result::Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
+        Ok(self.window.borrow().clone())
+    }
+
+    fn duration_since_start(&self) -> std::time::Duration {
+        self.clock.get()
     }
 }
 
@@ -145,12 +155,18 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
 #[test]
 fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(RenderPlatform(window.clone()))).unwrap();
+    let clock = Rc::new(Cell::new(std::time::Duration::ZERO));
+    let adapter = Rc::new(RefCell::new(window.clone()));
+    slint::platform::set_platform(Box::new(RenderPlatform {
+        window: adapter.clone(),
+        clock: clock.clone(),
+    }))
+    .unwrap();
     exercise_navigation(&window);
     let ui = AppWindow::new().unwrap();
     ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());
     ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
-        "Fixture USB reader — 59.5 GiB — TEST-CARD — /dev/disk/by-id/fixture",
+        "Example USB reader — 59.5 GiB — EXAMPLE-CARD — /dev/disk/by-id/usb-EXAMPLE",
     )])));
     ui.set_target_index(0);
     ui.set_target_eligible(true);
@@ -201,58 +217,121 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     if let Some(path) = &output {
         std::fs::create_dir_all(path).unwrap();
     }
-    ui.show().unwrap();
-    for (width, height) in [(860, 760), (700, 620)] {
-        ui.window()
-            .set_size(slint::PhysicalSize::new(width, height));
-        for index in 0..12 {
+    ui.hide().unwrap();
+    drop(ui);
+    let documentation = std::env::var_os("NIBOS_UX_DOCUMENTATION").is_some();
+    let sizes = if documentation {
+        vec![(1000, 820)]
+    } else {
+        vec![(860, 760), (700, 620)]
+    };
+    for (width, default_height) in sizes {
+        for index in 0..20 {
+            // A new window/renderer makes each capture independent of prior scene caches.
+            let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+            *adapter.borrow_mut() = window.clone();
+            let ui = AppWindow::new().unwrap();
+            ui.show().unwrap();
+            let height = if documentation {
+                match index {
+                    7 => 1180,
+                    13 => 1100,
+                    10 => 1000,
+                    _ => default_height,
+                }
+            } else {
+                default_height
+            };
+            ui.window()
+                .set_size(slint::PhysicalSize::new(width, height));
             let step = match index {
                 7 | 11 => 2,
-                8 | 9 => 1,
+                8 | 9 | 13 | 14 | 15 | 16 | 17 | 18 => 1,
+                12 => 0,
+                19 => 4,
                 10 => 3,
                 _ => index.min(4),
             };
             ui.set_step(step);
             ui.set_write_succeeded(index == 4);
-            ui.set_busy(index == 6 || index == 8 || index == 9);
-            ui.set_image_ready(index != 8 && index != 9);
+            ui.set_edition_index(if index == 12 { 1 } else { 0 });
+            ui.set_use_current_release(index != 13 && index != 16);
+            ui.set_local_image(index == 13);
+            ui.set_image_path("/example/images/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into());
+            ui.set_sums_path("/example/images/SHA256SUMS".into());
+            ui.set_backup_path("/example/backups/tf1.img.xz".into());
+            ui.set_wifi_ssid(if index == 7 { "Example Wi-Fi" } else { "" }.into());
+            ui.set_wifi_password(if index == 7 { "example-only" } else { "" }.into());
+            ui.set_image_details(
+                "Verified example: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into(),
+            );
+            ui.set_release_options(ModelRc::new(VecModel::from(vec![
+                SharedString::from("nibOS + DSlot · v1.0.0-beta3"),
+                SharedString::from("nibOS + DSlot · v1.0.0-beta2"),
+                SharedString::from("plain nibOS · v1.0.0-beta3"),
+            ])));
+            ui.set_release_index(if index == 16 { 1 } else { 0 });
+            if index == 17 {
+                ui.set_release_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+                ui.set_release_index(-1);
+            }
+            ui.set_release_details(
+                if index == 16 {
+                    "v1.0.0-beta2 · 300.0 MiB download\ndslot-1.0.0-beta2-rg-ds-plus.img.xz"
+                } else {
+                    "v1.0.0-beta3 · 300.0 MiB download\ndslot-1.0.0-beta3-rg-ds-plus.img.xz"
+                }
+                .into(),
+            );
+            ui.set_busy(matches!(index, 6 | 8 | 9 | 14 | 17 | 18 | 19));
+            ui.set_image_ready(!matches!(index, 8 | 9 | 13 | 14 | 15 | 16 | 17 | 18));
             ui.set_target_large(index == 10 || index == 11);
             ui.set_target_eligible(index != 11);
             ui.set_large_target_ack(false);
             let label = match index {
-                10 => "Fixture USB card — 119.2 GiB — LARGE-TEST-CARD",
+                10 => "Example USB card — 119.2 GiB — EXAMPLE-LARGE-CARD",
                 11 => {
-                    "Fixture USB data disk — 5589.0 GiB [Unavailable: mounted or in use; stable identity unavailable]"
+                    "Example USB data disk — 5589.0 GiB [Unavailable: mounted or in use; stable identity unavailable]"
                 }
-                _ => "Fixture USB reader — 59.5 GiB — TEST-CARD — /dev/disk/by-id/fixture",
+                _ => "Example USB reader — 59.5 GiB — EXAMPLE-CARD — /dev/disk/by-id/usb-EXAMPLE",
             };
             ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
                 label,
             )])));
-            ui.set_target_details(if index == 11 { "Mounted or in use; stable identity unavailable. This device cannot be used for writing." } else { "Fixture device selected." }.into());
+            ui.set_target_index(0);
+            ui.set_target_details(if index == 11 { "Mounted or in use; stable identity unavailable. This device cannot be used for writing." } else { "Example device selected." }.into());
             ui.set_download_progress(0.5);
-            ui.set_download_indeterminate(index == 9);
-            ui.set_image_activity(
-                if index == 9 {
-                    "Verifying checksum, expanded image and RG DS+ layout…"
-                } else {
-                    "Downloading: 375.0 / 750.0 MiB (50%)"
-                }
-                .into(),
-            );
+            ui.set_download_indeterminate(matches!(index, 9 | 17 | 18));
+            ui.set_image_activity(match index {
+                9 => "Decompressing and hashing image: 3.50 GiB checked. This can take a few minutes.",
+                14 => "Checking compressed-file checksum: 150.0 / 300.0 MiB",
+                17 => "Loading available official images…",
+                18 => "Checking RG DS+ partition layout…",
+                _ => "Downloading: 150.0 / 300.0 MiB (50%)",
+            }.into());
             ui.set_cancel_available(index == 6);
             ui.set_show_setup(index == 7);
             ui.set_show_backup(index == 7);
             ui.set_progress_value(0.5);
             ui.set_status(
                 match index {
-                    4 => "Fixture: image and setup readback complete",
-                    5 => "Fixture: readback differs from the image",
-                    6 => "Fixture: writing image — 50%",
+                    4 => "Example result: image and setup readback complete (simulated)",
+                    5 => "Example failure: readback differs from the image (simulated)",
+                    6 => "Example progress: writing image — 50% (simulated)",
+                    8 => "Example: downloading selected release",
+                    9 => "Example: verifying expanded image",
+                    14 => "Example: checking compressed checksum",
+                    15 => "Example error: download failed; retry the selected image.",
+                    17 => "Example: looking up official releases",
+                    18 => "Example: validating partition layout",
+                    19 => "Example: stopping writer; wait for cleanup. Card may be incomplete (simulated).",
                     _ => "Ready",
                 }
                 .into(),
             );
+            // Start then settle transitions before capturing stable widget colors.
+            render(&window, &ui);
+            clock.set(clock.get() + std::time::Duration::from_secs(1));
             slint::platform::update_timers_and_animations();
             ui.window().request_redraw();
             let mut pixels = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(width, height);
@@ -269,6 +348,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
                 write!(file, "P6\n{width} {height}\n255\n").unwrap();
                 file.write_all(pixels.as_bytes()).unwrap();
             }
+            ui.hide().unwrap();
         }
     }
 }

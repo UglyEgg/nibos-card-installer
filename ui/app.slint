@@ -128,7 +128,7 @@ export component AppWindow inherits Window {
                     Button { text: "Verify local image"; enabled: !root.busy && root.image-path != "" && root.sums-path != ""; clicked => { root.inspect-image(); } }
                 }
                 if !root.busy : Text { text: root.image-ready ? "Image verified" : "Verify an image to continue"; font-weight: 700; }
-                if !root.busy : Text { text: root.image-details; wrap: word-wrap; }
+                if !root.busy && root.image-ready : Text { text: root.image-details; wrap: word-wrap; }
                 Text { text: "Checksum verification confirms agreement with release metadata. Card-image signatures are not verified."; color: #626b78; wrap: word-wrap; }
             }
             if root.step == 2 : VerticalBox { alignment: start;

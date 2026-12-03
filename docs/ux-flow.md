@@ -1,6 +1,7 @@
 # Guided Linux installation flow
 
-The native Slint app now presents five stages:
+The native Slint app presents five stages. See the [screenshot tour](screenshots/README.md)
+for the current screens and example failure states.
 
 1. **Experience:** DSlot recommended for gaming and contributing; plain nibOS is advanced.
 2. **Image:** current official release is checked by default for the chosen edition. Load recent
@@ -42,8 +43,8 @@ The download service returns its inspected image to the UI, avoiding a second co
 verification pass. Transfer reads are bounded by the release size, slow-transfer and overall
 timeouts; errors reap the owned curl child. Failed transfers or verification discard staging
 and retain the previous cache. Checksums have a 30-second request limit; image downloads have
-a two-hour overall cap and 30-second low-speed limit. Verification is indeterminate rather
-than a fabricated percentage. Download cancellation remains unimplemented.
+a two-hour overall cap and 30-second low-speed limit. Expanded-image verification reports bytes checked with an indeterminate bar rather than
+a guessed completion percentage; compressed checksum verification has a byte-based percentage. Download cancellation remains unimplemented.
 
 Manual keyboard/screen-reader use, native platform behavior and the complete installed GUI
 through polkit and physical media remain release gates. Download cancellation,
@@ -58,7 +59,7 @@ whole compressed file, streams/hashes the expanded image and validates its layou
 The device inventory is broader than write eligibility. Read-only/mounted/large USB disks can
 be visible with reasons, while writing retains the existing removable-media, capacity, stable
 identity, disk sequence and occupancy requirements. A missing `/dev/disk/by-id` is an empty
-identity set, never permission to use `/dev/sdX` directly. The current agent launch environment
-hides that directory; testing actual media requires running on a desktop with the device links
-available. Use `cargo run --locked -- --list-devices` for metadata-only diagnostics. It never
+identity set, never permission to use `/dev/sdX` directly. Restricted launch environments
+can hide that directory; testing actual media requires a normal desktop process with those
+device links available. Use `cargo run --locked -- --list-devices` for metadata-only diagnostics. It never
 opens a target block device, mounts or unmounts anything.

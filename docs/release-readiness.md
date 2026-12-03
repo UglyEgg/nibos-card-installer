@@ -2,6 +2,8 @@
 
 Status: development preview. Version `0.1.0` in Cargo metadata is not a released binary.
 Public source availability does not establish release qualification.
+[AppImage and Flatpak are the only Linux release formats](decisions/0002-linux-distribution.md).
+The [screenshot tour](screenshots/README.md) illustrates the current UI with synthetic data.
 
 ## Supported v1 contract
 
@@ -15,15 +17,15 @@ game transfer, macOS or Windows support is promised for v1.
 
 | Area | Required before recommending the first binary release |
 |---|---|
-| Build and distribution | Clean-clone locked build and tests in Linux CI; inspect dependency licences; choose and document the supported distro/runtime baseline; package with installation/removal instructions and checksums. |
-| Privilege boundary | Review the installed executable trust model, request limits, descriptor/identity revalidation and helper lifetime; prove malformed requests cannot redirect or broaden a write. |
+| Build and distribution | Clean-clone locked build and tests in Linux CI; inspect dependency licences; document the supported distro/runtime baseline; produce AppImage and Flatpak with installation/removal instructions, checksums and format-specific validation. No .deb, .rpm or other Linux packages are planned. |
+| Privilege boundary | Review the installed executable trust model, request limits, descriptor/identity revalidation and helper lifetime; prove malformed requests cannot redirect or broaden a write. Qualify AppImage helper trust and Flatpak-to-host authorization/device access separately; neither is solved by the development launcher. |
 | Cancellation and close | Cooperative writer control, helper-disconnection detection, completion acknowledgement, concurrent bounded stderr draining and a busy-window close guard are implemented. File/process regressions pass. Still qualify the real GUI/polkit flow, authorization cancellation, UI termination and blocked/unplugged-device behavior. Download/backup cancellation is not yet offered; those operations keep the window open until they return. |
 | Download lifecycle | Current-release default, explicit published-image selection, transfer byte progress and separate verification states are implemented. Transfer size/time bounds and failure/cache regressions pass. Still qualify production transport, metadata/checksum body limits, cache concurrency and cancellation. |
 | Card lifecycle | Reject changed, busy and unexpected targets; test unplug/reinsert and insufficient capacity; implement safe eject or explicitly qualify the manual-eject flow. No automatic device selection. |
 | Fresh installation | Retain regular-file failure tests; test real fresh writes through the complete GUI for both editions, including an existing nibOS card with stale data. Confirm first boot creates fresh data and the requested frontend starts. |
 | Provisioning | Qualify Wi-Fi and SSH end to end on the matched image; no secrets in diagnostics; verify failure/retry guidance. Historical SSH success alone does not qualify Wi-Fi. |
 | Backup and recovery | Either qualify the exposed backup/archive/manifest/recovery path on disposable media, including helper failures, or remove the backup feature from the release UI and document an external backup route. |
-| User flow | Five-stage guided flow is implemented, with guarded review and explicit success/failure views. Software-rendered fixtures and gate checks pass. Still qualify keyboard/screen-reader behavior, actual native interaction, file pickers and representative new-user comprehension. |
+| User flow | Five-stage guided flow, approved icon, guarded review and explicit success/failure views are implemented. The screenshot gallery covers main screens and failure/progress states with example data. Software-rendered fixtures and gate checks pass. Still qualify keyboard/screen-reader behavior, actual native interaction, file pickers and representative new-user comprehension. |
 | Release evidence | Record exact source/artifact identities, distro, reader/card, commands and outcomes. Separate automated checks, file fixtures and physical-card observations. No unexplained failed safety test may be presented as passing. |
 
 The existing [hardware observations](hardware-evidence.md) are retained as history. They are

@@ -30,3 +30,6 @@ committing to a new writer; compare write results against independent source-ima
 
 A tested smaller workflow meets the same requirements, or enough spare-card reinstall
 evidence supports a separate preservation design. This does not expand v1 implicitly.
+
+Linux release distribution is separately fixed by
+[Decision 0002](0002-linux-distribution.md): AppImage and Flatpak only.

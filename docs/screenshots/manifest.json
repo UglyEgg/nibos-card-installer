@@ -1,0 +1,132 @@
+{
+  "kind": "Compiled Slint UI, software-rendered with synthetic fixtures; no physical device or native desktop capture",
+  "renderer": "Slint 1.19.1 software renderer",
+  "sources": {
+    "ui/app.slint": "a91da25cf8f358dd32397c2b429044711d07746e614bebb3dde3ddf801b1a547",
+    "src/ux_tests.rs": "8f68c486a3bf050069352212877090aceebdda22ef56c855905455acd18ea4e9",
+    "Cargo.lock": "b72bc6f6164ae5c066defe7f77c91ecb287314fac90e7d7add00c80ed676e557",
+    "assets/io.github.UglyEgg.NibosCardInstaller.svg": "3ae81e3a05df161fa2e706a07c6fa04a03440f867e5f1f60a709e97be48d141f"
+  },
+  "images": [
+    {
+      "file": "01-experience.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "085babb68942b578baec3e4498fad0ba85ef6142ca7d6ae300ba4cbfea0a916a"
+    },
+    {
+      "file": "02-plain-nibos.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "259c24ba61e6bad92d2d86c79f138b7d6c33f547fff8a477190a5c3831d5d3f1"
+    },
+    {
+      "file": "03-release-lookup.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "1db94059a0158b8e2ea1b7a9bb23c264d937589125538989ee772f3085cddab9"
+    },
+    {
+      "file": "04-official-image.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "db9fea14c4bb50007de484a0c524a2237e28617f8e3153abf6c9bef0b5b5fcd8"
+    },
+    {
+      "file": "05-other-release.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "69fe015f372083b9c4db1bf65c4f6edceb2054057f03e4bda88d7002efff2ebd"
+    },
+    {
+      "file": "06-local-image.png",
+      "width": 1000,
+      "height": 1100,
+      "sha256": "0620250f47f7322b54379f9e6077d58b7ebfb58f83b3feb1cb81677f4fc63347"
+    },
+    {
+      "file": "07-download.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "f4ab34b50cf81392750457b6f7a14f9359ad4c76e59a8991dd257d44c7396371"
+    },
+    {
+      "file": "08-compressed-checksum.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "31c73147b47159471a9fceb917d8167d1f04dfd36b387adf362a5faca720cd03"
+    },
+    {
+      "file": "09-expanded-check.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "27f0ff9dbc5fb15093f08febcc421d1fdd62a8b6d06c066d639cd40694d58864"
+    },
+    {
+      "file": "10-layout-check.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "3b8f916fcbb9448e38cb3df78836533b6042670cfdc8b9f2aab1aed592feb12f"
+    },
+    {
+      "file": "11-download-error.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "d90113c3e174b963ada126157e81f49350d481b24ac5271eb66036b9162967b0"
+    },
+    {
+      "file": "12-card-selection.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "5869442c6c77a112fb32b4878c6f12826b3b47cca2257cfe06e6baa90ef15b23"
+    },
+    {
+      "file": "13-unavailable-device.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "f993333d8d7bf85e296c994e8ab333aa1727ad301d1819398d4817dccdf7acb4"
+    },
+    {
+      "file": "14-backup-and-setup.png",
+      "width": 1000,
+      "height": 1180,
+      "sha256": "c51ada5b9940bae3b1fcc980666b5687e29456cc90285d6e0c1d9af7b43313b7"
+    },
+    {
+      "file": "15-review.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "ba7531314bcbb5ad14c7a3751aa291ba39adbd746d0024758066c47afc07b778"
+    },
+    {
+      "file": "16-large-drive-warning.png",
+      "width": 1000,
+      "height": 1000,
+      "sha256": "5de068aa7dbc778bf8c00d30f73380885a0cf823721c2fc4e9f0f0896c73428d"
+    },
+    {
+      "file": "17-writing.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "9fde5bd4c70a39dc891d8aec697372841a5bc6c9c6c41fad42e127ed1cc6ae7a"
+    },
+    {
+      "file": "18-cancelling.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "756026f269342fda7c20f4257f1dffff933783f7dcb51f0773bf2de06a831cea"
+    },
+    {
+      "file": "19-success.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "a17ff7878a01372c865f54031b76ff25847daaa8bcfd454d67df4d1acc22d1cc"
+    },
+    {
+      "file": "20-failure.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "6b6ce1b40bec52ac83518f920ef8207bb5cb2ce5616fb7046dcae91d64e4bc35"
+    }
+  ]
+}

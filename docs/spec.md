@@ -6,6 +6,9 @@ Status: v1 scope revised after maintainer feedback, 2026-12-03; implementation s
 is implied by this document. The first release targets Linux desktops and the
 Anbernic RG DS+. This is a community-maintained application, not an official nibOS release.
 V1 is fresh-install-only with an explicit backup reminder. Preservation is future work.
+The current preview uses the five-stage flow below; see the [screenshots](screenshots/README.md)
+and [release gates](release-readiness.md) for implementation/qualification status. Linux release
+artifacts are [AppImage and Flatpak only](decisions/0002-linux-distribution.md).
 Upstream GitHub Releases are authoritative; a signed image digest index is tracked separately.
 
 ## Decision and purpose
@@ -41,58 +44,54 @@ management are outside this installer scope.
 
 ```mermaid
 flowchart TD
-    A[Welcome: RG DS+ and required microSD card] --> B{What do you want?}
-    B -->|Play games or play and contribute| C[DSlot edition: recommended]
-    B -->|Build my own frontend| D[Plain nibOS edition]
-    B -->|Build from source on a stock card| E[Open development-card guide]
-    C --> F[Choose current release or local image]
-    D --> F
-    F --> G[Verify image and show version, board, edition, size]
-    G --> H[Choose a removable whole card]
-    H --> K[Backup reminder: fresh install replaces card contents]
-    K --> L[Optional first-boot settings]
-    L --> M[Review exact image, disk identity and data action]
-    M --> N[Authorize narrow write operation]
-    N --> O[Write, flush, read back, compare]
-    O -->|Verified| P[Safely eject; TF1 and first-boot guide]
-    O -->|Failed or cancelled| Q[Card may be incomplete; retry or recover]
+    A[Experience: DSlot recommended or plain nibOS] --> B[Image: current official release by default]
+    B --> C[Download or explicit local image; checksum, expanded hash and layout]
+    C --> D[Card and setup: external inventory, explicit eligible card]
+    D --> E[Backup reminder; optional backup and Wi-Fi/SSH]
+    E --> F[Review: exact image/card, loss acknowledgement and ERASE]
+    F --> G{Drive above 64 GiB?}
+    G -->|Yes| H[Additional large-drive acknowledgement]
+    G -->|No| I[Authorize narrow helper; revalidate identity]
+    H --> I
+    I --> J[Write, flush, readback and requested setup verification]
+    J -->|Verified| K[Finish: manual eject, TF1 and first-boot guidance]
+    J -->|Failed or cancelled| L[Finish: incomplete-card warning; select and review again]
 ```
 
 ### Screen contract
 
-1. **Welcome.** State that this writes a TF1 firmware card for the RG DS+, needs at least
-   16 GB, and changes the selected card. Link to the manual installation and recovery guides.
-2. **Edition.** Lead with "Install nibOS with games menu" (DSlot), the default action for a
-   new owner. Put plain nibOS and the source-built route under a clearly labelled advanced
-   choice. Explain in plain language that DSlot includes nibOS, a game shelf and emulators;
-   plain nibOS boots to a shell. Show the release version and notes. Contributions to nibOS or
-   DSlot do not require a special image.
-3. **Image.** Offer an official release download and a local `.img.xz` with its checksum file.
-   Show provenance, board, edition, version, compressed size and expanded size. A local image
-   without a trusted checksum may be inspected, but v1 must not write it under a "verified"
-   label. Release discovery must fail closed if the expected asset or digest is absent.
-4. **Card.** List removable whole disks with capacity, transport, vendor/model, serial or
-   stable path where available, and current partitions. Never preselect a disk. Show internal
-   disks and ambiguous devices as unavailable with a reason. Refresh on insertion/removal.
-5. **Data action.** V1 offers fresh installation only. Explain that games, saves and settings
-   on the selected card will be replaced and remind the owner to back up first. Do not offer
-   compatible reinstall or imply that an existing NIBOS-DATA will be preserved.
-   Fresh install must prevent the old data partition from being reused on first boot; removing
-   a partition entry alone is insufficient. Do not describe this as secure erasure.
-6. **Setup.** V1 offers optional Wi-Fi and one SSH public key. Time zone, login password and
-   TF1/TF2 data-card choice are deferred. Supported fields map to the documented [`provision.toml` fields](https://github.com/abradburne/nibos/blob/main/docs/design/images.md#first-boot-and-provisioning).
-   Validate locally against the device's rules before writing. Show that a passwordless
-   default has console auto-login and passwordless sudo, while SSH needs an authorized key.
-   Secrets are never placed in logs, crash reports, or saved session state.
-7. **Review.** Repeat image edition/version, destination device identity and capacity, and
-   exact data action. The destructive action requires a deliberate confirmation identifying
-   the card; an OS privilege prompt alone is not confirmation. A changed or reinserted card
-   invalidates this review.
-8. **Progress and result.** Distinguish download, checksum verification, write, flush,
-   read-back comparison, provisioning, and eject. Report a byte count and meaningful phase.
-   "Card verified" appears only after read-back and all requested setup steps succeed.
-   Give the TF1 insertion and first-boot instruction. Failure states say whether the card
-   might be unbootable and link to retry/recovery instructions.
+1. **Experience.** State RG DS+, community maintenance and fresh installs only. Recommend
+   nibOS + DSlot for gaming and contributing; explain that plain nibOS boots to a shell for
+   a custom frontend. Both support development. Advanced source-built development cards are
+   a separate documented route, not an installation mode in this app.
+2. **Image.** Use the current official release for the chosen edition by default. Load recent
+   published images and show version, filename and download size before transferring. An
+   explicit opt-out enables other published releases/editions or local image/checksum paths.
+   Separate lookup, download bytes/percentage, compressed checksum, expanded bytes checked
+   and layout validation. An unverified image cannot advance. Do not claim card-image signature
+   verification. Failure leaves verification incomplete and permits an explicit retry.
+3. **Card and setup.** List external USB/MMC whole devices, including unavailable devices with
+   reasons; exclude internal storage. Never preselect a destination. Writing retains strict
+   removable-media, stable identity, capacity, occupancy and disk-sequence requirements.
+   Missing stable links must block writing, not hide the whole inventory or permit a `/dev/sdX`
+   fallback. Refresh is manual; helper revalidation remains mandatory. The current policy
+   accepts nominal 16 GB and larger firmware cards up to 2 TB, subject to image capacity.
+   Explain that fresh install replaces card data. Offer optional verified whole-card backup
+   and optional Wi-Fi/one SSH public key in collapsed sections. Hidden setup fields are not
+   applied. Time zone, login password and TF1/TF2 data choice are deferred. Match the upstream
+   [`provision.toml` contract](https://github.com/abradburne/nibos/blob/main/docs/design/images.md#first-boot-and-provisioning).
+   Describe plaintext first-boot credentials and image defaults; never log secrets.
+4. **Review.** Repeat verified image edition/version/path, selected device identity/capacity
+   and exact destructive action. Require a backup/loss acknowledgement and typed `ERASE`.
+   Targets over **64 GiB** additionally require a large-drive acknowledgement, enforced at
+   the helper boundary too. No acknowledgement overrides eligibility. Changed selection or
+   reinsertion invalidates review; a privilege prompt alone is never confirmation.
+5. **Finish.** Show structured writer phases/byte progress and cooperative cancellation.
+   Verified success follows complete readback and requested provisioning verification.
+   Give manual safe-eject, powered-off TF1 insertion and first-boot instructions; do not
+   imply the handheld has booted. A failed/cancelled operation warns that the card may be
+   incomplete and requires renewed card selection/review. Actual native authorization,
+   cancellation and hardware behavior remain qualification gates.
 
 ## Functional requirements
 
@@ -125,7 +124,8 @@ flowchart TD
 - Keep the UI unprivileged. A small privileged backend owns only the reviewed write
   transaction. It accepts an image descriptor, an already selected disk identity, an explicit
   data mode and optional validated provisioning; it must not accept arbitrary shell commands.
-  Choose and document the Linux authorization mechanism during the technical prototype.
+  The preview uses `pkexec`; AppImage trust and Flatpak host-helper authorization still need
+  explicit design and qualification before release.
 - For fresh install, explicitly remove all previously usable nibOS data on the selected card
   before writing the image, then verify first boot will create a new NIBOS-DATA. The technique
   must be proven on disposable images and spare cards; no privacy-grade wipe is promised.
@@ -143,26 +143,28 @@ flowchart TD
 ## Engineering boundaries
 
 Use a state machine for the operation: `select → validate → review → authorize → revalidate →
-write → flush → verify → provision → verify provision → eject → complete`. Each transition has
-a structured error code and a user-facing recovery message. The backend owns the device for
+write → flush → verify → provision → verify provision → complete`, followed by manual eject
+and first boot. Phases have structured progress and user-facing failures; a stable public
+error-code taxonomy remains release work. The backend owns the device for
 the full transaction; the UI must not infer success from a subprocess exit alone. Persist only
 non-secret diagnostics: app version, release ID, target model/size, phase, byte count, error
 code. Never persist a Wi-Fi password, account password, SSH private key, or full device serial
 in a support bundle.
 
-The first implementation should use tested Linux primitives for enumeration, exclusive open,
-and flushing. The exploratory Linux card preflight in the local nibOS tooling branch is for a
-**stock-derived development-card layout** and cannot recognize a downloadable nibOS image
-card as-is. Extract reusable target-safety logic only after tests show the distinct layouts
-remain separate. The [manual write path](https://github.com/abradburne/nibos/blob/main/docs/install.md#writing-an-image) remains available.
+The Linux adapter uses `lsblk`, sysfs and stable by-id links. Inventory and helper
+revalidation share eligibility rules; exclusive device access and identity checks remain
+mandatory before mutation. Source-built stock-firmware development cards have a different
+layout and are outside the downloadable-image path. The
+[manual write path](https://github.com/abradburne/nibos/blob/main/docs/install.md#writing-an-image)
+remains available.
 
 No embedded firmware, release images, credentials or update signing key are bundled with the
-application. Package format and privilege transport are implementation choices to decide after
-a small Linux prototype.
+application. Linux formats are AppImage and Flatpak only. The preview uses `pkexec`; the installed-package
+trust model and Flatpak host-helper interface remain release requirements.
 
 ### Language and UI decision
 
-**Recommendation for the prototype:** Rust for the application and its headless
+**Accepted implementation:** Rust for the application and its headless
 image-validation and write engine; [Slint](https://docs.slint.dev/latest/docs/slint/guide/platforms/desktop/general/)
 for the guided UI. Slint supports Linux, macOS and Windows from one UI codebase. The writer
 still runs across a narrow, versioned process boundary so the UI stays unprivileged and can
@@ -171,11 +173,10 @@ authorization, exclusive access and eject separately on each OS; one Rust codeba
 make those operating-system rules identical.
 
 The single-language choice fits the developer's preference and keeps image validation and UI
-logic in one toolchain. The Linux prototype must prove Slint's form controls, accessibility,
-progress/cancellation, privilege handoff and packaging before this choice is final. Slint's
-[open-source GPLv3 option](https://slint.dev/faqs) appears compatible with this project's
-GPL-3.0-or-later code; confirm the exact dependency licence before adding it. Kotlin/Compose
-remains an alternative if the Rust UI prototype fails those gates.
+logic in one toolchain. The Linux release must qualify Slint's form controls, accessibility,
+progress/cancellation, privilege handoff and both packaging formats. Slint's
+[open-source GPLv3 option](https://slint.dev/faqs) is used with this project's
+GPL-3.0-or-later code; audit exact dependency licences before distributing either binary format.
 
 ### Raspberry Pi Imager as a reference
 
@@ -200,7 +201,7 @@ whether a new writer is necessary at all.
 | Gate | Evidence required |
 |---|---|
 | Choice | Five representative users can choose DSlot for gaming and explain why plain nibOS differs, using only the flow's copy. |
-| Disk safety | Tests reject internal, mounted, busy, swapped-identity, partition and ambiguous targets; a 6 TB USB disk is never auto-selected merely because it is removable. |
+| Disk safety | Tests reject internal, mounted, busy, swapped-identity, partition and ambiguous targets; a 6 TB USB disk can be visible as unavailable, never auto-selected. Missing stable links cannot enable a write; targets over 64 GiB require separate acknowledgement at the helper boundary. |
 | Image | Tests cover correct release, checksum mismatch, truncation, decompression error, unsupported layout, wrong board and insufficient capacity. |
 | Data mode | Disposable-card tests show fresh install does not resurrect old NIBOS-DATA; the executable rejects preservation requests before opening a target. |
 | Write integrity | Regular-file and disposable-block-image tests show read-back equality, injected short write, read error, unplug and cancellation produce an incomplete result. |
@@ -216,7 +217,8 @@ useful evidence but must not be reported as a successful physical-card boot.
 1. **Design issue and evidence.** Share the two-edition flow, destructive-action wording,
    compatibility rules and this specification with maintainers. Confirm release-source and
    signed-image-index plans. Compare Raspberry Pi Imager's custom catalog and write/verify
-   behavior on disposable images. A feature issue is required before implementation PRs.
+   behavior on disposable images. The proposal and accepted scope are already recorded in issue #2; follow upstream
+   contribution rules for any OS changes, keeping this community application separate.
 2. **Writer contract.** Build a headless Linux path for an official local image and explicit
    removable target. Test on regular files, disposable block images and then a spare card.
    Publish its structured phases and errors to the UI. Keep it a focused reviewable patch.
@@ -226,8 +228,9 @@ useful evidence but must not be reported as a successful physical-card boot.
 4. **Provisioning.** Qualify optional Wi-Fi and SSH setup against the upstream parser and
    actual first boot. Keep preservation outside v1; retained experimental code needs a
    separate design and spare-card qualification before any future supported mode.
-5. **Linux packaging and release.** Document supported distributions and privilege setup,
-   package reproducibly, and run the spare-card hardware matrix.
+5. **Linux packaging and release.** Produce AppImage and Flatpak only. Document supported
+   runtimes and privilege setup, build reproducibly, and qualify each artifact through the
+   spare-card hardware matrix. Do not build .deb, .rpm or another Linux format.
 6. **macOS and Windows.** Add and validate each platform's disk, privilege and eject adapter;
    share the product flow and image-validation contract. Test packaging and physical-card
    writes on each supported OS before announcing support.
@@ -238,9 +241,9 @@ useful evidence but must not be reported as a successful physical-card boot.
 
 - Whether the official card images gain a signed digest index. Upstream GitHub Releases
   are already confirmed as authoritative.
-- Which Linux privilege mechanism can bind the reviewed identity to the opened block device
-  across common distributions, with a clear installed-package trust story.
-- How fresh install invalidates an existing NIBOS-DATA efficiently without suggesting secure
-  erasure, and how compatible reinstall handles unsupported older cards.
+- How the preview's `pkexec` boundary becomes a trustworthy AppImage helper path, and how
+  Flatpak authorizes the narrow host writer without relying on broad host access.
+- Qualifying the implemented stale-data metadata invalidation and readback behavior through
+  the complete packaged GUI on disposable cards; this is not secure erasure.
 - How to qualify a future compatible reinstall separately. The first public version is
   fresh-install-only; it does not wait on preservation evidence.

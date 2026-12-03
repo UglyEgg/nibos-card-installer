@@ -26,6 +26,15 @@ same data directory:
 - `applications/io.github.UglyEgg.NibosCardInstaller.desktop`
 - `icons/hicolor/scalable/apps/io.github.UglyEgg.NibosCardInstaller.svg`
 
-For distribution packages, install the template from `packaging/` and the SVG in the matching
-system desktop/icon directories. The executable must be named `nibos-card-installer` on PATH.
-Do not claim a distro package exists based on this template.
+## Planned release formats
+
+Linux distribution is **AppImage and Flatpak only**; see the
+[accepted decision](decisions/0002-linux-distribution.md). The development registration above
+is not either release format.
+
+Both builders will use the desktop template in `packaging/` and the SVG in `assets/`, while
+adapting the launch command and export locations to their format. Keep the same application
+ID for window grouping. AppImage needs its AppDir/AppRun integration; Flatpak needs exported
+desktop/icon metadata and an explicitly designed, authorized host writer/helper interface.
+A desktop file alone provides neither sandbox escape nor root authorization. Those package
+and privilege paths remain release gates; no .deb, .rpm or other Linux artifact is planned.
