@@ -3,7 +3,7 @@ use super::*;
 use slint::ComponentHandle;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 struct RenderPlatform(Rc<MinimalSoftwareWindow>);
 impl Platform for RenderPlatform {
@@ -14,10 +14,130 @@ impl Platform for RenderPlatform {
     }
 }
 
+fn click(ui: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+}
+
+fn type_text(ui: &AppWindow, text: &str) {
+    use slint::platform::WindowEvent;
+    for character in text.chars() {
+        let text: SharedString = character.to_string().into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+}
+
+fn render(window: &MinimalSoftwareWindow, ui: &AppWindow) {
+    slint::platform::update_timers_and_animations();
+    ui.window().request_redraw();
+    let size = ui.window().size();
+    let mut pixels = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(size.width, size.height);
+    assert!(window.draw_if_needed(|renderer| {
+        renderer.render(pixels.make_mut_slice(), size.width as usize);
+    }));
+}
+
+// Send events through the real view. All service callbacks below are inert fixtures;
+// this verifies navigation and activation, not Rust service wiring or polkit.
+fn exercise_navigation(window: &MinimalSoftwareWindow) {
+    let ui = AppWindow::new().unwrap();
+    let writes = Rc::new(Cell::new(0));
+    let write_calls = writes.clone();
+    ui.on_write_card(move || write_calls.set(write_calls.get() + 1));
+    let refreshes = Rc::new(Cell::new(0));
+    let refresh_calls = refreshes.clone();
+    ui.on_refresh_targets(move || refresh_calls.set(refresh_calls.get() + 1));
+    ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());
+    ui.set_image_path("/local/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into());
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(860, 760));
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ui.get_step(), 1);
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ui.get_step(), 1, "unverified image must block Continue");
+    // Stand in for a successful image service; no download is made.
+    ui.set_image_ready(true);
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ui.get_step(), 2);
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ui.get_step(), 2, "missing destination must block Continue");
+    ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "Fixture card",
+    )])));
+    ui.set_target_index(0);
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ui.get_step(), 3);
+    render(window, &ui);
+    click(&ui, 430.0, 547.0);
+    assert_eq!(writes.get(), 0);
+    click(&ui, 52.0, 427.0);
+    assert!(ui.get_review_ack());
+    click(&ui, 240.0, 499.0);
+    type_text(&ui, "ERAS");
+    assert_eq!(ui.get_confirmation().as_str(), "ERAS");
+    click(&ui, 430.0, 547.0);
+    assert_eq!(
+        writes.get(),
+        0,
+        "partial confirmation must not activate write"
+    );
+    click(&ui, 240.0, 499.0);
+    type_text(&ui, "E");
+    assert!(ui.get_can_write());
+    ui.set_busy(true);
+    render(window, &ui);
+    click(&ui, 430.0, 547.0);
+    assert_eq!(writes.get(), 0, "busy write must not reactivate");
+    ui.set_busy(false);
+    render(window, &ui);
+    click(&ui, 430.0, 547.0);
+    assert_eq!(writes.get(), 1, "reviewed action must reach its callback");
+    // Back must invalidate the typed authorization even if the card is unchanged.
+    click(&ui, 60.0, 708.0);
+    assert_eq!(ui.get_step(), 2);
+    assert_eq!(ui.get_confirmation().as_str(), "");
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ui.get_step(), 3);
+    assert!(!ui.get_can_write());
+    // A failed operation requires a new selection; retry itself must not write.
+    ui.set_step(4);
+    ui.set_write_succeeded(false);
+    render(window, &ui);
+    click(&ui, 430.0, 280.0);
+    assert_eq!(ui.get_step(), 2);
+    assert_eq!(ui.get_target_index(), -1);
+    assert!(!ui.get_review_ack());
+    assert_eq!(refreshes.get(), 1);
+    assert_eq!(writes.get(), 1);
+    ui.hide().unwrap();
+}
+
 #[test]
 fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(RenderPlatform(window.clone()))).unwrap();
+    exercise_navigation(&window);
     let ui = AppWindow::new().unwrap();
     ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());
     ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(

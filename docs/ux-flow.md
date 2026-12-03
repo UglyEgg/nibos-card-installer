@@ -24,6 +24,12 @@ and busy operations. They start no discovery, authorization or writer. Set
 `NIBOS_UX_SNAPSHOT_DIR` when running `cargo test --locked guided_pages_render` to export PPM
 renderings. Fixture screenshots are not evidence of a real successful card write.
 
+The same test sends pointer and keyboard events through the actual view at 860×760.
+It exercises Continue with an unverified image or missing card, partial/exact typed
+confirmation, backup acknowledgement, busy-state activation blocking, Back invalidation
+and failed-write retry requiring a new card selection. Service callbacks are inert fixtures:
+this does not execute the Rust service wiring, authorization, cancellation or a card write.
+
 Manual keyboard/screen-reader use, native platform behavior and the complete installed GUI
 through polkit and physical media remain release gates. Download progress/cancellation,
 file-picker ergonomics, automatic eject and distribution packaging remain separate work.
