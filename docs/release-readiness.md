@@ -23,7 +23,7 @@ game transfer, macOS or Windows support is promised for v1.
 | Fresh installation | Retain regular-file failure tests; test real fresh writes through the complete GUI for both editions, including an existing nibOS card with stale data. Confirm first boot creates fresh data and the requested frontend starts. |
 | Provisioning | Qualify Wi-Fi and SSH end to end on the matched image; no secrets in diagnostics; verify failure/retry guidance. Historical SSH success alone does not qualify Wi-Fi. |
 | Backup and recovery | Either qualify the exposed backup/archive/manifest/recovery path on disposable media, including helper failures, or remove the backup feature from the release UI and document an external backup route. |
-| User flow | Finish review/progress/result UX and accessibility; users can identify image edition, exact destination and destructive action without understanding OS internals. |
+| User flow | Five-stage guided flow is implemented, with guarded review and explicit success/failure views. Software-rendered fixtures and gate checks pass. Still qualify keyboard/screen-reader behavior, actual native interaction, file pickers and representative new-user comprehension. |
 | Release evidence | Record exact source/artifact identities, distro, reader/card, commands and outcomes. Separate automated checks, file fixtures and physical-card observations. No unexplained failed safety test may be presented as passing. |
 
 The existing [hardware observations](hardware-evidence.md) are retained as history. They are
@@ -39,7 +39,7 @@ disposable card and owner coordination; source publication does not authorize a 
    qualified preview or release with its limitations.
 5. Add macOS and Windows adapters and qualify each separately. Game workflows follow them.
 
-A Raspberry Pi Imager catalog is a complementary deliverable recommended by the upstream
-maintainer. Its schema, current upstream metadata, maintenance and integration test need their
-own small implementation; this repository does not claim one already exists. Signed image
+A Raspberry Pi Imager catalog generator and pinned historical comparison prototype now exist;
+see the [comparison](imager-comparison.md). Current-release metadata, hosting/maintenance and
+actual user/write qualification remain pending. Signed image
 digest metadata belongs in a separately agreed upstream release-format change.

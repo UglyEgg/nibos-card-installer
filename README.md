@@ -36,19 +36,21 @@ normal user; only the narrow card helper requests administrator authorization.
 cargo run --locked
 ```
 
-1. Choose the official image download, or enter a local `.img.xz` and its release `SHA256SUMS`.
+1. Choose your experience (DSlot is recommended), then download and verify the official image,
+   or enable local-image inputs for a `.img.xz` and its release `SHA256SUMS`.
 2. Verify the image. Refresh cards and explicitly select the intended whole card by its
    identity and capacity. The app refuses mounted, busy, internal or ambiguous targets. If
    needed, unmount the card's partitions through your desktop file manager and refresh.
 3. Back up games, saves and settings you need. The optional whole-card backup needs a new
    `.img.xz` destination on another disk with at least the card capacity plus 1 GiB free.
    A backup archive and JSON manifest are published only after verification succeeds.
-4. Optionally enter Wi-Fi details and one SSH **public** key. Leave fields blank for image
+4. Optionally enable first-boot setup and enter Wi-Fi details and one SSH **public** key. Leave fields blank for image
    defaults. Never paste a private key. Provisioning stores Wi-Fi credentials in plaintext on
    the boot partition until nibOS applies and removes the file at first boot; an invalid file
    can remain there. Do not share that file. A passwordless console login remains the image
    default; SSH is enabled only when a public key is provisioned.
-5. Review the image and card. Type `ERASE`, then authorize the write in the polkit dialog.
+5. Review the image and card, acknowledge the backup/data-loss reminder and type `ERASE`,
+   then authorize the write in the polkit dialog.
 6. Wait for write, flush, full image readback and any requested provisioning verification.
    A failure after writing starts can leave the card unbootable: fix the cause and start again.
 7. Safely eject through your desktop, insert the card in **TF1**, and let first boot finish.
@@ -95,6 +97,8 @@ provisioning; those results do not qualify every current UI path or a distributa
 - [Accepted scope](docs/decisions/0001-scope.md)
 - [Writer lifecycle and cancellation](docs/operation-lifecycle.md)
 - [Backup format and failure behavior](docs/backup-format.md)
+- [Guided user flow](docs/ux-flow.md)
+- [Raspberry Pi Imager comparison](docs/imager-comparison.md)
 - [Maintainer feedback](https://github.com/abradburne/nibos/issues/2#issuecomment-7367439493)
 - [Contributing and support boundaries](CONTRIBUTING.md)
 

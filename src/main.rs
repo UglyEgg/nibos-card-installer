@@ -105,11 +105,27 @@ fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
     });
 }
 
+fn finish_write(weak: &slint::Weak<AppWindow>, success: bool, message: String) {
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_write_succeeded(success);
+            ui.set_status(message.into());
+            ui.set_cancel_available(false);
+            ui.set_busy(false);
+        }
+    });
+}
+
 fn request_from_selection(
     ui: &AppWindow,
     state: &Selection,
     mode: write::DataMode,
 ) -> Result<WriteRequest> {
+    ensure!(
+        ui.get_image_ready(),
+        "verify the current image before continuing"
+    );
     let image = state.image.as_ref().context("verify an image first")?;
     let sums = state.sums.as_ref().context("checksum file is missing")?;
     let target = state
@@ -180,18 +196,20 @@ fn run_ui() -> Result<()> {
             match result {
                 Ok(image) => {
                     let details = format!(
-                        "Verified {} {} for RG DS+ • {:.2} GiB expanded • SHA-256 {}",
+                        "Verified local {} {} for RG DS+ • {:.2} GiB expanded • SHA-256 {}",
                         image.edition.label(),
                         image.version,
                         image.raw_bytes as f64 / 1024_f64.powi(3),
                         image.compressed_sha256
                     );
+                    let image_edition_is_plain = image.edition == Edition::Plain;
                     let mut guard = state.lock().unwrap();
                     guard.image = Some(image);
                     guard.sums = Some(sums_path);
                     drop(guard);
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
+                            ui.set_edition_index(if image_edition_is_plain { 1 } else { 0 });
                             ui.set_image_details(details.into());
                             ui.set_image_ready(true);
                             ui.set_status(
@@ -277,8 +295,11 @@ fn run_ui() -> Result<()> {
         let Some(ui) = weak.upgrade() else { return };
         ui.set_busy(true);
         ui.set_target_index(-1);
+        ui.set_review_ack(false);
         ui.set_backup_ready(false);
         ui.set_confirmation("".into());
+        ui.set_targets(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+        state.lock().unwrap().targets.clear();
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
         let state = state.clone();
@@ -377,24 +398,39 @@ fn run_ui() -> Result<()> {
     ui.on_write_card(move || {
         let Some(ui) = weak.upgrade() else { return };
         let mode = write::DataMode::Fresh;
-        if ui.get_confirmation().as_str() != "ERASE" { return; }
+        if !ui.get_can_write() {
+            return;
+        }
         let mut request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
             Ok(request) => request,
-            Err(error) => { ui.set_status(format!("Cannot write: {error:#}").into()); ui.set_image_ready(false); return; }
+            Err(error) => {
+                ui.set_status(format!("Cannot write: {error:#}").into());
+                ui.set_image_ready(false);
+                return;
+            }
         };
-        request.provision = match provision::Settings::from_form(
-            ui.get_wifi_ssid().as_str(),
-            ui.get_wifi_password().as_str(),
-            ui.get_ssh_public_key().as_str(),
-        ) {
-            Ok(settings) => settings,
-            Err(error) => { ui.set_status(format!("First-boot settings rejected: {error:#}").into()); return; }
+        request.provision = if ui.get_show_setup() {
+            match provision::Settings::from_form(
+                ui.get_wifi_ssid().as_str(),
+                ui.get_wifi_password().as_str(),
+                ui.get_ssh_public_key().as_str(),
+            ) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    ui.set_status(format!("First-boot settings rejected: {error:#}").into());
+                    return;
+                }
+            }
+        } else {
+            None
         };
         ui.set_wifi_password("".into());
         ui.set_busy(true);
         ui.set_confirmation("".into());
         ui.set_progress_value(0.0);
         ui.set_cancel_available(true);
+        ui.set_step(4);
+        ui.set_write_succeeded(false);
         let cancel = Arc::new(AtomicBool::new(false));
         *cancellation.lock().unwrap() = Some(cancel.clone());
         let cancellation = cancellation.clone();
@@ -405,14 +441,26 @@ fn run_ui() -> Result<()> {
                 let executable = std::env::current_exe()?;
                 let request_json = serde_json::to_string(&request)?;
                 operation::run_writer(
-                    Command::new("pkexec").arg(executable).arg("--write-helper-stdin"),
-                    &request_json, cancel, |event| {
+                    Command::new("pkexec")
+                        .arg(executable)
+                        .arg("--write-helper-stdin"),
+                    &request_json,
+                    cancel,
+                    |event| {
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = weak.upgrade() {
                                 ui.set_progress_value(event.done as f32 / event.total as f32);
                                 if ui.get_cancel_available() {
-                                    ui.set_status(format!("{}: {:.1} GiB / {:.1} GiB", event.phase, event.done as f64 / 1024_f64.powi(3), event.total as f64 / 1024_f64.powi(3)).into());
+                                    ui.set_status(
+                                        format!(
+                                            "{}: {:.1} GiB / {:.1} GiB",
+                                            event.phase,
+                                            event.done as f64 / 1024_f64.powi(3),
+                                            event.total as f64 / 1024_f64.powi(3)
+                                        )
+                                        .into(),
+                                    );
                                 }
                             }
                         });
@@ -421,8 +469,17 @@ fn run_ui() -> Result<()> {
             })();
             *cancellation.lock().unwrap() = None;
             match result {
-                Ok(()) => set_status(&weak, "Card write and read-back verified. Safely eject it, then insert it in TF1.".into(), false),
-                Err(error) => set_status(&weak, format!("Write failed or was cancelled: {error:#}. If writing started, the card may be incomplete; retry from the beginning."), false),
+                Ok(()) => finish_write(
+                    &weak,
+                    true,
+                    "The image and requested first-boot settings passed readback verification."
+                        .into(),
+                ),
+                Err(error) => finish_write(
+                    &weak,
+                    false,
+                    format!("Write failed or was cancelled: {error:#}"),
+                ),
             }
         });
     });
@@ -475,3 +532,6 @@ fn main() -> Result<()> {
         Some(other) => bail!("unknown option {other}"),
     }
 }
+
+#[cfg(test)]
+mod ux_tests;
