@@ -1,4 +1,7 @@
-use crate::image::{CheckedImage, Edition, checksum_for, filename_identity, inspect};
+use crate::image::{
+    CheckedImage, Edition, InspectionProgress, checksum_for, filename_identity,
+    inspect_with_progress,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::fs::{self, File};
@@ -171,6 +174,7 @@ pub enum DownloadProgress {
     CheckingCache,
     Downloading { received: u64, total: u64 },
     Verifying,
+    Inspecting(InspectionProgress),
 }
 
 // Own the child on every path, including a local disk error or oversized response.
@@ -330,7 +334,9 @@ fn download_verified_with(
     let expected = checksum_for(Path::new(&choice.image_name), &staged_sums)?;
     if image.exists() {
         progress(DownloadProgress::CheckingCache);
-        if let Ok(checked) = inspect(&image, &expected) {
+        if let Ok(checked) = inspect_with_progress(&image, &expected, |event| {
+            progress(DownloadProgress::Inspecting(event))
+        }) {
             fs::rename(&staged_sums, &sums)?;
             return Ok((checked, sums));
         }
@@ -342,7 +348,9 @@ fn download_verified_with(
         progress,
     )?;
     progress(DownloadProgress::Verifying);
-    let mut checked = inspect(&staged, &expected)?;
+    let mut checked = inspect_with_progress(&staged, &expected, |event| {
+        progress(DownloadProgress::Inspecting(event))
+    })?;
     fs::rename(&staged_sums, &sums)?;
     fs::rename(&staged, &image)?;
     checked.path = image.canonicalize()?;

@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use xz2::read::XzDecoder;
 
 const SECTOR: u64 = 512;
@@ -102,6 +103,21 @@ pub fn is_hash(value: &str) -> bool {
 }
 
 pub fn inspect(path: &Path, expected_compressed_hash: &str) -> Result<CheckedImage> {
+    inspect_with_progress(path, expected_compressed_hash, |_| {})
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InspectionProgress {
+    Compressed { checked: u64, total: u64 },
+    Expanded { checked: u64 },
+    Layout,
+}
+
+pub fn inspect_with_progress(
+    path: &Path,
+    expected_compressed_hash: &str,
+    mut progress: impl FnMut(InspectionProgress),
+) -> Result<CheckedImage> {
     ensure!(
         is_hash(expected_compressed_hash),
         "expected SHA-256 is invalid"
@@ -110,8 +126,27 @@ pub fn inspect(path: &Path, expected_compressed_hash: &str) -> Result<CheckedIma
     let canonical = path.canonicalize().context("image does not exist")?;
     ensure!(canonical.is_file(), "image is not a regular file");
     let mut compressed = File::open(&canonical).context("open image")?;
+    let total = compressed.metadata()?.len();
     let mut compressed_hash = Sha256::new();
-    std::io::copy(&mut compressed, &mut compressed_hash).context("hash compressed image")?;
+    let mut buffer = [0_u8; 1024 * 1024];
+    let mut checked = 0;
+    let mut reported = Instant::now();
+    progress(InspectionProgress::Compressed { checked, total });
+    loop {
+        let count = compressed
+            .read(&mut buffer)
+            .context("hash compressed image")?;
+        if count == 0 {
+            break;
+        }
+        compressed_hash.update(&buffer[..count]);
+        checked += count as u64;
+        if reported.elapsed() >= Duration::from_millis(100) {
+            progress(InspectionProgress::Compressed { checked, total });
+            reported = Instant::now();
+        }
+    }
+    progress(InspectionProgress::Compressed { checked, total });
     let actual_compressed = format!("{:x}", compressed_hash.finalize());
     ensure!(
         actual_compressed.eq_ignore_ascii_case(expected_compressed_hash),
@@ -123,7 +158,8 @@ pub fn inspect(path: &Path, expected_compressed_hash: &str) -> Result<CheckedIma
     let mut raw_hash = Sha256::new();
     let mut prefix = Vec::with_capacity(PREFIX);
     let mut raw_bytes = 0_u64;
-    let mut buffer = [0_u8; 1024 * 1024];
+    reported = Instant::now();
+    progress(InspectionProgress::Expanded { checked: 0 });
     loop {
         let n = decoder.read(&mut buffer).context("decompress image")?;
         if n == 0 {
@@ -134,15 +170,21 @@ pub fn inspect(path: &Path, expected_compressed_hash: &str) -> Result<CheckedIma
             .context("image size overflow")?;
         ensure!(raw_bytes <= MAX_IMAGE, "expanded image is too large");
         raw_hash.update(&buffer[..n]);
+        if reported.elapsed() >= Duration::from_millis(100) {
+            progress(InspectionProgress::Expanded { checked: raw_bytes });
+            reported = Instant::now();
+        }
         if prefix.len() < PREFIX {
             let take = n.min(PREFIX - prefix.len());
             prefix.extend_from_slice(&buffer[..take]);
         }
     }
+    progress(InspectionProgress::Expanded { checked: raw_bytes });
     ensure!(
         raw_bytes.is_multiple_of(SECTOR),
         "image length is not sector aligned"
     );
+    progress(InspectionProgress::Layout);
     let (data_start, system_partitions) = parse_gpt_layout(&prefix, raw_bytes)?;
     Ok(CheckedImage {
         path: canonical,
@@ -361,5 +403,41 @@ mod tests {
         )
         .unwrap();
         assert!(checksum_for(Path::new(name), &sums).is_err());
+    }
+
+    #[test]
+    fn progress_preserves_checksum_decompression_and_layout_rejection() {
+        use std::io::Write;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("dslot-1.0.0-beta3-rg-ds-plus.img.xz");
+        let raw = vec![0x5a_u8; 2 * 1024 * 1024]; // Deliberately has no valid GPT.
+        let mut encoder = xz2::write::XzEncoder::new(Vec::new(), 1);
+        encoder.write_all(&raw).unwrap();
+        let compressed = encoder.finish().unwrap();
+        std::fs::write(&path, &compressed).unwrap();
+        let mut events = Vec::new();
+        assert!(inspect_with_progress(&path, &"0".repeat(64), |e| events.push(e)).is_err());
+        assert!(
+            events
+                .iter()
+                .all(|e| matches!(e, InspectionProgress::Compressed { .. }))
+        );
+        events.clear();
+        let expected = format!("{:x}", Sha256::digest(&compressed));
+        assert!(inspect_with_progress(&path, &expected, |e| events.push(e)).is_err());
+        assert!(events.contains(&InspectionProgress::Compressed {
+            checked: compressed.len() as u64,
+            total: compressed.len() as u64
+        }));
+        assert!(events.contains(&InspectionProgress::Expanded {
+            checked: raw.len() as u64
+        }));
+        assert_eq!(events.last(), Some(&InspectionProgress::Layout));
+        let truncated = &compressed[..compressed.len() / 2];
+        std::fs::write(&path, truncated).unwrap();
+        events.clear();
+        let expected = format!("{:x}", Sha256::digest(truncated));
+        assert!(inspect_with_progress(&path, &expected, |e| events.push(e)).is_err());
+        assert!(!events.contains(&InspectionProgress::Layout));
     }
 }

@@ -9,11 +9,14 @@ The native Slint app now presents five stages:
    Lookup, checksum fetch, cache verification, transfer bytes/percentage and expanded-image
    verification have separate states. Progress appears near the top, including at minimum size.
    Continue stays blocked until verification succeeds.
-3. **Card and setup:** explicit card selection and backup reminder; optional backup and Wi-Fi/SSH
+3. **Card and setup:** external USB/MMC inventory includes unavailable devices and reasons.
+   Explicit eligible card selection and backup reminder; optional backup and Wi-Fi/SSH
    sections are collapsed until requested. Hidden setup fields are not applied.
 4. **Review:** exact verified image and selected card, data-loss warning, backup/loss acknowledgement
    and typed `ERASE`. Writing requires all gates plus an idle app; changing image/card invalidates
-   confirmation. The helper independently revalidates the reviewed image and target.
+   confirmation. Drives over 64 GiB require an additional acknowledgement, enforced again by
+   the helper. Missing stable identifiers prevent writing rather than hiding the entire inventory.
+   The helper independently revalidates the reviewed image and target.
 5. **Finish:** live write/cancel state, followed by an explicit success or failure result.
    Success explains manual safe eject, TF1 insertion and first boot. Failure requires renewed
    card selection/review; it never presents a verified success state.
@@ -45,3 +48,17 @@ than a fabricated percentage. Download cancellation remains unimplemented.
 Manual keyboard/screen-reader use, native platform behavior and the complete installed GUI
 through polkit and physical media remain release gates. Download cancellation,
 file-picker ergonomics, automatic eject and distribution packaging remain separate work.
+
+Cached and local image checks now report compressed bytes/percentage, expanded bytes checked
+and layout validation separately. Expanded checking has no guessed completion percentage.
+SHA-256 is optimized in the development profile to avoid making full-image checks excessively
+slow in previews; release builds already optimize dependencies. Verification still hashes the
+whole compressed file, streams/hashes the expanded image and validates its layout.
+
+The device inventory is broader than write eligibility. Read-only/mounted/large USB disks can
+be visible with reasons, while writing retains the existing removable-media, capacity, stable
+identity, disk sequence and occupancy requirements. A missing `/dev/disk/by-id` is an empty
+identity set, never permission to use `/dev/sdX` directly. The current agent launch environment
+hides that directory; testing actual media requires running on a desktop with the device links
+available. Use `cargo run --locked -- --list-devices` for metadata-only diagnostics. It never
+opens a target block device, mounts or unmounts anything.

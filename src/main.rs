@@ -22,6 +22,8 @@ struct WriteRequest {
     mode: write::DataMode,
     #[serde(default)]
     provision: Option<provision::Settings>,
+    #[serde(default)]
+    large_target_ack: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,7 +35,7 @@ struct BackupRequest {
 struct Selection {
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
-    targets: Vec<target::Target>,
+    targets: Vec<target::InventoryEntry>,
     releases: Vec<release::Choice>,
 }
 
@@ -59,11 +61,45 @@ fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
     inspect(image_path, &expected)
 }
 
+fn inspection_activity(
+    event: nibos_card_installer::image::InspectionProgress,
+) -> (String, f32, bool) {
+    use nibos_card_installer::image::InspectionProgress::*;
+    match event {
+        Compressed { checked, total } => (
+            format!(
+                "Checking compressed-file checksum: {:.1} / {:.1} MiB",
+                checked as f64 / 1048576.0,
+                total as f64 / 1048576.0
+            ),
+            if total > 0 {
+                (checked as f32 / total as f32).min(1.0)
+            } else {
+                0.0
+            },
+            false,
+        ),
+        Expanded { checked } => (
+            format!(
+                "Decompressing and hashing image: {:.2} GiB checked. This can take a few minutes.",
+                checked as f64 / 1024_f64.powi(3)
+            ),
+            0.0,
+            true,
+        ),
+        Layout => ("Checking RG DS+ partition layout…".to_owned(), 0.0, true),
+    }
+}
+
 fn checked_request(request: &str) -> Result<(WriteRequest, CheckedImage, target::Target)> {
     let request: WriteRequest = serde_json::from_str(request).context("invalid write request")?;
     ensure!(
         request.mode == write::DataMode::Fresh,
         "v1 supports fresh installs only; data-preserving reinstall is not available"
+    );
+    ensure!(
+        request.target.size <= target::LARGE_TARGET_BYTES || request.large_target_ack,
+        "a target larger than 64 GiB requires additional confirmation"
     );
     let image = checked_local(&request.image_path, &request.sums_path)?;
     ensure!(
@@ -149,6 +185,7 @@ fn request_from_selection(
     let target = state
         .targets
         .get(ui.get_target_index() as usize)
+        .and_then(|entry| entry.target.as_ref())
         .context("select a card first")?;
     ensure!(
         image.path.to_string_lossy() == ui.get_image_path().as_str()
@@ -163,6 +200,7 @@ fn request_from_selection(
         target: target.clone(),
         mode,
         provision: None,
+        large_target_ack: ui.get_large_target_ack(),
     })
 }
 
@@ -213,7 +251,24 @@ fn run_ui() -> Result<()> {
         let state = state.clone();
         let weak = weak.clone();
         std::thread::spawn(move || {
-            let result = checked_local(&image_path, &sums_path);
+            let result = (|| {
+                let expected = checksum_for(&image_path, &sums_path)?;
+                nibos_card_installer::image::inspect_with_progress(
+                    &image_path,
+                    &expected,
+                    |event| {
+                        let weak = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                let (text, progress, indeterminate) = inspection_activity(event);
+                                ui.set_image_activity(text.into());
+                                ui.set_download_progress(progress);
+                                ui.set_download_indeterminate(indeterminate);
+                            }
+                        });
+                    },
+                )
+            })();
             match result {
                 Ok(image) => {
                     let details = format!(
@@ -350,6 +405,7 @@ fn run_ui() -> Result<()> {
                                         total as f64 / 1048576.0, received as f64 / total as f64 * 100.0),
                                     received as f32 / total as f32, false),
                                 Verifying => ("Download complete. Verifying checksum, expanded image and RG DS+ layout…".to_owned(), 1.0, true),
+                                Inspecting(event) => inspection_activity(event),
                             };
                             ui.set_image_activity(activity.into());
                             ui.set_download_progress(progress);
@@ -386,10 +442,34 @@ fn run_ui() -> Result<()> {
 
     let weak = ui.as_weak();
     let state = selected.clone();
+    ui.on_select_target(move |index| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_target_eligible(false);
+        ui.set_target_large(false);
+        ui.set_large_target_ack(false);
+        if let Some(entry) = state.lock().unwrap().targets.get(index as usize) {
+            ui.set_target_eligible(entry.target.is_some());
+            ui.set_target_large(entry.size > target::LARGE_TARGET_BYTES);
+            ui.set_target_details(
+                if entry.target.is_some() {
+                    entry.display()
+                } else {
+                    entry.unavailable_reason.clone()
+                }
+                .into(),
+            );
+        }
+    });
+    let weak = ui.as_weak();
+    let state = selected.clone();
     ui.on_refresh_targets(move || {
         let Some(ui) = weak.upgrade() else { return };
         ui.set_busy(true);
         ui.set_target_index(-1);
+        ui.set_target_eligible(false);
+        ui.set_target_large(false);
+        ui.set_large_target_ack(false);
+        ui.set_target_details("No device selected.".into());
         ui.set_review_ack(false);
         ui.set_backup_ready(false);
         ui.set_confirmation("".into());
@@ -398,7 +478,7 @@ fn run_ui() -> Result<()> {
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
         let state = state.clone();
-        std::thread::spawn(move || match target::discover() {
+        std::thread::spawn(move || match target::inventory() {
             Ok(targets) => {
                 let labels: Vec<SharedString> =
                     targets.iter().map(|t| t.display().into()).collect();
@@ -424,7 +504,7 @@ fn run_ui() -> Result<()> {
         let Some(ui) = weak.upgrade() else { return };
         let target = {
             let guard = state.lock().unwrap();
-            guard.targets.get(ui.get_target_index() as usize).cloned()
+            guard.targets.get(ui.get_target_index() as usize).and_then(|entry| entry.target.clone())
         };
         let Some(target) = target else { ui.set_status("Select a card first.".into()); return };
         let output = PathBuf::from(ui.get_backup_path().to_string());
@@ -616,6 +696,13 @@ fn main() -> Result<()> {
                 checked.raw_bytes,
                 checked.raw_sha256
             );
+            Ok(())
+        }
+        Some("--list-devices") => {
+            ensure!(args.next().is_none(), "unexpected inventory arguments");
+            for entry in target::inventory()? {
+                println!("{}", entry.display());
+            }
             Ok(())
         }
         Some("--list-cards") => {

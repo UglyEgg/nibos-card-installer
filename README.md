@@ -43,7 +43,8 @@ cargo run --locked
    is checked by default. Review its filename/size, then download with progress and verification.
    Uncheck it to choose another published image or enable local `.img.xz` / `SHA256SUMS` inputs.
 2. Verify the image. Refresh cards and explicitly select the intended whole card by its
-   identity and capacity. The app refuses mounted, busy, internal or ambiguous targets. If
+   identity and capacity. The inventory shows external USB/MMC devices with explicit reasons when they cannot be used.
+   Writing still refuses mounted, busy, internal or ambiguous targets. If
    needed, unmount the card's partitions through your desktop file manager and refresh.
 3. Back up games, saves and settings you need. The optional whole-card backup needs a new
    `.img.xz` destination on another disk with at least the card capacity plus 1 GiB free.
@@ -54,7 +55,8 @@ cargo run --locked
    can remain there. Do not share that file. A passwordless console login remains the image
    default; SSH is enabled only when a public key is provisioned.
 5. Review the image and card, acknowledge the backup/data-loss reminder and type `ERASE`,
-   then authorize the write in the polkit dialog.
+   then authorize the write in the polkit dialog. Targets larger than 64 GiB require a
+   separate acknowledgement; this never overrides device safety checks.
 6. Wait for write, flush, full image readback and any requested provisioning verification.
    A failure after writing starts can leave the card unbootable: fix the cause and start again.
 7. Safely eject through your desktop, insert the card in **TF1**, and let first boot finish.

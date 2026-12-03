@@ -11,6 +11,10 @@ export component AppWindow inherits Window {
     in-out property <string> sums-path;
     in-out property <[string]> targets;
     in-out property <int> target-index: -1;
+    in-out property <bool> target-eligible: false;
+    in-out property <bool> target-large: false;
+    in-out property <bool> large-target-ack: false;
+    in-out property <string> target-details: "No device selected.";
     in-out property <int> edition-index: 0;
     in-out property <string> image-details: "Choose an official download or a local image and SHA256SUMS file.";
     in-out property <string> status: "Ready";
@@ -37,13 +41,14 @@ export component AppWindow inherits Window {
     in-out property <bool> download-indeterminate: true;
     in-out property <bool> show-backup: false;
     in-out property <bool> show-setup: false;
-    out property <bool> can-write: !root.busy && root.step == 3 && root.image-ready && root.target-index >= 0 && root.target-index < root.targets.length && root.review-ack && root.confirmation == "ERASE";
+    out property <bool> can-write: !root.busy && root.step == 3 && root.image-ready && root.target-eligible && root.target-index >= 0 && root.target-index < root.targets.length && root.review-ack && (!root.target-large || root.large-target-ack) && root.confirmation == "ERASE";
     callback download-image();
     callback refresh-releases();
     callback select-release(int);
     callback select-current-release();
     callback inspect-image();
     callback refresh-targets();
+    callback select-target(int);
     callback backup-card();
     callback write-card();
     callback cancel-write();
@@ -131,16 +136,17 @@ export component AppWindow inherits Window {
                 Text { text: "Choose your firmware card"; font-size: 24px; font-weight: 700; }
                 Text { text: "Select the whole removable card for TF1. Check its model, capacity and identity. Nothing is selected automatically."; wrap: word-wrap; }
                 HorizontalBox {
-                    ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; root.review-ack = false; root.backup-ready = false; } }
+                    ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; root.review-ack = false; root.backup-ready = false; root.select-target(root.target-index); } }
                     Button { text: "Refresh cards"; enabled: !root.busy; clicked => { root.refresh-targets(); } }
                 }
+                Text { text: root.target-details; wrap: word-wrap; color: root.target-eligible ? #626b78 : #a02b25; }
                 Text { text: "Back up games, saves and settings you need. Fresh install replaces the card's contents; it does not preserve NIBOS-DATA."; wrap: word-wrap; color: #a02b25; }
                 CheckBox { text: "Make a whole-card backup here (optional)"; checked <=> root.show-backup; enabled: !root.busy; }
                 if root.show-backup : VerticalBox { alignment: start;
                     spacing: 8px;
                     Text { text: "New .img.xz path on another disk, with at least the card capacity plus 1 GiB free:"; wrap: word-wrap; }
                     LineEdit { text <=> root.backup-path; enabled: !root.busy; }
-                    Button { text: "Back up selected card"; enabled: !root.busy && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
+                    Button { text: "Back up selected card"; enabled: !root.busy && root.target-eligible && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
                     Text { text: root.backup-ready ? "A verified backup was made for this selection." : "No backup has been made for this selection in this session."; wrap: word-wrap; }
                 }
                 CheckBox { text: "Set up Wi-Fi or SSH for first boot (optional)"; checked <=> root.show-setup; enabled: !root.busy; }
@@ -166,6 +172,8 @@ export component AppWindow inherits Window {
                 Text { text: "FRESH INSTALL — the selected card's system, games, saves and settings will be replaced. This is not a secure wipe."; color: #a02b25; font-weight: 700; wrap: word-wrap; }
                 Text { text: root.show-setup ? "Wi-Fi: " + (root.wifi-ssid != "" ? root.wifi-ssid : "image default") + "\nSSH: " + (root.ssh-public-key != "" ? "one public key" : "off") : "First-boot setup: image defaults."; wrap: word-wrap; }
                 CheckBox { text: "I have backed up anything I need, or I accept losing this card's contents."; checked <=> root.review-ack; }
+                if root.target-large : Text { text: "Warning: this drive is larger than 64 GiB. Check its identity and capacity again before erasing it."; wrap: word-wrap; color: #a02b25; font-weight: 700; }
+                if root.target-large : CheckBox { text: "I confirm this large drive is the intended destination."; checked <=> root.large-target-ack; }
                 Text { text: "Type ERASE to confirm this card:"; }
                 LineEdit { text <=> root.confirmation; }
                 Button { text: "Erase card, install and verify"; enabled: root.can-write; clicked => { root.write-card(); } }
@@ -190,7 +198,7 @@ export component AppWindow inherits Window {
         if root.step < 4 : HorizontalBox {
             Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
             Text { text: ""; horizontal-stretch: 1; }
-            if root.step < 3 : Button { text: "Continue"; enabled: !root.busy && root.step < 3 && (root.step != 1 || root.image-ready) && (root.step != 2 || root.target-index >= 0); clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } } }
+            if root.step < 3 : Button { text: "Continue"; enabled: !root.busy && root.step < 3 && (root.step != 1 || root.image-ready) && (root.step != 2 || (root.target-index >= 0 && root.target-eligible)); clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } } }
         }
     }
 }

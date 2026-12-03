@@ -92,6 +92,7 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
         "Fixture card",
     )])));
     ui.set_target_index(0);
+    ui.set_target_eligible(true);
     render(window, &ui);
     click(&ui, 785.0, 708.0);
     assert_eq!(ui.get_step(), 3);
@@ -152,6 +153,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
         "Fixture USB reader — 59.5 GiB — TEST-CARD — /dev/disk/by-id/fixture",
     )])));
     ui.set_target_index(0);
+    ui.set_target_eligible(true);
     ui.set_image_ready(true);
     ui.set_image_path("/local/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into());
     ui.set_release_options(ModelRc::new(VecModel::from(vec![SharedString::from(
@@ -165,6 +167,15 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     ui.set_review_ack(true);
     ui.set_confirmation("ERASE".into());
     assert!(ui.get_can_write());
+    ui.set_target_large(true);
+    assert!(!ui.get_can_write());
+    ui.set_large_target_ack(true);
+    assert!(ui.get_can_write());
+    ui.set_target_eligible(false);
+    assert!(!ui.get_can_write());
+    ui.set_target_eligible(true);
+    ui.set_target_large(false);
+    ui.set_large_target_ack(false);
     ui.set_busy(true);
     assert!(!ui.get_can_write());
     ui.set_busy(false);
@@ -194,18 +205,31 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     for (width, height) in [(860, 760), (700, 620)] {
         ui.window()
             .set_size(slint::PhysicalSize::new(width, height));
-        for index in 0..10 {
-            let step = if index >= 8 {
-                1
-            } else if index == 7 {
-                2
-            } else {
-                index.min(4)
+        for index in 0..12 {
+            let step = match index {
+                7 | 11 => 2,
+                8 | 9 => 1,
+                10 => 3,
+                _ => index.min(4),
             };
             ui.set_step(step);
             ui.set_write_succeeded(index == 4);
-            ui.set_busy(index == 6 || index >= 8);
-            ui.set_image_ready(index < 8);
+            ui.set_busy(index == 6 || index == 8 || index == 9);
+            ui.set_image_ready(index != 8 && index != 9);
+            ui.set_target_large(index == 10 || index == 11);
+            ui.set_target_eligible(index != 11);
+            ui.set_large_target_ack(false);
+            let label = match index {
+                10 => "Fixture USB card — 119.2 GiB — LARGE-TEST-CARD",
+                11 => {
+                    "Fixture USB data disk — 5589.0 GiB [Unavailable: mounted or in use; stable identity unavailable]"
+                }
+                _ => "Fixture USB reader — 59.5 GiB — TEST-CARD — /dev/disk/by-id/fixture",
+            };
+            ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
+                label,
+            )])));
+            ui.set_target_details(if index == 11 { "Mounted or in use; stable identity unavailable. This device cannot be used for writing." } else { "Fixture device selected." }.into());
             ui.set_download_progress(0.5);
             ui.set_download_indeterminate(index == 9);
             ui.set_image_activity(

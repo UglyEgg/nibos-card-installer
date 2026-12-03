@@ -22,3 +22,7 @@ xz2 = "0.1"
 [build-dependencies]
 slint-build = "=1.19.1"
 
+# Keep multi-gigabyte verification usable in development previews too.
+[profile.dev.package.sha2]
+opt-level = 3
+
