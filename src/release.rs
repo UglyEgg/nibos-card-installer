@@ -1,9 +1,11 @@
-use crate::image::{Edition, checksum_for, filename_identity, inspect};
-use anyhow::{Context, Result, bail, ensure};
+use crate::image::{CheckedImage, Edition, checksum_for, filename_identity, inspect};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/abradburne/nibos/releases?per_page=10";
 
@@ -23,6 +25,7 @@ struct Release {
 
 #[derive(Clone, Debug)]
 pub struct Choice {
+    pub edition: Edition,
     pub tag: String,
     pub image_name: String,
     pub image_url: String,
@@ -30,8 +33,9 @@ pub struct Choice {
     pub sums_url: String,
 }
 
-fn choose(json: &str, edition: Edition) -> Result<Choice> {
+fn choices(json: &str) -> Result<Vec<Choice>> {
     let releases: Vec<Release> = serde_json::from_str(json).context("parse GitHub release list")?;
+    let mut choices = Vec::new();
     for release in releases.into_iter().filter(|r| !r.draft) {
         let Some(sums) = release.assets.iter().find(|a| a.name == "SHA256SUMS") else {
             continue;
@@ -47,14 +51,18 @@ fn choose(json: &str, edition: Edition) -> Result<Choice> {
             let Ok((asset_edition, version)) = filename_identity(Path::new(&asset.name)) else {
                 continue;
             };
-            if asset_edition != edition || release.tag_name != format!("v{version}") {
+            if release.tag_name != format!("v{version}") {
                 continue;
             }
-            ensure!(asset.size > 0, "release image reports zero bytes");
+            ensure!(
+                asset.size > 0 && asset.size <= 32 * 1024 * 1024 * 1024,
+                "release image reports invalid size"
+            );
             check_url(&asset.browser_download_url)?;
             check_url(&sums.browser_download_url)?;
-            return Ok(Choice {
-                tag: release.tag_name,
+            choices.push(Choice {
+                edition: asset_edition,
+                tag: release.tag_name.clone(),
                 image_name: asset.name.clone(),
                 image_url: asset.browser_download_url.clone(),
                 image_size: asset.size,
@@ -62,7 +70,18 @@ fn choose(json: &str, edition: Edition) -> Result<Choice> {
             });
         }
     }
-    bail!("no published RG DS+ image and SHA256SUMS found for this edition")
+    ensure!(
+        !choices.is_empty(),
+        "no published RG DS+ images and SHA256SUMS found"
+    );
+    Ok(choices)
+}
+
+fn choose(json: &str, edition: Edition) -> Result<Choice> {
+    choices(json)?
+        .into_iter()
+        .find(|c| c.edition == edition)
+        .context("no published RG DS+ image and SHA256SUMS found for this edition")
 }
 
 fn check_url(url: &str) -> Result<()> {
@@ -120,6 +139,8 @@ fn curl_file(url: &str, path: &Path) -> Result<()> {
             "30",
             "--speed-limit",
             "1024",
+            "--max-time",
+            "30",
             "--user-agent",
             "nibos-card-installer/0.1",
         ])
@@ -140,13 +161,158 @@ pub fn current(edition: Edition) -> Result<Choice> {
     choose(&json, edition)
 }
 
+pub fn available() -> Result<Vec<Choice>> {
+    choices(&curl_text(RELEASES_URL)?)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadProgress {
+    Checksums,
+    CheckingCache,
+    Downloading { received: u64, total: u64 },
+    Verifying,
+}
+
+// Own the child on every path, including a local disk error or oversized response.
+// Stderr uses a separate staging file so it cannot deadlock a full pipe.
+fn receive_download(
+    command: &mut Command,
+    path: &Path,
+    expected_size: u64,
+    progress: &mut (impl FnMut(DownloadProgress) + ?Sized),
+) -> Result<()> {
+    let mut file = File::create(path).context("create download staging file")?;
+    let mut diagnostics = tempfile::tempfile()?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(diagnostics.try_clone()?))
+        .spawn()
+        .context("start image download")?;
+    let result = (|| {
+        let mut output = child.stdout.take().context("missing download stream")?;
+        let mut received = 0;
+        let mut reported = Instant::now();
+        let mut buffer = [0_u8; 64 * 1024];
+        progress(DownloadProgress::Downloading {
+            received,
+            total: expected_size,
+        });
+        loop {
+            let count = output.read(&mut buffer).context("read image download")?;
+            if count == 0 {
+                break;
+            }
+            received += count as u64;
+            ensure!(received <= expected_size, "download exceeds release length");
+            file.write_all(&buffer[..count])
+                .context("write image download")?;
+            if reported.elapsed() >= Duration::from_millis(100) {
+                progress(DownloadProgress::Downloading {
+                    received,
+                    total: expected_size,
+                });
+                reported = Instant::now();
+            }
+        }
+        let status = child.wait().context("wait for image download")?;
+        diagnostics.seek(SeekFrom::Start(0))?;
+        let mut message = String::new();
+        diagnostics.take(8192).read_to_string(&mut message)?;
+        ensure!(status.success(), "download failed: {}", message.trim());
+        ensure!(
+            received == expected_size,
+            "download length does not match release"
+        );
+        file.sync_all().context("sync downloaded image")?;
+        progress(DownloadProgress::Downloading {
+            received,
+            total: expected_size,
+        });
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
 pub fn download(choice: &Choice, directory: &Path) -> Result<(PathBuf, PathBuf)> {
+    let (image, sums) = download_verified(choice, directory, |_| {})?;
+    Ok((image.path, sums))
+}
+
+pub fn download_verified(
+    choice: &Choice,
+    directory: &Path,
+    mut progress: impl FnMut(DownloadProgress),
+) -> Result<(CheckedImage, PathBuf)> {
+    download_verified_with(
+        choice,
+        directory,
+        &mut progress,
+        |url, path, size, progress| {
+            let Some(size) = size else {
+                return curl_file(url, path);
+            };
+            let mut command = Command::new("curl");
+            command
+                .args([
+                    "--fail",
+                    "--location",
+                    "--silent",
+                    "--show-error",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--connect-timeout",
+                    "15",
+                    "--speed-time",
+                    "30",
+                    "--speed-limit",
+                    "1024",
+                    "--max-time",
+                    "7200",
+                    "--user-agent",
+                    "nibos-card-installer/0.1",
+                ])
+                .arg(url);
+            receive_download(&mut command, path, size, progress)
+        },
+    )
+}
+
+fn download_verified_with(
+    choice: &Choice,
+    directory: &Path,
+    progress: &mut dyn FnMut(DownloadProgress),
+    mut fetch: impl FnMut(&str, &Path, Option<u64>, &mut dyn FnMut(DownloadProgress)) -> Result<()>,
+) -> Result<(CheckedImage, PathBuf)> {
+    ensure!(
+        choice.image_size > 0 && choice.image_size <= 32 * 1024 * 1024 * 1024,
+        "invalid image download size"
+    );
     ensure!(
         Path::new(&choice.image_name)
             .file_name()
             .and_then(|name| name.to_str())
             == Some(choice.image_name.as_str()),
         "invalid release asset path"
+    );
+    let (edition, version) = filename_identity(Path::new(&choice.image_name))?;
+    ensure!(
+        edition == choice.edition && choice.tag == format!("v{version}"),
+        "release identity mismatch"
+    );
+    let base = format!(
+        "https://github.com/abradburne/nibos/releases/download/{}",
+        choice.tag
+    );
+    ensure!(
+        choice.image_url == format!("{base}/{}", choice.image_name)
+            && choice.sums_url == format!("{base}/SHA256SUMS"),
+        "unexpected release asset URL"
     );
     fs::create_dir_all(directory).context("create download directory")?;
     let image = directory.join(&choice.image_name);
@@ -159,24 +325,28 @@ pub fn download(choice: &Choice, directory: &Path) -> Result<(PathBuf, PathBuf)>
     let staged_sums = stage_dir.path().join("SHA256SUMS");
     check_url(&choice.image_url)?;
     check_url(&choice.sums_url)?;
-    curl_file(&choice.sums_url, &staged_sums)?;
+    progress(DownloadProgress::Checksums);
+    fetch(&choice.sums_url, &staged_sums, None, progress)?;
     let expected = checksum_for(Path::new(&choice.image_name), &staged_sums)?;
     if image.exists() {
-        if inspect(&image, &expected).is_ok() {
+        progress(DownloadProgress::CheckingCache);
+        if let Ok(checked) = inspect(&image, &expected) {
             fs::rename(&staged_sums, &sums)?;
-            return Ok((image, sums));
+            return Ok((checked, sums));
         }
-        fs::remove_file(&image).context("remove damaged cached image")?;
     }
-    curl_file(&choice.image_url, &staged)?;
-    ensure!(
-        fs::metadata(&staged)?.len() == choice.image_size,
-        "download length does not match release"
-    );
-    inspect(&staged, &expected)?;
+    fetch(
+        &choice.image_url,
+        &staged,
+        Some(choice.image_size),
+        progress,
+    )?;
+    progress(DownloadProgress::Verifying);
+    let mut checked = inspect(&staged, &expected)?;
     fs::rename(&staged_sums, &sums)?;
     fs::rename(&staged, &image)?;
-    Ok((image, sums))
+    checked.path = image.canonicalize()?;
+    Ok((checked, sums))
 }
 
 #[cfg(test)]
@@ -192,5 +362,142 @@ mod tests {
         let choice = choose(json, Edition::DSlot).unwrap();
         assert_eq!(choice.tag, "v1.0.0-beta2");
         assert!(choose(json, Edition::Plain).is_err());
+    }
+
+    #[test]
+    fn lists_both_editions_and_older_releases_without_drafts() {
+        fn release(version: &str, draft: bool) -> serde_json::Value {
+            let base = format!("https://github.com/abradburne/nibos/releases/download/v{version}");
+            let mut assets = vec![
+                serde_json::json!({"name":"SHA256SUMS","size":120,"browser_download_url":format!("{base}/SHA256SUMS")}),
+            ];
+            for edition in ["dslot", "nibos"] {
+                let name = format!("{edition}-{version}-rg-ds-plus.img.xz");
+                assets.push(serde_json::json!({"name":name,"size":55,"browser_download_url":format!("{base}/{name}")}));
+            }
+            serde_json::json!({"tag_name":format!("v{version}"),"draft":draft,"assets":assets})
+        }
+        let json = serde_json::json!([
+            release("1.0.0-beta4", true),
+            release("1.0.0-beta3", false),
+            release("1.0.0-beta2", false)
+        ])
+        .to_string();
+        let all = choices(&json).unwrap();
+        assert_eq!(all.len(), 4);
+        for edition in [Edition::DSlot, Edition::Plain] {
+            assert_eq!(choose(&json, edition).unwrap().tag, "v1.0.0-beta3");
+            assert_eq!(all.iter().filter(|c| c.edition == edition).count(), 2);
+        }
+    }
+
+    #[test]
+    fn real_curl_stream_reports_bytes_and_rejects_incomplete_or_failed_transfers() {
+        use std::net::TcpListener;
+        for (declared, body, expected, status, accepted) in [
+            (6, "abcdef", 6, "200 OK", true),
+            (6, "abc", 6, "200 OK", false),
+            (6, "abcdef", 3, "200 OK", false),
+            (3, "abc", 3, "500 Internal Server Error", false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut connection, _) = listener.accept().unwrap();
+                connection
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0_u8; 4096];
+                let _ = connection.read(&mut request);
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n{body}"
+                );
+                let _ = connection.write_all(response.as_bytes());
+            });
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("stage");
+            let mut command = Command::new("curl");
+            // HTTP is allowed only for this loopback fixture, never production downloads.
+            command
+                .args([
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--max-time",
+                    "5",
+                    "--noproxy",
+                    "*",
+                ])
+                .arg(format!("http://{address}/fixture"));
+            let mut events = Vec::new();
+            let result = receive_download(&mut command, &path, expected, &mut |e| events.push(e));
+            server.join().unwrap();
+            assert_eq!(result.is_ok(), accepted, "{result:?}");
+            assert_eq!(
+                events.first(),
+                Some(&DownloadProgress::Downloading {
+                    received: 0,
+                    total: expected
+                })
+            );
+            if accepted {
+                assert_eq!(fs::read(path).unwrap(), body.as_bytes());
+                assert_eq!(
+                    events.last(),
+                    Some(&DownloadProgress::Downloading {
+                        received: expected,
+                        total: expected
+                    })
+                );
+            } else {
+                assert!(!events.contains(&DownloadProgress::Verifying));
+            }
+        }
+    }
+
+    #[test]
+    fn failed_download_or_verification_preserves_cache_and_removes_staging() {
+        use sha2::{Digest, Sha256};
+        let choice = Choice {
+            edition: Edition::DSlot,
+            tag: "v1.0.0-beta3".into(),
+            image_name: "dslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),
+            image_url: "https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),
+            image_size: 3,
+            sums_url: "https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/SHA256SUMS".into(),
+        };
+        for transfer_fails in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let image = directory.path().join(&choice.image_name);
+            let sums = directory.path().join(format!("{}.SHA256SUMS", choice.tag));
+            fs::write(&image, b"OLD-CACHE").unwrap();
+            fs::write(&sums, b"OLD-CHECKSUMS").unwrap();
+            let mut events = Vec::new();
+            let result = download_verified_with(
+                &choice,
+                directory.path(),
+                &mut |e| events.push(e),
+                |_, path, size, _| {
+                    if size.is_none() {
+                        fs::write(
+                            path,
+                            format!("{:x}  {}\n", Sha256::digest(b"bad"), choice.image_name),
+                        )?;
+                    } else {
+                        fs::write(path, b"bad")?;
+                        ensure!(!transfer_fails, "fixture transport interrupted");
+                    }
+                    Ok(())
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(fs::read(&image).unwrap(), b"OLD-CACHE");
+            assert_eq!(fs::read(&sums).unwrap(), b"OLD-CHECKSUMS");
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+            assert_eq!(
+                events.contains(&DownloadProgress::Verifying),
+                !transfer_fails
+            );
+        }
     }
 }

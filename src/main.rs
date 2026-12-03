@@ -34,6 +34,24 @@ struct Selection {
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
     targets: Vec<target::Target>,
+    releases: Vec<release::Choice>,
+}
+
+fn show_release(ui: &AppWindow, choice: &release::Choice) {
+    ui.set_edition_index(if choice.edition == Edition::Plain {
+        1
+    } else {
+        0
+    });
+    ui.set_release_details(
+        format!(
+            "{} · {:.1} MiB download\n{}",
+            choice.tag,
+            choice.image_size as f64 / 1024_f64.powi(2),
+            choice.image_name
+        )
+        .into(),
+    );
 }
 
 fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
@@ -186,6 +204,8 @@ fn run_ui() -> Result<()> {
         let image_path = PathBuf::from(ui.get_image_path().to_string());
         let sums_path = PathBuf::from(ui.get_sums_path().to_string());
         ui.set_busy(true);
+        ui.set_download_indeterminate(true);
+        ui.set_image_activity("Verifying local image checksum and RG DS+ layout…".into());
         ui.set_image_ready(false);
         ui.set_confirmation("".into());
         ui.set_status("Checking image checksum, decompression, and card layout…".into());
@@ -226,41 +246,121 @@ fn run_ui() -> Result<()> {
 
     let weak = ui.as_weak();
     let state = selected.clone();
-    ui.on_download_image(move || {
+    ui.on_select_release(move |index| {
         let Some(ui) = weak.upgrade() else { return };
+        if let Some(choice) = state.lock().unwrap().releases.get(index as usize) {
+            show_release(&ui, choice);
+        }
+    });
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_select_current_release(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_use_current_release() {
+            return;
+        }
         let edition = if ui.get_edition_index() == 0 {
             Edition::DSlot
         } else {
             Edition::Plain
         };
+        let state = state.lock().unwrap();
+        if let Some((index, choice)) = state
+            .releases
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.edition == edition)
+        {
+            ui.set_release_index(index as i32);
+            show_release(&ui, choice);
+        } else {
+            ui.set_release_index(-1);
+            ui.set_release_details("No matching release loaded. Refresh releases to retry.".into());
+        }
+    });
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_refresh_releases(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_busy() { return; }
+        let edition = if ui.get_edition_index() == 0 { Edition::DSlot } else { Edition::Plain };
         ui.set_busy(true);
         ui.set_image_ready(false);
         ui.set_confirmation("".into());
-        ui.set_status("Finding and downloading the current official release…".into());
+        ui.set_review_ack(false);
+        ui.set_release_index(-1);
+        ui.set_release_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+        state.lock().unwrap().releases.clear();
+        ui.set_download_indeterminate(true);
+        ui.set_image_activity("Loading available official images…".into());
+        ui.set_status("Looking up official releases (30-second timeout)…".into());
+        let weak = weak.clone();
+        let state = state.clone();
+        std::thread::spawn(move || match release::available() {
+            Ok(choices) => {
+                let labels: Vec<SharedString> = choices.iter().map(|c| format!("{} · {}", c.edition.label(), c.tag).into()).collect();
+                let index = choices.iter().position(|c| c.edition == edition);
+                let choice = index.map(|i| choices[i].clone());
+                state.lock().unwrap().releases = choices;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_release_options(ModelRc::new(VecModel::from(labels)));
+                        ui.set_release_index(index.map_or(-1, |i| i as i32));
+                        if let Some(choice) = choice { show_release(&ui, &choice); }
+                        ui.set_status("Choose an image, then download and verify it.".into());
+                        ui.set_busy(false);
+                    }
+                });
+            }
+            Err(error) => set_status(&weak, format!("Release lookup failed: {error:#}. Refresh releases to retry, or use a local image."), false),
+        });
+    });
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_download_image(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_busy() { return; }
+        let Some(choice) = state.lock().unwrap().releases.get(ui.get_release_index() as usize).cloned() else { return };
+        ui.set_busy(true);
+        ui.set_image_ready(false);
+        ui.set_confirmation("".into());
+        ui.set_download_progress(0.0);
+        ui.set_download_indeterminate(true);
+        ui.set_image_activity("Fetching release checksums…".into());
+        ui.set_status(format!("Preparing {}…", choice.image_name).into());
         let weak = weak.clone();
         let state = state.clone();
         std::thread::spawn(move || {
             let result = (|| {
-                let choice = release::current(edition)?;
                 let base = std::env::var_os("XDG_CACHE_HOME")
                     .map(PathBuf::from)
-                    .or_else(|| {
-                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))
-                    })
-                    .context("no cache directory")?
-                    .join("nibos-card-installer");
-                let (image_path, sums_path) = release::download(&choice, &base)?;
-                let image = checked_local(&image_path, &sums_path)?;
-                Ok::<_, anyhow::Error>((image, sums_path))
+                    .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+                    .context("no cache directory")?.join("nibos-card-installer");
+                release::download_verified(&choice, &base, |event| {
+                    let weak = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            use release::DownloadProgress::*;
+                            let (activity, progress, indeterminate) = match event {
+                                Checksums => ("Fetching release checksums…".to_owned(), 0.0, true),
+                                CheckingCache => ("Verifying cached image and RG DS+ layout. No download needed if it passes…".to_owned(), 0.0, true),
+                                Downloading { received, total } => (
+                                    format!("Downloading: {:.1} / {:.1} MiB ({:.0}%)", received as f64 / 1048576.0,
+                                        total as f64 / 1048576.0, received as f64 / total as f64 * 100.0),
+                                    received as f32 / total as f32, false),
+                                Verifying => ("Download complete. Verifying checksum, expanded image and RG DS+ layout…".to_owned(), 1.0, true),
+                            };
+                            ui.set_image_activity(activity.into());
+                            ui.set_download_progress(progress);
+                            ui.set_download_indeterminate(indeterminate);
+                        }
+                    });
+                })
             })();
             match result {
                 Ok((image, sums_path)) => {
-                    let details = format!(
-                        "Verified official {} {} for RG DS+ • {:.2} GiB expanded",
-                        image.edition.label(),
-                        image.version,
-                        image.raw_bytes as f64 / 1024_f64.powi(3)
-                    );
+                    let details = format!("Verified official {} {} for RG DS+ • {:.2} GiB expanded",
+                        image.edition.label(), image.version, image.raw_bytes as f64 / 1024_f64.powi(3));
                     let image_path = image.path.display().to_string();
                     let sums_string = sums_path.display().to_string();
                     let mut guard = state.lock().unwrap();
@@ -273,18 +373,12 @@ fn run_ui() -> Result<()> {
                             ui.set_sums_path(sums_string.into());
                             ui.set_image_details(details.into());
                             ui.set_image_ready(true);
-                            ui.set_status(
-                                "Image verified. Select a card and review the erase action.".into(),
-                            );
+                            ui.set_status("Image verified. Select a card and review the erase action.".into());
                             ui.set_busy(false);
                         }
                     });
                 }
-                Err(error) => set_status(
-                    &weak,
-                    format!("Download or verification failed: {error:#}"),
-                    false,
-                ),
+                Err(error) => set_status(&weak, format!("Download or verification failed: {error:#}. Retry the selected image."), false),
             }
         });
     });

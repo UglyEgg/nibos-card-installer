@@ -3,7 +3,12 @@
 The native Slint app now presents five stages:
 
 1. **Experience:** DSlot recommended for gaming and contributing; plain nibOS is advanced.
-2. **Image:** official download and verification first; local image/checksum inputs are optional.
+2. **Image:** current official release is checked by default for the chosen edition. Load recent
+   published RG DS+ images before download; uncheck the default to choose another edition/release
+   or enable local image/checksum inputs. Show the exact filename and compressed download size.
+   Lookup, checksum fetch, cache verification, transfer bytes/percentage and expanded-image
+   verification have separate states. Progress appears near the top, including at minimum size.
+   Continue stays blocked until verification succeeds.
 3. **Card and setup:** explicit card selection and backup reminder; optional backup and Wi-Fi/SSH
    sections are collapsed until requested. Hidden setup fields are not applied.
 4. **Review:** exact verified image and selected card, data-loss warning, backup/loss acknowledgement
@@ -30,6 +35,13 @@ confirmation, backup acknowledgement, busy-state activation blocking, Back inval
 and failed-write retry requiring a new card selection. Service callbacks are inert fixtures:
 this does not execute the Rust service wiring, authorization, cancellation or a card write.
 
+The download service returns its inspected image to the UI, avoiding a second complete
+verification pass. Transfer reads are bounded by the release size, slow-transfer and overall
+timeouts; errors reap the owned curl child. Failed transfers or verification discard staging
+and retain the previous cache. Checksums have a 30-second request limit; image downloads have
+a two-hour overall cap and 30-second low-speed limit. Verification is indeterminate rather
+than a fabricated percentage. Download cancellation remains unimplemented.
+
 Manual keyboard/screen-reader use, native platform behavior and the complete installed GUI
-through polkit and physical media remain release gates. Download progress/cancellation,
+through polkit and physical media remain release gates. Download cancellation,
 file-picker ergonomics, automatic eject and distribution packaging remain separate work.

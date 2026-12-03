@@ -54,6 +54,14 @@ fn render(window: &MinimalSoftwareWindow, ui: &AppWindow) {
 // this verifies navigation and activation, not Rust service wiring or polkit.
 fn exercise_navigation(window: &MinimalSoftwareWindow) {
     let ui = AppWindow::new().unwrap();
+    assert!(
+        ui.get_use_current_release(),
+        "current official release is the default"
+    );
+    assert!(
+        !ui.get_local_image(),
+        "local paths must be an explicit choice"
+    );
     let writes = Rc::new(Cell::new(0));
     let write_calls = writes.clone();
     ui.on_write_card(move || write_calls.set(write_calls.get() + 1));
@@ -146,6 +154,13 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     ui.set_target_index(0);
     ui.set_image_ready(true);
     ui.set_image_path("/local/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into());
+    ui.set_release_options(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "nibOS + DSlot · v1.0.0-beta3",
+    )])));
+    ui.set_release_index(0);
+    ui.set_release_details(
+        "v1.0.0-beta3 · 750.0 MiB download\ndslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),
+    );
     ui.set_step(3);
     ui.set_review_ack(true);
     ui.set_confirmation("ERASE".into());
@@ -179,11 +194,28 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     for (width, height) in [(860, 760), (700, 620)] {
         ui.window()
             .set_size(slint::PhysicalSize::new(width, height));
-        for index in 0..8 {
-            let step = if index == 7 { 2 } else { index.min(4) };
+        for index in 0..10 {
+            let step = if index >= 8 {
+                1
+            } else if index == 7 {
+                2
+            } else {
+                index.min(4)
+            };
             ui.set_step(step);
             ui.set_write_succeeded(index == 4);
-            ui.set_busy(index == 6);
+            ui.set_busy(index == 6 || index >= 8);
+            ui.set_image_ready(index < 8);
+            ui.set_download_progress(0.5);
+            ui.set_download_indeterminate(index == 9);
+            ui.set_image_activity(
+                if index == 9 {
+                    "Verifying checksum, expanded image and RG DS+ layout…"
+                } else {
+                    "Downloading: 375.0 / 750.0 MiB (50%)"
+                }
+                .into(),
+            );
             ui.set_cancel_available(index == 6);
             ui.set_show_setup(index == 7);
             ui.set_show_backup(index == 7);

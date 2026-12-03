@@ -36,8 +36,9 @@ normal user; only the narrow card helper requests administrator authorization.
 cargo run --locked
 ```
 
-1. Choose your experience (DSlot is recommended), then download and verify the official image,
-   or enable local-image inputs for a `.img.xz` and its release `SHA256SUMS`.
+1. Choose your experience (DSlot is recommended). On Image, **Use current official release**
+   is checked by default. Review its filename/size, then download with progress and verification.
+   Uncheck it to choose another published image or enable local `.img.xz` / `SHA256SUMS` inputs.
 2. Verify the image. Refresh cards and explicitly select the intended whole card by its
    identity and capacity. The app refuses mounted, busy, internal or ambiguous targets. If
    needed, unmount the card's partitions through your desktop file manager and refresh.

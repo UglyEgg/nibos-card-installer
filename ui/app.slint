@@ -27,10 +27,20 @@ export component AppWindow inherits Window {
     in-out property <bool> review-ack: false;
     in-out property <bool> write-succeeded: false;
     in-out property <bool> local-image: false;
+    in-out property <bool> use-current-release: true;
+    in-out property <[string]> release-options;
+    in-out property <int> release-index: -1;
+    in-out property <string> release-details: "Load available images from the official nibOS releases.";
+    in-out property <string> image-activity;
+    in-out property <float> download-progress: 0;
+    in-out property <bool> download-indeterminate: true;
     in-out property <bool> show-backup: false;
     in-out property <bool> show-setup: false;
     out property <bool> can-write: !root.busy && root.step == 3 && root.image-ready && root.target-index >= 0 && root.target-index < root.targets.length && root.review-ack && root.confirmation == "ERASE";
     callback download-image();
+    callback refresh-releases();
+    callback select-release(int);
+    callback select-current-release();
     callback inspect-image();
     callback refresh-targets();
     callback backup-card();
@@ -84,9 +94,19 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 Text { text: "Get your firmware image"; font-size: 24px; font-weight: 700; }
                 Text { text: root.edition-index == 0 ? "Selected: nibOS + DSlot" : "Selected: plain nibOS"; font-weight: 700; }
+                if root.busy : ProgressIndicator { progress: root.download-progress; indeterminate: root.download-indeterminate; }
+                if root.busy : Text { text: root.image-activity; wrap: word-wrap; }
                 Text { text: "Download directly from the official nibOS GitHub Release. We check the checksum, expanded image and RG DS+ layout before you choose a card."; wrap: word-wrap; }
-                Button { text: "Download and verify official image"; enabled: !root.busy; clicked => { root.review-ack = false; root.download-image(); } }
-                CheckBox { text: "Use an image I already downloaded"; checked <=> root.local-image; enabled: !root.busy; }
+                CheckBox { text: "Use current official release (recommended)"; checked <=> root.use-current-release; enabled: !root.busy;
+                    toggled => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; root.local-image = false; if root.use-current-release { root.select-current-release(); } }
+                }
+                HorizontalBox {
+                    ComboBox { model: root.release-options; current-index <=> root.release-index; enabled: !root.busy && !root.use-current-release && !root.local-image; selected(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; root.select-release(root.release-index); } }
+                    Button { text: "Refresh releases"; enabled: !root.busy; clicked => { root.refresh-releases(); } }
+                }
+                Text { text: root.release-details; wrap: word-wrap; }
+                Button { text: root.image-ready ? "Download and verify again" : "Download selected image"; enabled: !root.busy && !root.local-image && root.release-index >= 0; clicked => { root.review-ack = false; root.download-image(); } }
+                if !root.use-current-release : CheckBox { text: "Use an image I already downloaded"; checked <=> root.local-image; enabled: !root.busy; toggled => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
                 if root.local-image : VerticalBox { alignment: start;
                     spacing: 8px;
                     Text { text: "Image path (.img.xz)"; }
@@ -95,8 +115,8 @@ export component AppWindow inherits Window {
                     LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
                     Button { text: "Verify local image"; enabled: !root.busy && root.image-path != "" && root.sums-path != ""; clicked => { root.inspect-image(); } }
                 }
-                Text { text: root.image-ready ? "Image verified" : "Verify an image to continue"; font-weight: 700; }
-                Text { text: root.image-details; wrap: word-wrap; }
+                if !root.busy : Text { text: root.image-ready ? "Image verified" : "Verify an image to continue"; font-weight: 700; }
+                if !root.busy : Text { text: root.image-details; wrap: word-wrap; }
                 Text { text: "Checksum verification confirms agreement with release metadata. Card-image signatures are not verified."; color: #626b78; wrap: word-wrap; }
             }
             if root.step == 2 : VerticalBox { alignment: start;
@@ -163,7 +183,7 @@ export component AppWindow inherits Window {
         if root.step < 4 : HorizontalBox {
             Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
             Text { text: ""; horizontal-stretch: 1; }
-            if root.step < 3 : Button { text: "Continue"; enabled: !root.busy && root.step < 3 && (root.step != 1 || root.image-ready) && (root.step != 2 || root.target-index >= 0); clicked => { root.step += 1; root.confirmation = ""; } }
+            if root.step < 3 : Button { text: "Continue"; enabled: !root.busy && root.step < 3 && (root.step != 1 || root.image-ready) && (root.step != 2 || root.target-index >= 0); clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } } }
         }
     }
 }
