@@ -2,6 +2,7 @@ import { VerticalBox, HorizontalBox, Button, LineEdit, ComboBox, CheckBox, Progr
 
 export component AppWindow inherits Window {
     title: "nibOS Card Installer — community-maintained";
+    icon: @image-url("../assets/io.github.UglyEgg.NibosCardInstaller.svg");
     preferred-width: 860px;
     preferred-height: 760px;
     min-width: 700px;
@@ -50,7 +51,13 @@ export component AppWindow inherits Window {
     VerticalBox {
         padding: 28px;
         spacing: 16px;
-        Text { text: "nibOS Card Installer"; font-size: 26px; font-weight: 700; }
+        HorizontalBox {
+            height: 32px;
+            padding: 0px;
+            spacing: 12px;
+            Image { source: @image-url("../assets/io.github.UglyEgg.NibosCardInstaller.svg"); width: 32px; height: 32px; image-fit: contain; }
+            Text { text: "nibOS Card Installer"; font-size: 26px; font-weight: 700; }
+        }
         Text { text: "Community-maintained · RG DS+ · Fresh installs only"; color: #626b78; }
         HorizontalBox {
             spacing: 12px;

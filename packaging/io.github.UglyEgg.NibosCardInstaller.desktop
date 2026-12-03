@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=nibOS Card Installer
+Comment=Community installer for fresh RG DS+ firmware cards
+Exec=nibos-card-installer
+TryExec=nibos-card-installer
+Icon=io.github.UglyEgg.NibosCardInstaller
+Terminal=false
+Categories=System;
+StartupNotify=true
+StartupWMClass=io.github.UglyEgg.NibosCardInstaller

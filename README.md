@@ -27,6 +27,9 @@ firmware, images, signing keys or games.
 
 ## Run the Linux development preview
 
+The approved download-badge icon is embedded in the window and header. To add a development
+launcher with the same desktop/taskbar identity, see [Linux desktop registration](docs/linux-desktop.md).
+
 Requires Rust 1.96 or newer, a C/C++ build toolchain, pkg-config, liblzma development headers,
 and Slint's Linux desktop libraries (Fontconfig, X11/Wayland, OpenGL). Runtime tools are `curl`,
 `lsblk` (util-linux) and `pkexec`, with a desktop polkit authentication agent. Run as your

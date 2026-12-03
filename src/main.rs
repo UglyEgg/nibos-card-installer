@@ -168,6 +168,7 @@ fn request_from_selection(
 
 fn run_ui() -> Result<()> {
     let ui = AppWindow::new()?;
+    slint::set_xdg_app_id("io.github.UglyEgg.NibosCardInstaller")?;
     let selected = Arc::new(Mutex::new(Selection::default()));
     let writer_cancel = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let weak = ui.as_weak();
