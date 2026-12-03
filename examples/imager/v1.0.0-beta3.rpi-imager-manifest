@@ -1,0 +1,52 @@
+{
+  "imager": {
+    "devices": [
+      {
+        "name": "Anbernic RG DS+",
+        "description": "TF1 firmware card \u2014 community catalog; back up before writing",
+        "tags": [
+          "rg-ds-plus"
+        ],
+        "matching_type": "exclusive",
+        "architecture": "armv8",
+        "capabilities": []
+      }
+    ]
+  },
+  "os_list": [
+    {
+      "name": "nibOS + DSlot \u2014 recommended (1.0.0-beta3)",
+      "description": "RG DS+ TF1. Play games and contribute. Fresh install: back up games, saves and settings first.",
+      "icon": "https://github.com/abradburne.png",
+      "website": "https://github.com/abradburne/nibos",
+      "url": "https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/dslot-1.0.0-beta3-rg-ds-plus.img.xz",
+      "release_date": "2026-12-02",
+      "extract_size": 7265583104,
+      "extract_sha256": "d8c5eeea6d217259cf94735e1e25382d14125b3a1120f978a95b945b87931a93",
+      "image_download_size": 312655552,
+      "image_download_sha256": "c985d997e2407b8feffe237c250ebbc4d1604ed96d3c99f57900052d4b20399c",
+      "devices": [
+        "rg-ds-plus"
+      ],
+      "init_format": "none",
+      "architecture": "armv8"
+    },
+    {
+      "name": "Plain nibOS \u2014 advanced (1.0.0-beta3)",
+      "description": "RG DS+ TF1. Shell and custom frontend. Fresh install: back up games, saves and settings first.",
+      "icon": "https://github.com/abradburne.png",
+      "website": "https://github.com/abradburne/nibos",
+      "url": "https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/nibos-1.0.0-beta3-rg-ds-plus.img.xz",
+      "release_date": "2026-12-02",
+      "extract_size": 7265583104,
+      "extract_sha256": "8c99f499b2ca78d7d14e67adcbccd2fcff8f044e03421e7693da96757eba5999",
+      "image_download_size": 281593092,
+      "image_download_sha256": "0f3d0e3d4870db882ad0c8b2fc07dc9b5900d0b0814fd2186d6b452c8108c319",
+      "devices": [
+        "rg-ds-plus"
+      ],
+      "init_format": "none",
+      "architecture": "armv8"
+    }
+  ]
+}

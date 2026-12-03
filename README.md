@@ -123,6 +123,7 @@ provisioning; those results do not qualify every current UI path or a distributa
 - [Backup format and failure behavior](docs/backup-format.md)
 - [Guided user flow](docs/ux-flow.md)
 - [Raspberry Pi Imager comparison](docs/imager-comparison.md)
+- [Experimental beta 3 Imager catalog](examples/imager/README.md)
 - [Maintainer feedback](https://github.com/abradburne/nibos/issues/2#issuecomment-7367439493)
 - [Contributing and support boundaries](CONTRIBUTING.md)
 

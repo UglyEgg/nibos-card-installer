@@ -41,7 +41,8 @@ disposable card and owner coordination; source publication does not authorize a 
    qualified preview or release with its limitations.
 5. Add macOS and Windows adapters and qualify each separately. Game workflows follow them.
 
-A Raspberry Pi Imager catalog generator and pinned historical comparison prototype now exist;
-see the [comparison](imager-comparison.md). Current-release metadata, hosting/maintenance and
-actual user/write qualification remain pending. Signed image
+A Raspberry Pi Imager catalog generator and pinned beta 3 example now exist. Device/image
+selection has been exercised manually; see the [comparison](imager-comparison.md), including
+the Linux GUI privilege trade-off. Hosted-feed maintenance, storage/write/boot and usability
+qualification remain pending. Signed image
 digest metadata belongs in a separately agreed upstream release-format change.
