@@ -1,8 +1,8 @@
-//! Atomic, verified whole-card backup to an unprivileged user's destination.
+//! Verified whole-card backup with exclusive archive and manifest publication.
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::ffi::CString;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -54,32 +54,35 @@ pub struct StagedBackup {
 impl StagedBackup {
     pub fn publish(self) -> Result<String> {
         let sidecar = self.output.with_extension("xz.manifest.json");
-        ensure!(!sidecar.exists(), "backup checksum file already exists");
-        let output = self.output.clone();
+        let parent = self
+            .output
+            .parent()
+            .context("backup has no destination directory")?;
+        let mut metadata = NamedTempFile::new_in(parent).context("stage backup checksum file")?;
+        let manifest = serde_json::json!({
+            "format": "nibos-card-backup-v1",
+            "archive": self.output.file_name().context("backup has no filename")?.to_string_lossy(),
+            "archive_sha256": self.archive_sha256.clone(),
+            "raw_sha256": self.raw_sha256.clone(),
+            "raw_bytes": self.bytes,
+        });
+        writeln!(metadata, "{manifest}").context("write staged backup checksum file")?;
+        metadata
+            .as_file()
+            .sync_all()
+            .context("sync staged backup checksum file")?;
+
+        // Both inodes are complete before either final name is acquired. A failed
+        // no-replace publication owns only its staging file, never the rejected name.
         self.staged
-            .persist_noclobber(&output)
+            .persist_noclobber(&self.output)
             .context("publish verified backup")?;
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&sidecar)
-                .context("create backup checksum file")?;
-            let manifest = serde_json::json!({
-                "format": "nibos-card-backup-v1",
-                "archive": output.file_name().context("backup has no filename")?.to_string_lossy(),
-                "archive_sha256": self.archive_sha256.clone(),
-                "raw_sha256": self.raw_sha256.clone(),
-                "raw_bytes": self.bytes,
-            });
-            writeln!(file, "{manifest}")?;
-            file.sync_all()?;
-            Ok::<_, anyhow::Error>(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_file(&output);
-            let _ = fs::remove_file(&sidecar);
-            return Err(error);
+        if let Err(error) = metadata.persist_noclobber(&sidecar) {
+            // The archive name was acquired above. The colliding manifest was not.
+            fs::remove_file(&self.output).context(
+                "backup manifest publication failed and archive rollback failed; a verified archive remains without its manifest",
+            )?;
+            return Err(error).context("publish backup checksum file");
         }
         Ok(self.raw_sha256)
     }
@@ -181,6 +184,91 @@ mod tests {
         let output = dir.path().join("card.img.xz");
         assert!(stage_from(Cursor::new([1_u8; 32]), 64, &output, |_, _| {}).is_err());
         assert!(!output.exists());
+    }
+
+    #[test]
+    fn publication_rejects_foreign_manifest_names_without_touching_them() {
+        use std::os::unix::fs::symlink;
+        for kind in ["file", "symlink", "dangling-symlink", "directory"] {
+            let dir = tempfile::tempdir().unwrap();
+            let output = dir.path().join("card.img.xz");
+            let sidecar = output.with_extension("xz.manifest.json");
+            let target = dir.path().join("foreign-target");
+            fs::write(&target, b"FOREIGN-TARGET").unwrap();
+            let staged = stage_from(Cursor::new([7; 64]), 64, &output, |_, _| {}).unwrap();
+            match kind {
+                "file" => fs::write(&sidecar, b"FOREIGN-MANIFEST").unwrap(),
+                "symlink" => symlink(&target, &sidecar).unwrap(),
+                "dangling-symlink" => symlink(dir.path().join("absent"), &sidecar).unwrap(),
+                _ => fs::create_dir(&sidecar).unwrap(),
+            }
+            assert!(staged.publish().is_err(), "{kind}");
+            assert!(!output.exists());
+            assert!(sidecar.symlink_metadata().is_ok(), "{kind} must survive");
+            assert_eq!(fs::read(&target).unwrap(), b"FOREIGN-TARGET");
+            if kind == "file" {
+                assert_eq!(fs::read(&sidecar).unwrap(), b"FOREIGN-MANIFEST");
+            }
+            if kind.contains("symlink") {
+                assert!(sidecar.is_symlink());
+            }
+            if kind == "directory" {
+                assert!(sidecar.is_dir());
+            }
+            // Retry after the owner resolves the collision; no stale staged files remain.
+            if kind == "directory" {
+                fs::remove_dir(&sidecar).unwrap();
+            } else {
+                fs::remove_file(&sidecar).unwrap();
+            }
+            stage_from(Cursor::new([7; 64]), 64, &output, |_, _| {})
+                .unwrap()
+                .publish()
+                .unwrap();
+            assert!(output.exists() && sidecar.is_file());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+        }
+    }
+
+    #[test]
+    fn competing_publications_preserve_one_complete_pair() {
+        use std::sync::{Arc, Barrier};
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("card.img.xz");
+        let barrier = Arc::new(Barrier::new(3));
+        let mut children = Vec::new();
+        for byte in [0x17, 0x63] {
+            let staged = stage_from(Cursor::new([byte; 1024]), 1024, &output, |_, _| {}).unwrap();
+            let barrier = barrier.clone();
+            children.push(std::thread::spawn(move || {
+                barrier.wait();
+                staged.publish().is_ok()
+            }));
+        }
+        barrier.wait();
+        let winners = children
+            .into_iter()
+            .map(|child| child.join().expect("publisher thread panicked"))
+            .filter(|ok| *ok)
+            .count();
+        assert_eq!(winners, 1);
+        let mut raw = Vec::new();
+        XzDecoder::new(fs::File::open(&output).unwrap())
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert!(raw == vec![0x17; 1024] || raw == vec![0x63; 1024]);
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(output.with_extension("xz.manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            manifest["raw_sha256"],
+            format!("{:x}", Sha256::digest(&raw))
+        );
+        assert_eq!(
+            manifest["archive_sha256"],
+            format!("{:x}", Sha256::digest(fs::read(&output).unwrap()))
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

@@ -94,6 +94,7 @@ provisioning; those results do not qualify every current UI path or a distributa
 - [Product and engineering specification](docs/spec.md)
 - [Accepted scope](docs/decisions/0001-scope.md)
 - [Writer lifecycle and cancellation](docs/operation-lifecycle.md)
+- [Backup format and failure behavior](docs/backup-format.md)
 - [Maintainer feedback](https://github.com/abradburne/nibos/issues/2#issuecomment-7367439493)
 - [Contributing and support boundaries](CONTRIBUTING.md)
 
