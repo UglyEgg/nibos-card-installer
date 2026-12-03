@@ -1,0 +1,45 @@
+# First Linux release readiness
+
+Status: development preview. Version `0.1.0` in Cargo metadata is not a released binary.
+Public source availability does not establish release qualification.
+
+## Supported v1 contract
+
+Community-maintained Linux desktop app; Anbernic RG DS+; official nibOS and DSlot whole-card
+images from upstream GitHub Releases; fresh installs only; explicit card selection and erase
+confirmation; full written-image readback; optional Wi-Fi and SSH-public-key provisioning.
+Back up games, saves and settings before writing. No data-preserving reinstall, OTA updater,
+game transfer, macOS or Windows support is promised for v1.
+
+## Remaining release gates
+
+| Area | Required before recommending the first binary release |
+|---|---|
+| Build and distribution | Clean-clone locked build and tests in Linux CI; inspect dependency licences; choose and document the supported distro/runtime baseline; package with installation/removal instructions and checksums. |
+| Privilege boundary | Review the installed executable trust model, request limits, descriptor/identity revalidation and helper lifetime; prove malformed requests cannot redirect or broaden a write. |
+| Cancellation and close | Define behavior before writing, during write/readback/provision and when the window closes; reap helpers and report an incomplete card after interrupted writes. A library cancellation flag alone does not qualify GUI cancellation. |
+| Download lifecycle | Bound metadata/body sizes and timeouts, handle interrupted transfers and cache replacement, show progress, and preserve exact release identity through review. |
+| Card lifecycle | Reject changed, busy and unexpected targets; test unplug/reinsert and insufficient capacity; implement safe eject or explicitly qualify the manual-eject flow. No automatic device selection. |
+| Fresh installation | Retain regular-file failure tests; test real fresh writes through the complete GUI for both editions, including an existing nibOS card with stale data. Confirm first boot creates fresh data and the requested frontend starts. |
+| Provisioning | Qualify Wi-Fi and SSH end to end on the matched image; no secrets in diagnostics; verify failure/retry guidance. Historical SSH success alone does not qualify Wi-Fi. |
+| Backup and recovery | Either qualify the exposed backup/archive/manifest/recovery path on disposable media, including helper failures, or remove the backup feature from the release UI and document an external backup route. |
+| User flow | Finish review/progress/result UX and accessibility; users can identify image edition, exact destination and destructive action without understanding OS internals. |
+| Release evidence | Record exact source/artifact identities, distro, reader/card, commands and outcomes. Separate automated checks, file fixtures and physical-card observations. No unexplained failed safety test may be presented as passing. |
+
+The existing [hardware observations](hardware-evidence.md) are retained as history. They are
+not blanket approval of the v1 UI or package. Hardware tests need an explicitly selected
+disposable card and owner coordination; source publication does not authorize a new write.
+
+## Delivery sequence
+
+1. Align shipped behavior and public documentation with the accepted scope.
+2. Finish and test operation/helper lifecycle and failure handling.
+3. Finish the guided interface and Linux packaging, then exercise the installed application.
+4. Run the fresh-install/provisioning/recovery hardware matrix and publish the resulting
+   qualified preview or release with its limitations.
+5. Add macOS and Windows adapters and qualify each separately. Game workflows follow them.
+
+A Raspberry Pi Imager catalog is a complementary deliverable recommended by the upstream
+maintainer. Its schema, current upstream metadata, maintenance and integration test need their
+own small implementation; this repository does not claim one already exists. Signed image
+digest metadata belongs in a separately agreed upstream release-format change.

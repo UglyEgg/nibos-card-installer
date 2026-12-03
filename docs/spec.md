@@ -1,10 +1,12 @@
 # Linux card installer: product and engineering specification
 
-Status: proposed product contract, 2026-12-01; implementation status is tracked in the
+Status: v1 scope revised after maintainer feedback, 2026-12-03; implementation status is tracked in the
 [README](../README.md). Discussion is in
 [nibOS issue #2](https://github.com/abradburne/nibos/issues/2). No device validation
 is implied by this document. The first release targets Linux desktops and the
-Anbernic RG DS+. This is a community proposal, not an official nibOS release.
+Anbernic RG DS+. This is a community-maintained application, not an official nibOS release.
+V1 is fresh-install-only with an explicit backup reminder. Preservation is future work.
+Upstream GitHub Releases are authoritative; a signed image digest index is tracked separately.
 
 ## Decision and purpose
 
@@ -25,13 +27,13 @@ It must never suggest that a card is bootable merely because the write system ca
 | Person | Job | Expected route |
 |---|---|---|
 | Player | Prepare a firmware card for an RG DS+ | DSlot, fresh install, optional Wi-Fi |
-| Player updating a card | Get a newer edition without losing games and saves | Compatible reinstall, only after layout and data checks |
+| Player replacing an installation | Make a new firmware card | Back up first, then fresh install; OTA remains an upstream OS feature |
 | Contributor | Play and inspect the running system | DSlot, with SSH key and optional Wi-Fi |
 | System developer | Work without a game frontend | Plain nibOS, with SSH key |
 | Source builder | Change bootloader, rootfs, or packages | Link to [development-card instructions](https://github.com/abradburne/nibos/blob/main/docs/install.md#a-development-card); no automated path in v1 |
 
 Success means a person can explain which edition they installed, which physical card was
-changed, what data was kept or erased, and whether the image write was verified. The app
+changed, what data was replaced, and whether the image write was verified. The app
 should make its recommendation without hiding the other edition. Game transfer and library
 management are outside this installer scope.
 
@@ -47,11 +49,8 @@ flowchart TD
     D --> F
     F --> G[Verify image and show version, board, edition, size]
     G --> H[Choose a removable whole card]
-    H --> I{Existing nibOS data?}
-    I -->|Keep games and saves, compatible layout| J[Compatible reinstall]
-    I -->|Start clean or unknown layout| K[Fresh install: erase card data]
-    J --> L[Optional first-boot settings]
-    K --> L
+    H --> K[Backup reminder: fresh install replaces card contents]
+    K --> L[Optional first-boot settings]
     L --> M[Review exact image, disk identity and data action]
     M --> N[Authorize narrow write operation]
     N --> O[Write, flush, read back, compare]
@@ -75,15 +74,13 @@ flowchart TD
 4. **Card.** List removable whole disks with capacity, transport, vendor/model, serial or
    stable path where available, and current partitions. Never preselect a disk. Show internal
    disks and ambiguous devices as unavailable with a reason. Refresh on insertion/removal.
-5. **Data choice.** Offer "Erase card data and install" and, only when recognized as compatible,
-   "Keep games and saves, then reinstall". Explain that preservation covers NIBOS-DATA,
-   including games and saves, while the system and state partition are replaced. Explain that
-   saved Wi-Fi networks, SSH keys, password, time zone and data-card choice need setup again.
-   Say that a backup is advisable.
+5. **Data action.** V1 offers fresh installation only. Explain that games, saves and settings
+   on the selected card will be replaced and remind the owner to back up first. Do not offer
+   compatible reinstall or imply that an existing NIBOS-DATA will be preserved.
    Fresh install must prevent the old data partition from being reused on first boot; removing
    a partition entry alone is insufficient. Do not describe this as secure erasure.
-6. **Setup.** Optional time zone, Wi-Fi, login password, SSH public keys, and TF1/TF2 data-card
-   choice map to the documented [`provision.toml` fields](https://github.com/abradburne/nibos/blob/main/docs/design/images.md#first-boot-and-provisioning).
+6. **Setup.** V1 offers optional Wi-Fi and one SSH public key. Time zone, login password and
+   TF1/TF2 data-card choice are deferred. Supported fields map to the documented [`provision.toml` fields](https://github.com/abradburne/nibos/blob/main/docs/design/images.md#first-boot-and-provisioning).
    Validate locally against the device's rules before writing. Show that a passwordless
    default has console auto-login and passwordless sudo, while SSH needs an authorized key.
    Secrets are never placed in logs, crash reports, or saved session state.
@@ -132,10 +129,9 @@ flowchart TD
 - For fresh install, explicitly remove all previously usable nibOS data on the selected card
   before writing the image, then verify first boot will create a new NIBOS-DATA. The technique
   must be proven on disposable images and spare cards; no privacy-grade wipe is promised.
-- For compatible reinstall, allow preservation only if the existing partition offsets,
-  filesystem identity and release compatibility meet the contract in
-  [the image design](https://github.com/abradburne/nibos/blob/main/docs/design/images.md#first-boot-and-provisioning). Ambiguity disables this mode.
-  The UI must state that backup remains prudent.
+- Data-preserving reinstall is outside v1. Reject preservation requests at the privileged
+  executable boundary, even if an older client sends one. Retained experimental library code
+  is not a supported install mode.
 - Write the exact expanded image bytes, flush the device, then read back and compare the
   written image range byte for byte or with equivalent collision-resistant streaming hashes.
   Verify any written `provision.toml` by reading it back. Surface read/flush/compare failures.
@@ -193,8 +189,8 @@ small, separable part is possible after a file-level licence and maintenance rev
 Use Imager as a **comparison implementation**, not the sole correctness oracle. A disposable
 image test should write the same official nibOS image through Imager and our engine, then
 independently compare the intended written range with the decompressed source and inspect
-the partition layout. Test fresh install and the nibOS-specific NIBOS-DATA preservation path
-separately; generic write success does not establish the latter. Also prototype a custom
+the partition layout. Test fresh install independently; generic write success does not establish safe data
+preservation, which is outside v1. Also prototype a custom
 Imager catalog as a low-code way to validate edition descriptions and the download path. If
 that catalog and a small nibOS setup companion meet the product requirements, reconsider
 whether a new writer is necessary at all.
@@ -206,7 +202,7 @@ whether a new writer is necessary at all.
 | Choice | Five representative users can choose DSlot for gaming and explain why plain nibOS differs, using only the flow's copy. |
 | Disk safety | Tests reject internal, mounted, busy, swapped-identity, partition and ambiguous targets; a 6 TB USB disk is never auto-selected merely because it is removable. |
 | Image | Tests cover correct release, checksum mismatch, truncation, decompression error, unsupported layout, wrong board and insufficient capacity. |
-| Data mode | Disposable-card tests show fresh install does not resurrect old NIBOS-DATA; compatible reinstall preserves a sentinel game/save; incompatible layouts cannot offer preservation. |
+| Data mode | Disposable-card tests show fresh install does not resurrect old NIBOS-DATA; the executable rejects preservation requests before opening a target. |
 | Write integrity | Regular-file and disposable-block-image tests show read-back equality, injected short write, read error, unplug and cancellation produce an incomplete result. |
 | Provisioning | Generated TOML passes the existing parser's valid and invalid cases; secrets are absent from logs and error reports; on-card read-back matches. |
 | Hardware | On a spare RG DS+ card, both editions boot; DSlot reaches its shelf; plain nibOS reaches shell; first boot creates data; optional provisioning works; a deliberately failed write is recovered. Record reader, card, host distro, commands, times and results. |
@@ -227,9 +223,9 @@ useful evidence but must not be reported as a successful physical-card boot.
 3. **Guided Rust UI.** Implement edition selection, download/checksum, target picker,
    review, progress and recovery using the writer contract. Conduct the choice and disk-safety
    usability checks before broad release.
-4. **Provisioning and preservation.** Add optional setup and compatible reinstall after the
-   corresponding parser, data-preservation and power-loss tests pass. If those gates are not
-   ready, ship fresh install with explicit data-erasure copy and defer preservation.
+4. **Provisioning.** Qualify optional Wi-Fi and SSH setup against the upstream parser and
+   actual first boot. Keep preservation outside v1; retained experimental code needs a
+   separate design and spare-card qualification before any future supported mode.
 5. **Linux packaging and release.** Document supported distributions and privilege setup,
    package reproducibly, and run the spare-card hardware matrix.
 6. **macOS and Windows.** Add and validate each platform's disk, privilege and eject adapter;
@@ -238,13 +234,13 @@ useful evidence but must not be reported as a successful physical-card boot.
 7. **Later game workflow.** Only after both desktop platforms are supported, consider a
    separate game-transfer and library experience. It has its own product scope and tests.
 
-## Open decisions for the design issue
+## Remaining engineering decisions
 
-- Whether the official card images gain a signed digest index, and which release metadata is
-  authoritative for edition, board and compatibility.
+- Whether the official card images gain a signed digest index. Upstream GitHub Releases
+  are already confirmed as authoritative.
 - Which Linux privilege mechanism can bind the reviewed identity to the opened block device
   across common distributions, with a clear installed-package trust story.
 - How fresh install invalidates an existing NIBOS-DATA efficiently without suggesting secure
   erasure, and how compatible reinstall handles unsupported older cards.
-- Whether the first public UI should include compatible reinstall or wait for its spare-card
-  and power-loss evidence. The product copy must match the shipped capability.
+- How to qualify a future compatible reinstall separately. The first public version is
+  fresh-install-only; it does not wait on preservation evidence.

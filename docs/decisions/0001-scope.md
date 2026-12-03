@@ -1,10 +1,17 @@
 # Decision 0001: initial installer scope
 
-Status: proposed, pending [upstream discussion](https://github.com/abradburne/nibos/issues/2).
+Status: accepted for v1 after [maintainer feedback](https://github.com/abradburne/nibos/issues/2#issuecomment-7367439493).
 
 ## Decision
 
-Build a host-side installer for official RG DS+ whole-card images. Start with Linux. Add
+Build a community-maintained host-side installer in this separate repository for official
+RG DS+ whole-card images. V1 supports fresh installs only, with a clear backup reminder.
+Do not expose the prototype data-preserving mode in the UI or privileged helper.
+Upstream GitHub Releases are authoritative; a signed image digest index is separate work.
+The maintainer favors a Raspberry Pi Imager catalog first and has no official desktop
+installer planned; the catalog remains a separately tracked option.
+
+Start with Linux. Add
 macOS and Windows after the Linux write and verification path is proven on a spare card.
 Use Rust for the application and prototype Slint for the UI. Keep the UI unprivileged and
 make the writer's target identity, operation phases and errors explicit.
@@ -21,5 +28,5 @@ committing to a new writer; compare write results against independent source-ima
 
 ## Revisit when
 
-The nibOS maintainer answers the repository, release-metadata and preservation questions,
-or the Imager comparison shows that a smaller companion workflow meets the same requirements.
+A tested smaller workflow meets the same requirements, or enough spare-card reinstall
+evidence supports a separate preservation design. This does not expand v1 implicitly.

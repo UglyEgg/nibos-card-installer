@@ -43,6 +43,10 @@ fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
 
 fn checked_request(request: &str) -> Result<(WriteRequest, CheckedImage, target::Target)> {
     let request: WriteRequest = serde_json::from_str(request).context("invalid write request")?;
+    ensure!(
+        request.mode == write::DataMode::Fresh,
+        "v1 supports fresh installs only; data-preserving reinstall is not available"
+    );
     let image = checked_local(&request.image_path, &request.sums_path)?;
     ensure!(
         image.compressed_sha256 == request.compressed_sha256,
@@ -75,16 +79,6 @@ fn helper(request: &str) -> Result<()> {
             println!("{event}");
         },
     )?;
-    Ok(())
-}
-
-fn probe_helper(request: &str) -> Result<()> {
-    let (_, image, actual) = checked_request(request)?;
-    let proof = write::probe_block(&actual, &image)?;
-    println!(
-        "{}",
-        serde_json::json!({"data_start": proof.data_start, "data_end": proof.data_end})
-    );
     Ok(())
 }
 
@@ -142,8 +136,6 @@ fn run_ui() -> Result<()> {
         let sums_path = PathBuf::from(ui.get_sums_path().to_string());
         ui.set_busy(true);
         ui.set_image_ready(false);
-        ui.set_preserve_available(false);
-        ui.set_preserve_data(false);
         ui.set_confirmation("".into());
         ui.set_status("Checking image checksum, decompression, and card layout…".into());
         let state = state.clone();
@@ -190,8 +182,6 @@ fn run_ui() -> Result<()> {
         };
         ui.set_busy(true);
         ui.set_image_ready(false);
-        ui.set_preserve_available(false);
-        ui.set_preserve_data(false);
         ui.set_confirmation("".into());
         ui.set_status("Finding and downloading the current official release…".into());
         let weak = weak.clone();
@@ -253,8 +243,6 @@ fn run_ui() -> Result<()> {
         ui.set_busy(true);
         ui.set_target_index(-1);
         ui.set_confirmation("".into());
-        ui.set_preserve_available(false);
-        ui.set_preserve_data(false);
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
         let state = state.clone();
@@ -293,8 +281,6 @@ fn run_ui() -> Result<()> {
             return;
         }
         ui.set_backup_ready(false);
-        ui.set_preserve_available(false);
-        ui.set_preserve_data(false);
         ui.set_confirmation("".into());
         ui.set_busy(true);
         ui.set_progress_value(0.0);
@@ -334,50 +320,9 @@ fn run_ui() -> Result<()> {
                     match result {
                         Ok((path, hash)) => {
                             ui.set_backup_ready(true);
-                            ui.set_status(format!("Verified whole-card backup: {} (SHA-256 {}). You can check preservation now.", path.display(), hash).into());
+                            ui.set_status(format!("Verified whole-card backup: {} (SHA-256 {}). Back up any other data you need before a fresh install.", path.display(), hash).into());
                         }
                         Err(error) => ui.set_status(format!("Backup failed: {error:#}. No completed backup was published.").into()),
-                    }
-                    ui.set_busy(false);
-                }
-            });
-        });
-    });
-
-    let weak = ui.as_weak();
-    let state = selected.clone();
-    ui.on_check_preserve(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.set_preserve_available(false);
-        ui.set_preserve_data(false);
-        ui.set_confirmation("".into());
-        let request = match request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Preserve) {
-            Ok(request) => request,
-            Err(error) => { ui.set_status(format!("Cannot check card: {error:#}").into()); return; }
-        };
-        ui.set_busy(true);
-        ui.set_status("Authorizing a read-only compatibility check…".into());
-        let weak = weak.clone();
-        std::thread::spawn(move || {
-            let result = (|| {
-                let output = Command::new("pkexec")
-                    .arg(std::env::current_exe()?)
-                    .arg("--probe-helper")
-                    .arg(serde_json::to_string(&request)?)
-                    .output()
-                    .context("run read-only compatibility check")?;
-                ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
-                serde_json::from_slice::<serde_json::Value>(&output.stdout).context("invalid compatibility result")?;
-                Ok::<_, anyhow::Error>(())
-            })();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    match result {
-                        Ok(()) => {
-                            ui.set_preserve_available(true);
-                            ui.set_status("Compatible NIBOS-DATA found. You may keep games and saves; back up any data you need first.".into());
-                        }
-                        Err(error) => ui.set_status(format!("Preservation is unavailable: {error:#}").into()),
                     }
                     ui.set_busy(false);
                 }
@@ -389,9 +334,8 @@ fn run_ui() -> Result<()> {
     let state = selected;
     ui.on_write_card(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let mode = if ui.get_preserve_data() { write::DataMode::Preserve } else { write::DataMode::Fresh };
-        if (mode == write::DataMode::Preserve && (!ui.get_preserve_available() || ui.get_confirmation().as_str() != "KEEP"))
-            || (mode == write::DataMode::Fresh && ui.get_confirmation().as_str() != "ERASE") { return; }
+        let mode = write::DataMode::Fresh;
+        if ui.get_confirmation().as_str() != "ERASE" { return; }
         let mut request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
             Ok(request) => request,
             Err(error) => { ui.set_status(format!("Cannot write: {error:#}").into()); ui.set_image_ready(false); return; }
@@ -436,7 +380,7 @@ fn run_ui() -> Result<()> {
                 Ok::<_, anyhow::Error>(())
             })();
             match result {
-                Ok(()) => set_status(&weak, if mode == write::DataMode::Preserve { "System image verified and NIBOS-DATA edges unchanged. Safely eject, insert in TF1, and check games and saves after first boot." } else { "Card write and read-back verified. Safely eject it, then insert it in TF1." }.into(), false),
+                Ok(()) => set_status(&weak, "Card write and read-back verified. Safely eject it, then insert it in TF1.".into(), false),
                 Err(error) => set_status(&weak, format!("Write failed or was cancelled: {error:#}. If writing started, the card may be incomplete; retry from the beginning."), false),
             }
         });
@@ -459,11 +403,6 @@ fn main() -> Result<()> {
                 .read_to_string(&mut request)
                 .context("read write request")?;
             helper(&request)
-        }
-        Some("--probe-helper") => {
-            let request = args.next().context("missing probe request")?;
-            ensure!(args.next().is_none(), "unexpected probe arguments");
-            probe_helper(&request)
         }
         Some("--backup-helper") => {
             let request = args.next().context("missing backup request")?;
