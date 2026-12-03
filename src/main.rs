@@ -1,13 +1,13 @@
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for, inspect};
 use nibos_card_installer::provision;
-use nibos_card_installer::{backup, release, target, write};
+use nibos_card_installer::{backup, operation, release, target, write};
 use serde::{Deserialize, Serialize};
 use slint::{ModelRc, SharedString, VecModel};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
@@ -64,19 +64,24 @@ fn checked_request(request: &str) -> Result<(WriteRequest, CheckedImage, target:
     Ok((request, image, actual))
 }
 
-fn helper(request: &str) -> Result<()> {
+fn helper(request: &str, cancel: &AtomicBool) -> Result<()> {
     let (request, image, actual) = checked_request(request)?;
     let provision_text = request.provision.as_ref().map(|p| p.render()).transpose()?;
-    let cancel = AtomicBool::new(false);
+    ensure!(
+        !cancel.load(Ordering::Relaxed),
+        "write cancelled before opening card"
+    );
     write::write_block(
         &actual,
         &image,
         request.mode,
         provision_text.as_deref(),
-        &cancel,
+        cancel,
         |progress| {
             let event = serde_json::json!({"phase": progress.phase.as_str(), "done": progress.done, "total": progress.total});
-            println!("{event}");
+            if writeln!(std::io::stdout().lock(), "{event}").is_err() {
+                cancel.store(true, Ordering::Relaxed);
+            }
         },
     )?;
     Ok(())
@@ -93,6 +98,9 @@ fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
         if let Some(ui) = weak.upgrade() {
             ui.set_status(status.into());
             ui.set_busy(busy);
+            if !busy {
+                ui.set_cancel_available(false);
+            }
         }
     });
 }
@@ -127,6 +135,33 @@ fn request_from_selection(
 fn run_ui() -> Result<()> {
     let ui = AppWindow::new()?;
     let selected = Arc::new(Mutex::new(Selection::default()));
+    let writer_cancel = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let weak = ui.as_weak();
+    let cancellation = writer_cancel.clone();
+    ui.on_cancel_write(move || {
+        if let Some(flag) = cancellation.lock().unwrap().as_ref() {
+            flag.store(true, Ordering::Relaxed);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_cancel_available(false);
+                ui.set_status("Stopping writer; wait for cleanup. If authorization is still open, cancel that dialog too. The card may be incomplete.".into());
+            }
+        }
+    });
+    let weak = ui.as_weak();
+    let cancellation = writer_cancel.clone();
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() && ui.get_busy() {
+                if let Some(flag) = cancellation.lock().unwrap().as_ref() {
+                    flag.store(true, Ordering::Relaxed);
+                    ui.set_cancel_available(false);
+                    ui.set_status("Close requested: stopping writer. Wait for cleanup, then close again. The card may be incomplete.".into());
+                } else {
+                    ui.set_status("An operation is running. Wait for it to finish, then close again.".into());
+                }
+                return slint::CloseRequestResponse::KeepWindowShown;
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
 
     let weak = ui.as_weak();
     let state = selected.clone();
@@ -242,6 +277,7 @@ fn run_ui() -> Result<()> {
         let Some(ui) = weak.upgrade() else { return };
         ui.set_busy(true);
         ui.set_target_index(-1);
+        ui.set_backup_ready(false);
         ui.set_confirmation("".into());
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
@@ -295,6 +331,8 @@ fn run_ui() -> Result<()> {
                     .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
                     .context("start read-only backup helper")?;
                 let stdout = child.stdout.take().context("backup stream unavailable")?;
+                let stderr = child.stderr.take().context("backup diagnostics unavailable")?;
+                let diagnostics = std::thread::spawn(move || operation::drain_diagnostics(stderr));
                 let mut last_report = 0_u64;
                 let staged = backup::stage_from(stdout, target.size, &output, |done, total| {
                     if done - last_report >= 256 * 1024 * 1024 || done == total {
@@ -308,10 +346,13 @@ fn run_ui() -> Result<()> {
                         });
                     }
                 });
-                if staged.is_err() { let _ = child.kill(); }
-                let process = child.wait_with_output()?;
+                // Dropping the failed stream closes the pipe. The read-only helper sees
+                // EPIPE and exits; the desktop user cannot kill a root-owned helper.
+                let status = child.wait();
+                let diagnostics = diagnostics.join().map_err(|_| anyhow::anyhow!("backup diagnostics reader failed"))??;
+                let status = status?;
                 let staged = staged?;
-                ensure!(process.status.success(), "{}", String::from_utf8_lossy(&process.stderr).trim());
+                ensure!(status.success(), "{}", String::from_utf8_lossy(&diagnostics).trim());
                 let hash = staged.publish()?;
                 Ok::<_, anyhow::Error>((output, hash))
             })();
@@ -332,6 +373,7 @@ fn run_ui() -> Result<()> {
 
     let weak = ui.as_weak();
     let state = selected;
+    let cancellation = writer_cancel;
     ui.on_write_card(move || {
         let Some(ui) = weak.upgrade() else { return };
         let mode = write::DataMode::Fresh;
@@ -350,35 +392,34 @@ fn run_ui() -> Result<()> {
         };
         ui.set_wifi_password("".into());
         ui.set_busy(true);
+        ui.set_confirmation("".into());
+        ui.set_progress_value(0.0);
+        ui.set_cancel_available(true);
+        let cancel = Arc::new(AtomicBool::new(false));
+        *cancellation.lock().unwrap() = Some(cancel.clone());
+        let cancellation = cancellation.clone();
         ui.set_status("Requesting administrator authorization for this card…".into());
         let weak = weak.clone();
         std::thread::spawn(move || {
             let result = (|| {
                 let executable = std::env::current_exe()?;
                 let request_json = serde_json::to_string(&request)?;
-                let mut child = Command::new("pkexec").arg(executable).arg("--write-helper-stdin")
-                    .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-                    .spawn().context("start privileged card writer")?;
-                child.stdin.take().context("writer input unavailable")?.write_all(request_json.as_bytes())?;
-                let stdout = child.stdout.take().context("writer output unavailable")?;
-                for line in BufReader::new(stdout).lines() {
-                    let line = line?;
-                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-                    let phase = value["phase"].as_str().unwrap_or("working").to_owned();
-                    let done = value["done"].as_u64().unwrap_or(0);
-                    let total = value["total"].as_u64().unwrap_or(1).max(1);
-                    let weak = weak.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = weak.upgrade() {
-                            ui.set_progress_value(done as f32 / total as f32);
-                            ui.set_status(format!("{}: {:.1} GiB / {:.1} GiB", phase, done as f64 / 1024_f64.powi(3), total as f64 / 1024_f64.powi(3)).into());
-                        }
-                    });
-                }
-                let output = child.wait_with_output()?;
-                ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
-                Ok::<_, anyhow::Error>(())
+                operation::run_writer(
+                    Command::new("pkexec").arg(executable).arg("--write-helper-stdin"),
+                    &request_json, cancel, |event| {
+                        let weak = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_progress_value(event.done as f32 / event.total as f32);
+                                if ui.get_cancel_available() {
+                                    ui.set_status(format!("{}: {:.1} GiB / {:.1} GiB", event.phase, event.done as f64 / 1024_f64.powi(3), event.total as f64 / 1024_f64.powi(3)).into());
+                                }
+                            }
+                        });
+                    },
+                )
             })();
+            *cancellation.lock().unwrap() = None;
             match result {
                 Ok(()) => set_status(&weak, "Card write and read-back verified. Safely eject it, then insert it in TF1.".into(), false),
                 Err(error) => set_status(&weak, format!("Write failed or was cancelled: {error:#}. If writing started, the card may be incomplete; retry from the beginning."), false),
@@ -397,12 +438,14 @@ fn main() -> Result<()> {
         None => run_ui(),
         Some("--write-helper-stdin") => {
             ensure!(args.next().is_none(), "unexpected writer arguments");
-            let mut request = String::new();
-            std::io::stdin()
-                .take(64 * 1024)
-                .read_to_string(&mut request)
-                .context("read write request")?;
-            helper(&request)
+            let mut input = BufReader::new(std::io::stdin());
+            let (request, controlled) = operation::read_request(&mut input)?;
+            let cancel = Arc::new(AtomicBool::new(false));
+            if controlled {
+                let flag = cancel.clone();
+                std::thread::spawn(move || operation::watch_controller(input, &flag));
+            }
+            helper(&request, &cancel)
         }
         Some("--backup-helper") => {
             let request = args.next().context("missing backup request")?;

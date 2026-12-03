@@ -13,6 +13,7 @@ export component AppWindow inherits Window {
     in-out property <string> status: "Ready";
     in-out property <float> progress-value: 0;
     in-out property <bool> busy: false;
+    in-out property <bool> cancel-available: false;
     in-out property <bool> image-ready: false;
     in-out property <bool> backup-ready: false;
     in-out property <string> backup-path;
@@ -25,6 +26,7 @@ export component AppWindow inherits Window {
     callback refresh-targets();
     callback backup-card();
     callback write-card();
+    callback cancel-write();
 
     ScrollView {
     VerticalBox {
@@ -85,6 +87,7 @@ export component AppWindow inherits Window {
             enabled: !root.busy && root.image-ready && root.target-index >= 0 && root.confirmation == "ERASE";
             clicked => { root.write-card(); }
         }
+        Button { text: "Cancel write"; enabled: root.busy && root.cancel-available; clicked => { root.cancel-write(); } }
         ProgressIndicator { progress: root.progress-value; }
         Text { text: root.status; wrap: word-wrap; }
         Text { text: "After a verified write, safely eject the card, insert it in TF1, and allow first boot to finish. A failed write may leave the card unbootable."; wrap: word-wrap; }

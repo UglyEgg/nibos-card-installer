@@ -45,3 +45,19 @@ fn experimental_preservation_probe_is_not_a_v1_command() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option"));
 }
+
+#[test]
+fn helper_rejects_oversized_request_without_echoing_its_contents() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nibos-card-installer"))
+        .arg("--write-helper-stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = child.stdin.take().unwrap().write_all(&vec![b'x'; 65537]);
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request too large"));
+    assert!(output.stderr.len() < 512);
+}

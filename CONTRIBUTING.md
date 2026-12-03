@@ -19,7 +19,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Automated tests use regular files and synthetic metadata. Never point fault-injection tests
+Automated tests use regular files, synthetic metadata and disposable subprocesses (Python 3). Never point fault-injection tests
 at a physical disk. Physical writes require the owner's explicit target selection and consent
 to erase it. Record the source revision, image identity, reader/card, host distribution and
 results for device tests; do not claim hardware validation from file fixtures.

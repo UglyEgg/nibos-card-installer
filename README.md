@@ -57,8 +57,14 @@ cargo run --locked
 
 The provisioning password is masked, cleared from the form at submission, and passed to the
 helper through stdin rather than command-line arguments. The app does not automatically eject
-cards yet. Keep it open until the operation finishes; safe cancellation/close handling remains
-an explicit release gate.
+cards yet. **Cancel write** requests a cooperative stop and waits for the helper to finish
+cleanup; an interrupted card may be incomplete. Closing the window during a write requests
+the same stop and keeps the window open until the operation returns. If the authorization
+dialog is still open, cancel it there too. Other active operations must finish before the
+window closes. A blocked kernel I/O call can delay stopping; do not remove a card while it
+is stopping. Completion that wins the cancellation race can still report a verified write.
+This behavior has file/process tests; real polkit and hardware cancellation remain release
+gates.
 
 Read-only local image inspection does not open a card:
 
@@ -78,6 +84,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
+Lifecycle subprocess tests also need Python 3; they never authorize access to a card.
+
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical
 [hardware evidence](docs/hardware-evidence.md) includes successful prototype writes and SSH
@@ -85,6 +93,7 @@ provisioning; those results do not qualify every current UI path or a distributa
 
 - [Product and engineering specification](docs/spec.md)
 - [Accepted scope](docs/decisions/0001-scope.md)
+- [Writer lifecycle and cancellation](docs/operation-lifecycle.md)
 - [Maintainer feedback](https://github.com/abradburne/nibos/issues/2#issuecomment-7367439493)
 - [Contributing and support boundaries](CONTRIBUTING.md)
 

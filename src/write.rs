@@ -176,6 +176,7 @@ fn write_to_with_flush<D: Read + Write + Seek>(
         done: 0,
         total: image.raw_bytes,
     });
+    cancelled(cancel)?;
 
     // Reject incompatible data before touching the card.
     let proof = if options.data_mode == DataMode::Preserve {
@@ -269,6 +270,7 @@ fn write_to_with_flush<D: Read + Write + Seek>(
             done: 0,
             total: 1,
         });
+        cancelled(cancel)?;
         provision::write_and_verify(device, image, text, &mut flush)?;
         progress(Progress {
             phase: Phase::VerifyingProvision,
@@ -276,6 +278,7 @@ fn write_to_with_flush<D: Read + Write + Seek>(
             total: 1,
         });
     }
+    cancelled(cancel)?;
     progress(Progress {
         phase: Phase::Complete,
         done: image.raw_bytes,
@@ -356,6 +359,7 @@ pub fn write_block(
     cancel: &AtomicBool,
     progress: impl FnMut(Progress),
 ) -> Result<()> {
+    cancelled(cancel)?;
     let (target, mut device) = open_bound_target(expected, true)?;
     let result = write_to_with_flush(
         &mut device,
@@ -440,6 +444,58 @@ mod tests {
         let result = write_to(&mut output, 3 * MIB, &image, &AtomicBool::new(true), |_| {});
         assert!(result.is_err());
         assert!(output.get_ref().iter().all(|v| *v == 0x33));
+    }
+
+    #[test]
+    fn cancellation_at_each_reported_phase_never_acknowledges_completion() {
+        let mut raw = vec![0_u8; 18 * MIB as usize];
+        fatfs::format_volume(
+            Cursor::new(&mut raw[MIB as usize..17 * MIB as usize]),
+            fatfs::FormatVolumeOptions::new(),
+        )
+        .unwrap();
+        let (_dir, mut image) = test_image(&raw, 20 * MIB);
+        image.system_partitions[1] = PartitionSpan {
+            start_lba: MIB / 512,
+            end_lba: 17 * MIB / 512 - 1,
+        };
+        for phase in [
+            Phase::Preparing,
+            Phase::Writing,
+            Phase::Flushing,
+            Phase::Verifying,
+            Phase::Provisioning,
+            Phase::VerifyingProvision,
+        ] {
+            let mut destination = tempfile::tempfile().unwrap();
+            destination.set_len(24 * MIB).unwrap();
+            destination.write_all(b"untouched").unwrap();
+            let cancel = AtomicBool::new(false);
+            let mut seen = Vec::new();
+            let result = write_to_mode_with_provision(
+                &mut destination,
+                24 * MIB,
+                &image,
+                DataMode::Fresh,
+                Some("timezone = \"UTC\"\n"),
+                &cancel,
+                |p| {
+                    seen.push(p.phase);
+                    if p.phase == phase {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+            );
+            assert!(seen.contains(&phase), "did not reach {phase:?}: {result:?}");
+            assert!(result.is_err(), "cancelled at {phase:?}");
+            assert!(!seen.contains(&Phase::Complete));
+            if phase == Phase::Preparing {
+                destination.seek(SeekFrom::Start(0)).unwrap();
+                let mut bytes = [0; 9];
+                destination.read_exact(&mut bytes).unwrap();
+                assert_eq!(&bytes, b"untouched");
+            }
+        }
     }
 
     #[test]
