@@ -5,3 +5,4 @@
 *.img.zst
 *.part
 *.log
+__pycache__/
