@@ -2,8 +2,8 @@
   "kind": "Compiled Slint UI, software-rendered with synthetic fixtures; no physical device or native desktop capture",
   "renderer": "Slint 1.19.1 software renderer",
   "sources": {
-    "ui/app.slint": "a91da25cf8f358dd32397c2b429044711d07746e614bebb3dde3ddf801b1a547",
-    "src/ux_tests.rs": "8f68c486a3bf050069352212877090aceebdda22ef56c855905455acd18ea4e9",
+    "ui/app.slint": "c4bb1d220cf5bafd5d32ca51d81fa6d6634bb108cd492458086689d913b4cfa0",
+    "src/ux_tests.rs": "1ae583b610699b4fa5c173a8fbc09247c5e553230b32b0e5c5a516caccd7c0b4",
     "Cargo.lock": "b72bc6f6164ae5c066defe7f77c91ecb287314fac90e7d7add00c80ed676e557",
     "assets/io.github.UglyEgg.NibosCardInstaller.svg": "3ae81e3a05df161fa2e706a07c6fa04a03440f867e5f1f60a709e97be48d141f"
   },
@@ -12,121 +12,121 @@
       "file": "01-experience.png",
       "width": 1000,
       "height": 820,
-      "sha256": "085babb68942b578baec3e4498fad0ba85ef6142ca7d6ae300ba4cbfea0a916a"
+      "sha256": "17fbcc9f0fa3b50d2d28e194b02c3e07f531e8ad2359c3def55f01d66655bffb"
     },
     {
       "file": "02-plain-nibos.png",
       "width": 1000,
       "height": 820,
-      "sha256": "259c24ba61e6bad92d2d86c79f138b7d6c33f547fff8a477190a5c3831d5d3f1"
+      "sha256": "88e1d64daabe5b36958adcce6fddc82f9fc338c12ec52ba94d39de25fc2247fd"
     },
     {
       "file": "03-release-lookup.png",
       "width": 1000,
       "height": 820,
-      "sha256": "1db94059a0158b8e2ea1b7a9bb23c264d937589125538989ee772f3085cddab9"
+      "sha256": "25e7533d513b14d4bc9a86054ba6a10e9a1e64c72dcab1b337d43f8b74fcb27f"
     },
     {
       "file": "04-official-image.png",
       "width": 1000,
       "height": 820,
-      "sha256": "db9fea14c4bb50007de484a0c524a2237e28617f8e3153abf6c9bef0b5b5fcd8"
+      "sha256": "4024ce52c713e8f31b27b86eb5e051647f6dd56dfb2ba53ea54094153497daf3"
     },
     {
       "file": "05-other-release.png",
       "width": 1000,
       "height": 820,
-      "sha256": "69fe015f372083b9c4db1bf65c4f6edceb2054057f03e4bda88d7002efff2ebd"
+      "sha256": "e6a694bea7835be9e2e93007b93c695f8135d76ef83238c5d322fdbec2e669af"
     },
     {
       "file": "06-local-image.png",
       "width": 1000,
       "height": 1100,
-      "sha256": "0620250f47f7322b54379f9e6077d58b7ebfb58f83b3feb1cb81677f4fc63347"
+      "sha256": "a626c3162dff861f4db4b2f74814fd1fe53474c263034bcf538d6fe595c7c432"
     },
     {
       "file": "07-download.png",
       "width": 1000,
       "height": 820,
-      "sha256": "f4ab34b50cf81392750457b6f7a14f9359ad4c76e59a8991dd257d44c7396371"
+      "sha256": "e65d92dd652a4f2f7a9685fbf62f0df06ac2012dfd7d959599d4f014551a0cfb"
     },
     {
       "file": "08-compressed-checksum.png",
       "width": 1000,
       "height": 820,
-      "sha256": "31c73147b47159471a9fceb917d8167d1f04dfd36b387adf362a5faca720cd03"
+      "sha256": "bad11b12018890bb6e324fb6ac0a4917710bb2ece61e298d36893c22a3a9d4b8"
     },
     {
       "file": "09-expanded-check.png",
       "width": 1000,
       "height": 820,
-      "sha256": "27f0ff9dbc5fb15093f08febcc421d1fdd62a8b6d06c066d639cd40694d58864"
+      "sha256": "dcaed1e9ea8fd31cf7eee63c5474f7bc289a4820a067142846b49fe4723c450f"
     },
     {
       "file": "10-layout-check.png",
       "width": 1000,
       "height": 820,
-      "sha256": "3b8f916fcbb9448e38cb3df78836533b6042670cfdc8b9f2aab1aed592feb12f"
+      "sha256": "d0de2187932fcdec9c00c8348b976be39bf2f5908cfa25806fa7b703e984fe40"
     },
     {
       "file": "11-download-error.png",
       "width": 1000,
       "height": 820,
-      "sha256": "d90113c3e174b963ada126157e81f49350d481b24ac5271eb66036b9162967b0"
+      "sha256": "0d3d68d5678852ce16c0d7b11fe4d600ed8faeaed3e6d7438211aa91f1f9b480"
     },
     {
       "file": "12-card-selection.png",
       "width": 1000,
       "height": 820,
-      "sha256": "5869442c6c77a112fb32b4878c6f12826b3b47cca2257cfe06e6baa90ef15b23"
+      "sha256": "2c07b92b5e545117fd7697f71f1cc8d053a04374b4b5dbdf5efc639eced4fbb4"
     },
     {
       "file": "13-unavailable-device.png",
       "width": 1000,
       "height": 820,
-      "sha256": "f993333d8d7bf85e296c994e8ab333aa1727ad301d1819398d4817dccdf7acb4"
+      "sha256": "eedaa8ebf0d88eff73b043f02a65596d69b7e9f1d537c8239139f36f1fa7412f"
     },
     {
       "file": "14-backup-and-setup.png",
       "width": 1000,
       "height": 1180,
-      "sha256": "c51ada5b9940bae3b1fcc980666b5687e29456cc90285d6e0c1d9af7b43313b7"
+      "sha256": "a713374d5f79e43286bcde0fb68a2ba429016a25e16814ead82e209073cea6e9"
     },
     {
       "file": "15-review.png",
       "width": 1000,
       "height": 820,
-      "sha256": "ba7531314bcbb5ad14c7a3751aa291ba39adbd746d0024758066c47afc07b778"
+      "sha256": "4b58c557d8f71583049474e807edcf55987200c8f2f32b768e5ffeddee47ab1b"
     },
     {
       "file": "16-large-drive-warning.png",
       "width": 1000,
       "height": 1000,
-      "sha256": "5de068aa7dbc778bf8c00d30f73380885a0cf823721c2fc4e9f0f0896c73428d"
+      "sha256": "78393b905676efb911f06f550f1ca9a6a1c5929ac887dfbf7a8533e9d9ec517a"
     },
     {
       "file": "17-writing.png",
       "width": 1000,
       "height": 820,
-      "sha256": "9fde5bd4c70a39dc891d8aec697372841a5bc6c9c6c41fad42e127ed1cc6ae7a"
+      "sha256": "308b832fea72912adbf980e20a230f24a4268b83ad55be4e2840c408fef8c9c6"
     },
     {
       "file": "18-cancelling.png",
       "width": 1000,
       "height": 820,
-      "sha256": "756026f269342fda7c20f4257f1dffff933783f7dcb51f0773bf2de06a831cea"
+      "sha256": "5474ac8154ce42bd9a84d292c26103fb6b6285b3e2ba7432064aad6ac537346f"
     },
     {
       "file": "19-success.png",
       "width": 1000,
       "height": 820,
-      "sha256": "a17ff7878a01372c865f54031b76ff25847daaa8bcfd454d67df4d1acc22d1cc"
+      "sha256": "c7e750b06f517640a5ed8c397f78fb2c1aa849860d235899825c781c7ef595b1"
     },
     {
       "file": "20-failure.png",
       "width": 1000,
       "height": 820,
-      "sha256": "6b6ce1b40bec52ac83518f920ef8207bb5cb2ce5616fb7046dcae91d64e4bc35"
+      "sha256": "c954b6682d0f0247e38ed7520ee18a962120eeeb0fa8fc62151c1207dcb881c5"
     }
   ]
 }

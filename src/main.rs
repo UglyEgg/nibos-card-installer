@@ -36,15 +36,11 @@ struct Selection {
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
     targets: Vec<target::InventoryEntry>,
+    release_catalog: Vec<release::Choice>,
     releases: Vec<release::Choice>,
 }
 
 fn show_release(ui: &AppWindow, choice: &release::Choice) {
-    ui.set_edition_index(if choice.edition == Edition::Plain {
-        1
-    } else {
-        0
-    });
     ui.set_release_details(
         format!(
             "{} · {:.1} MiB download\n{}",
@@ -54,6 +50,76 @@ fn show_release(ui: &AppWindow, choice: &release::Choice) {
         )
         .into(),
     );
+}
+
+fn selected_edition(ui: &AppWindow) -> Edition {
+    if ui.get_edition_index() == 0 {
+        Edition::DSlot
+    } else {
+        Edition::Plain
+    }
+}
+
+// Model indices and download choices must refer to the same filtered vector.
+// Keep the full catalog separately so Back/edition changes need no extra lookup.
+fn show_edition_releases(ui: &AppWindow, state: &mut Selection) {
+    let edition = selected_edition(ui);
+    let previous = state
+        .releases
+        .get(ui.get_release_index() as usize)
+        .filter(|choice| choice.edition == edition)
+        .map(|choice| choice.image_name.clone());
+    state.releases = state
+        .release_catalog
+        .iter()
+        .filter(|choice| choice.edition == edition)
+        .cloned()
+        .collect();
+    let index = if ui.get_use_current_release() {
+        None
+    } else {
+        previous.and_then(|name| {
+            state
+                .releases
+                .iter()
+                .position(|choice| choice.image_name == name)
+        })
+    }
+    .or_else(|| (!state.releases.is_empty()).then_some(0));
+    ui.set_release_options(ModelRc::new(VecModel::from(
+        state
+            .releases
+            .iter()
+            .map(|choice| format!("{} · {}", choice.edition.label(), choice.tag).into())
+            .collect::<Vec<SharedString>>(),
+    )));
+    ui.set_release_index(index.map_or(-1, |i| i as i32));
+    if let Some(index) = index {
+        show_release(ui, &state.releases[index]);
+    } else {
+        ui.set_release_details(
+            "No matching release loaded. Refresh releases to retry, or use a local image.".into(),
+        );
+    }
+}
+
+fn bind_release_selection(ui: &AppWindow, selected: &Arc<Mutex<Selection>>) {
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_select_release(move |index| {
+        let Some(ui) = weak.upgrade() else { return };
+        if let Some(choice) = state.lock().unwrap().releases.get(index as usize)
+            && choice.edition == selected_edition(&ui)
+        {
+            show_release(&ui, choice);
+        }
+    });
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_select_current_release(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        show_edition_releases(&ui, &mut state.lock().unwrap());
+    });
 }
 
 fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
@@ -300,53 +366,23 @@ fn run_ui() -> Result<()> {
         });
     });
 
-    let weak = ui.as_weak();
-    let state = selected.clone();
-    ui.on_select_release(move |index| {
-        let Some(ui) = weak.upgrade() else { return };
-        if let Some(choice) = state.lock().unwrap().releases.get(index as usize) {
-            show_release(&ui, choice);
-        }
-    });
-    let weak = ui.as_weak();
-    let state = selected.clone();
-    ui.on_select_current_release(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        if !ui.get_use_current_release() {
-            return;
-        }
-        let edition = if ui.get_edition_index() == 0 {
-            Edition::DSlot
-        } else {
-            Edition::Plain
-        };
-        let state = state.lock().unwrap();
-        if let Some((index, choice)) = state
-            .releases
-            .iter()
-            .enumerate()
-            .find(|(_, c)| c.edition == edition)
-        {
-            ui.set_release_index(index as i32);
-            show_release(&ui, choice);
-        } else {
-            ui.set_release_index(-1);
-            ui.set_release_details("No matching release loaded. Refresh releases to retry.".into());
-        }
-    });
+    bind_release_selection(&ui, &selected);
     let weak = ui.as_weak();
     let state = selected.clone();
     ui.on_refresh_releases(move || {
         let Some(ui) = weak.upgrade() else { return };
         if ui.get_busy() { return; }
-        let edition = if ui.get_edition_index() == 0 { Edition::DSlot } else { Edition::Plain };
         ui.set_busy(true);
         ui.set_image_ready(false);
         ui.set_confirmation("".into());
         ui.set_review_ack(false);
         ui.set_release_index(-1);
         ui.set_release_options(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
-        state.lock().unwrap().releases.clear();
+        {
+            let mut state = state.lock().unwrap();
+            state.releases.clear();
+            state.release_catalog.clear();
+        }
         ui.set_download_indeterminate(true);
         ui.set_image_activity("Loading available official images…".into());
         ui.set_status("Looking up official releases (30-second timeout)…".into());
@@ -354,15 +390,12 @@ fn run_ui() -> Result<()> {
         let state = state.clone();
         std::thread::spawn(move || match release::available() {
             Ok(choices) => {
-                let labels: Vec<SharedString> = choices.iter().map(|c| format!("{} · {}", c.edition.label(), c.tag).into()).collect();
-                let index = choices.iter().position(|c| c.edition == edition);
-                let choice = index.map(|i| choices[i].clone());
-                state.lock().unwrap().releases = choices;
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
-                        ui.set_release_options(ModelRc::new(VecModel::from(labels)));
-                        ui.set_release_index(index.map_or(-1, |i| i as i32));
-                        if let Some(choice) = choice { show_release(&ui, &choice); }
+                        let mut state = state.lock().unwrap();
+                        state.release_catalog = choices;
+                        show_edition_releases(&ui, &mut state);
+                        drop(state);
                         ui.set_status("Choose an image, then download and verify it.".into());
                         ui.set_busy(false);
                     }
@@ -377,6 +410,13 @@ fn run_ui() -> Result<()> {
         let Some(ui) = weak.upgrade() else { return };
         if ui.get_busy() { return; }
         let Some(choice) = state.lock().unwrap().releases.get(ui.get_release_index() as usize).cloned() else { return };
+        if choice.edition != selected_edition(&ui) {
+            ui.set_image_ready(false);
+            ui.set_confirmation("".into());
+            ui.set_review_ack(false);
+            ui.set_status("Image edition changed. Choose a matching release before downloading.".into());
+            return;
+        }
         ui.set_busy(true);
         ui.set_image_ready(false);
         ui.set_confirmation("".into());

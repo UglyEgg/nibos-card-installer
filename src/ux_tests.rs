@@ -1,8 +1,8 @@
 //! Render the actual compiled UI without starting discovery, authorization or a writer.
 use super::*;
-use slint::ComponentHandle;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
+use slint::{ComponentHandle, Model};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -85,6 +85,23 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     ui.window()
         .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
     render(window, &ui);
+    // Disclosure rows are keyboard controls, not decorative text. Exploring
+    // the alternate edition must not silently change the recommended image.
+    assert!(!ui.get_show_included());
+    assert!(!ui.get_show_editions());
+    click(&ui, 120.0, 438.0);
+    assert!(ui.get_show_included());
+    type_text(&ui, " ");
+    assert!(
+        !ui.get_show_included(),
+        "Space collapses the focused disclosure"
+    );
+    render(window, &ui);
+    click(&ui, 120.0, 518.0);
+    assert!(ui.get_show_editions());
+    assert_eq!(ui.get_edition_index(), 0);
+    type_text(&ui, " ");
+    assert!(!ui.get_show_editions());
     click(&ui, 785.0, 708.0);
     assert_eq!(ui.get_step(), 1);
     render(window, &ui);
@@ -107,14 +124,14 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     click(&ui, 785.0, 708.0);
     assert_eq!(ui.get_step(), 3);
     render(window, &ui);
-    click(&ui, 430.0, 547.0);
+    click(&ui, 785.0, 708.0);
     assert_eq!(writes.get(), 0);
-    click(&ui, 52.0, 427.0);
+    click(&ui, 88.0, 431.0);
     assert!(ui.get_review_ack());
     click(&ui, 240.0, 499.0);
     type_text(&ui, "ERAS");
     assert_eq!(ui.get_confirmation().as_str(), "ERAS");
-    click(&ui, 430.0, 547.0);
+    click(&ui, 785.0, 708.0);
     assert_eq!(
         writes.get(),
         0,
@@ -125,11 +142,11 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     assert!(ui.get_can_write());
     ui.set_busy(true);
     render(window, &ui);
-    click(&ui, 430.0, 547.0);
+    click(&ui, 785.0, 708.0);
     assert_eq!(writes.get(), 0, "busy write must not reactivate");
     ui.set_busy(false);
     render(window, &ui);
-    click(&ui, 430.0, 547.0);
+    click(&ui, 785.0, 708.0);
     assert_eq!(writes.get(), 1, "reviewed action must reach its callback");
     // Back must invalidate the typed authorization even if the card is unchanged.
     click(&ui, 60.0, 708.0);
@@ -143,13 +160,101 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     ui.set_step(4);
     ui.set_write_succeeded(false);
     render(window, &ui);
-    click(&ui, 430.0, 280.0);
+    click(&ui, 755.0, 708.0);
     assert_eq!(ui.get_step(), 2);
     assert_eq!(ui.get_target_index(), -1);
     assert!(!ui.get_review_ack());
     assert_eq!(refreshes.get(), 1);
     assert_eq!(writes.get(), 1);
     ui.hide().unwrap();
+}
+
+// Exercise the actual selection callbacks with an interleaved catalog. No
+// network or writer service is registered on this window.
+fn exercise_release_filter() {
+    let ui = AppWindow::new().unwrap();
+    let choice = |edition: Edition, version: &str| release::Choice {
+        edition,
+        tag: format!("v{version}"),
+        image_name: format!(
+            "{}-{version}-rg-ds-plus.img.xz",
+            if edition == Edition::DSlot {
+                "dslot"
+            } else {
+                "nibos"
+            }
+        ),
+        image_url: String::new(),
+        image_size: 1024,
+        sums_url: String::new(),
+    };
+    let state = Arc::new(Mutex::new(Selection {
+        release_catalog: vec![
+            choice(Edition::Plain, "1.0.0-beta4"),
+            choice(Edition::DSlot, "1.0.0-beta3"),
+            choice(Edition::Plain, "1.0.0-beta3"),
+            choice(Edition::DSlot, "1.0.0-beta2"),
+        ],
+        ..Default::default()
+    }));
+    bind_release_selection(&ui, &state);
+    ui.invoke_select_current_release();
+    assert_eq!(ui.get_edition_index(), 0);
+    assert_eq!(ui.get_release_options().row_count(), 2);
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .releases
+            .iter()
+            .all(|c| c.edition == Edition::DSlot)
+    );
+    assert!(ui.get_release_details().contains("dslot-1.0.0-beta3"));
+    // Opting out of current release and returning through Back keeps the
+    // manually selected older image within this edition.
+    ui.set_use_current_release(false);
+    ui.set_release_index(1);
+    ui.invoke_select_release(1);
+    assert!(ui.get_release_details().contains("dslot-1.0.0-beta2"));
+    ui.invoke_select_current_release();
+    assert_eq!(ui.get_release_index(), 1);
+    assert_eq!(ui.get_edition_index(), 0);
+    // An edition change refilters the cached catalog even in manual mode.
+    ui.set_edition_index(1);
+    ui.invoke_select_current_release();
+    assert_eq!(ui.get_release_options().row_count(), 2);
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .releases
+            .iter()
+            .all(|c| c.edition == Edition::Plain)
+    );
+    assert!(ui.get_release_details().contains("nibos-1.0.0-beta4"));
+    ui.set_release_index(1);
+    ui.invoke_select_release(1);
+    assert!(ui.get_release_details().contains("nibos-1.0.0-beta3"));
+    assert_eq!(ui.get_edition_index(), 1);
+    ui.set_use_current_release(true);
+    ui.invoke_select_current_release();
+    assert_eq!(ui.get_release_index(), 0);
+    assert!(ui.get_release_details().contains("nibos-1.0.0-beta4"));
+    // Refresh can remove an edition. Never offer the other edition as fallback.
+    state
+        .lock()
+        .unwrap()
+        .release_catalog
+        .retain(|c| c.edition == Edition::DSlot);
+    show_edition_releases(&ui, &mut state.lock().unwrap());
+    assert_eq!(ui.get_release_options().row_count(), 0);
+    assert_eq!(ui.get_release_index(), -1);
+    assert!(ui.get_release_details().contains("No matching release"));
+    let details = ui.get_release_details();
+    ui.invoke_select_release(0);
+    ui.invoke_select_release(-1);
+    assert_eq!(ui.get_release_details(), details);
+    assert_eq!(ui.get_edition_index(), 1);
 }
 
 #[test]
@@ -162,7 +267,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
         clock: clock.clone(),
     }))
     .unwrap();
-    exercise_navigation(&window);
+    exercise_release_filter();
     let ui = AppWindow::new().unwrap();
     ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());
     ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
@@ -268,7 +373,6 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
             ui.set_release_options(ModelRc::new(VecModel::from(vec![
                 SharedString::from("nibOS + DSlot · v1.0.0-beta3"),
                 SharedString::from("nibOS + DSlot · v1.0.0-beta2"),
-                SharedString::from("plain nibOS · v1.0.0-beta3"),
             ])));
             ui.set_release_index(if index == 16 { 1 } else { 0 });
             if index == 17 {
@@ -351,4 +455,6 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
             ui.hide().unwrap();
         }
     }
+    *adapter.borrow_mut() = window.clone();
+    exercise_navigation(&window);
 }

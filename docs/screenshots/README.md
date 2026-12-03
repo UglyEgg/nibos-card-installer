@@ -1,4 +1,4 @@
-# Screenshot tour
+# Quiet Guide screenshot tour
 
 [Back to the README](../../README.md) · [User flow](../ux-flow.md) · [Release gates](../release-readiness.md)
 
@@ -39,7 +39,8 @@ Normal/minimum-window rendering and navigation are checked separately by the UI 
 
 ## Experience: recommended DSlot
 
-The default recommendation supports gaming and contributing.
+The default recommendation supports gaming and contributing. Expand “What’s included?”
+for context or “Explore the other edition” to reveal the advanced choice.
 
 ![Experience: recommended DSlot](01-experience.png)
 
@@ -71,7 +72,9 @@ Current official release is checked by default; filename, version and compressed
 
 ## Choose another published image
 
-Opt out of the current-release default to select another published release or edition. The example shows an older release, not a recommendation.
+Opt out of the current-release default to select another published release of the edition
+chosen on Experience. The example shows an older release, not a recommendation.
+Return to Experience to change editions.
 
 ![Choose another published image](05-other-release.png)
 

@@ -16,8 +16,9 @@ both platforms are supported.
 
 [![Experience selection in the Linux preview](docs/screenshots/01-experience.png)](docs/screenshots/README.md)
 
-These captures render the compiled Slint UI with illustrative data. Write, cancellation and
-result screens are simulated; the screenshots do not represent new physical-card tests.
+The **Quiet Guide** interface keeps one decision in focus, with expandable details and
+status/navigation always visible. These captures render the compiled Slint UI with illustrative
+data. Write, cancellation and result screens are simulated; the screenshots do not represent new physical-card tests.
 
 Linux releases will be distributed as **AppImage and Flatpak only**. No binary release is
 available yet. See the [distribution decision](docs/decisions/0002-linux-distribution.md).
@@ -54,7 +55,7 @@ cargo run --locked
 
 1. Choose your experience (DSlot is recommended). On Image, **Use current official release**
    is checked by default. Review its filename/size, then download with progress and verification.
-   Uncheck it to choose another published image or enable local `.img.xz` / `SHA256SUMS` inputs.
+   Uncheck it to choose an older release of that edition or enable local `.img.xz` / `SHA256SUMS` inputs.
 2. Verify the image. Refresh cards and explicitly select the intended whole card by its
    identity and capacity. External USB/MMC devices remain visible with reasons when they
    cannot be used. Writing refuses mounted, busy, internal or ambiguous targets. If needed,

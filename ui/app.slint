@@ -1,4 +1,58 @@
-import { VerticalBox, HorizontalBox, Button, LineEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { VerticalBox, HorizontalBox, Button, LineEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView, Palette } from "std-widgets.slint";
+
+// Keep the visual language in one place; service state stays on AppWindow.
+global GuideColors {
+    out property <color> background: #1c1e21;
+    out property <color> surface: #25282c;
+    out property <color> border: #414348;
+    out property <color> text: #f2f0eb;
+    out property <color> muted: #b9b9b4;
+    out property <color> accent: #e8352e;
+    out property <color> warning: #ffb6a9;
+    out property <color> success: #90cdb0;
+}
+component Body inherits Text {
+    color: GuideColors.text;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+component Note inherits Body { color: GuideColors.muted; font-size: 13px; }
+component Heading inherits Body { font-size: 28px; font-weight: 600; }
+component Eyebrow inherits Note { font-size: 11px; letter-spacing: 1.2px; }
+component Rule inherits Rectangle { height: 1px; background: GuideColors.border; }
+// A real keyboard-focusable button with disclosure state exposed to accessibility.
+component Disclosure inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in-out property <bool> expanded;
+    min-height: 40px;
+    background: touch.has-hover && root.enabled ? GuideColors.surface : transparent;
+    border-radius: 4px;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: GuideColors.text;
+    forward-focus: focus;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.expanded;
+    accessible-action-default => { if root.enabled { root.expanded = !root.expanded; } }
+    Text { x: 8px; width: parent.width - 16px; height: parent.height;
+        text: (root.expanded ? "▾  " : "▸  ") + root.label;
+        color: root.enabled ? GuideColors.text : GuideColors.muted;
+        font-size: 13px; vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { focus.focus(); root.expanded = !root.expanded; } }
+    focus := FocusScope { width: 0px; enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.expanded = !root.expanded;
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
 
 export component AppWindow inherits Window {
     title: "nibOS Card Installer — community-maintained";
@@ -7,6 +61,9 @@ export component AppWindow inherits Window {
     preferred-height: 760px;
     min-width: 700px;
     min-height: 620px;
+    background: GuideColors.background;
+    default-font-size: 14px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
     in-out property <string> image-path;
     in-out property <string> sums-path;
     in-out property <[string]> targets;
@@ -52,153 +109,192 @@ export component AppWindow inherits Window {
     callback backup-card();
     callback write-card();
     callback cancel-write();
+    in-out property <bool> show-included: false;
+    in-out property <bool> show-editions: false;
+    in-out property <bool> show-image-details: false;
+    in-out property <bool> show-review-details: false;
+    private property <string> edition-name: root.edition-index == 0 ? "nibOS + DSlot" : "Plain nibOS";
+    private property <string> stage-name: root.step == 0 ? "Experience" : root.step == 1 ? "Image" : root.step == 2 ? "Card & setup" : root.step == 3 ? "Review" : "Finish";
 
     VerticalBox {
-        padding: 28px;
-        spacing: 16px;
-        HorizontalBox {
-            height: 32px;
-            padding: 0px;
-            spacing: 12px;
-            Image { source: @image-url("../assets/io.github.UglyEgg.NibosCardInstaller.svg"); width: 32px; height: 32px; image-fit: contain; }
-            Text { text: "nibOS Card Installer"; font-size: 26px; font-weight: 700; }
-        }
-        Text { text: "Community-maintained · RG DS+ · Fresh installs only"; color: #626b78; }
-        HorizontalBox {
-            spacing: 12px;
-            for label[index] in ["1  Experience", "2  Image", "3  Card & setup", "4  Review", "5  Finish"] : Text {
-                text: label; font-weight: root.step == index ? 700 : 400;
-                color: root.step == index ? #2466ac : #747b85;
-            }
-        }
-        Rectangle { height: 1px; background: #d6dce3; }
-        ScrollView { vertical-stretch: 1;
-        VerticalBox { alignment: start;
-            spacing: 14px;
-            if root.step == 0 : VerticalBox { alignment: start;
-                spacing: 16px;
-                Text { text: "How will you use your handheld?"; font-size: 24px; font-weight: 700; wrap: word-wrap; }
-                Text { text: "Both editions support development. You do not need a special image to contribute."; wrap: word-wrap; }
-                Rectangle {
-                    border-radius: 8px; border-width: 2px;
-                    border-color: root.edition-index == 0 ? #2466ac : #d6dce3;
-                    background: root.edition-index == 0 ? #edf5ff : #f5f6f8;
-                    min-height: 150px;
-                    VerticalBox { alignment: start; padding: 18px; spacing: 10px;
-                        Text { text: "nibOS + DSlot"; color: #182c43; font-size: 20px; font-weight: 700; }
-                        Text { text: "Recommended for playing games and contributing. Includes nibOS and the game frontend."; color: #25374b; wrap: word-wrap; }
-                        Button { text: root.edition-index == 0 ? "Selected — recommended" : "Choose nibOS + DSlot"; clicked => { if root.edition-index != 0 { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } root.edition-index = 0; } }
-                    }
-                }
-                Rectangle {
-                    border-radius: 8px; border-width: 2px;
-                    border-color: root.edition-index == 1 ? #2466ac : #d6dce3;
-                    background: root.edition-index == 1 ? #edf5ff : #f5f6f8;
-                    min-height: 150px;
-                    VerticalBox { alignment: start; padding: 18px; spacing: 10px;
-                        Text { text: "Plain nibOS"; color: #182c43; font-size: 20px; font-weight: 700; }
-                        Text { text: "Advanced: boots to a shell for your own frontend. Choose DSlot if you want to start playing."; color: #25374b; wrap: word-wrap; }
-                        Button { text: root.edition-index == 1 ? "Selected — advanced" : "Choose plain nibOS"; clicked => { if root.edition-index != 1 { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } root.edition-index = 1; } }
-                    }
-                }
-            }
-            if root.step == 1 : VerticalBox { alignment: start;
+        padding: 0px;
+        spacing: 0px;
+        Rectangle {
+            height: 84px;
+            background: GuideColors.surface;
+            HorizontalBox {
+                padding: 24px;
                 spacing: 14px;
-                Text { text: "Get your firmware image"; font-size: 24px; font-weight: 700; }
-                Text { text: root.edition-index == 0 ? "Selected: nibOS + DSlot" : "Selected: plain nibOS"; font-weight: 700; }
-                if root.busy : ProgressIndicator { progress: root.download-progress; indeterminate: root.download-indeterminate; }
-                if root.busy : Text { text: root.image-activity; wrap: word-wrap; }
-                Text { text: "Download directly from the official nibOS GitHub Release. We check the checksum, expanded image and RG DS+ layout before you choose a card."; wrap: word-wrap; }
-                CheckBox { text: "Use current official release (recommended)"; checked <=> root.use-current-release; enabled: !root.busy;
-                    toggled => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; root.local-image = false; if root.use-current-release { root.select-current-release(); } }
+                Image { source: @image-url("../assets/io.github.UglyEgg.NibosCardInstaller.svg"); width: 34px; height: 34px; image-fit: contain; }
+                VerticalBox { padding: 0px; spacing: 4px;
+                    Body { text: "nibOS Card Installer"; font-size: 17px; font-weight: 600; }
+                    Note { text: "Community-maintained"; font-size: 12px; }
                 }
-                HorizontalBox {
-                    ComboBox { model: root.release-options; current-index <=> root.release-index; enabled: !root.busy && !root.use-current-release && !root.local-image; selected(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; root.select-release(root.release-index); } }
-                    Button { text: "Refresh releases"; enabled: !root.busy; clicked => { root.refresh-releases(); } }
-                }
-                Text { text: root.release-details; wrap: word-wrap; }
-                Button { text: root.image-ready ? "Download and verify again" : "Download selected image"; enabled: !root.busy && !root.local-image && root.release-index >= 0; clicked => { root.review-ack = false; root.download-image(); } }
-                if !root.use-current-release : CheckBox { text: "Use an image I already downloaded"; checked <=> root.local-image; enabled: !root.busy; toggled => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
-                if root.local-image : VerticalBox { alignment: start;
-                    spacing: 8px;
-                    Text { text: "Image path (.img.xz)"; }
-                    LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
-                    Text { text: "Matching release SHA256SUMS path"; }
-                    LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
-                    Button { text: "Verify local image"; enabled: !root.busy && root.image-path != "" && root.sums-path != ""; clicked => { root.inspect-image(); } }
-                }
-                if !root.busy : Text { text: root.image-ready ? "Image verified" : "Verify an image to continue"; font-weight: 700; }
-                if !root.busy && root.image-ready : Text { text: root.image-details; wrap: word-wrap; }
-                Text { text: "Checksum verification confirms agreement with release metadata. Card-image signatures are not verified."; color: #626b78; wrap: word-wrap; }
-            }
-            if root.step == 2 : VerticalBox { alignment: start;
-                spacing: 12px;
-                Text { text: "Choose your firmware card"; font-size: 24px; font-weight: 700; }
-                Text { text: "Select the whole removable card for TF1. Check its model, capacity and identity. Nothing is selected automatically."; wrap: word-wrap; }
-                HorizontalBox {
-                    ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; root.review-ack = false; root.backup-ready = false; root.select-target(root.target-index); } }
-                    Button { text: "Refresh cards"; enabled: !root.busy; clicked => { root.refresh-targets(); } }
-                }
-                Text { text: root.target-details; wrap: word-wrap; color: root.target-eligible ? #626b78 : #a02b25; }
-                Text { text: "Back up games, saves and settings you need. Fresh install replaces the card's contents; it does not preserve NIBOS-DATA."; wrap: word-wrap; color: #a02b25; }
-                CheckBox { text: "Make a whole-card backup here (optional)"; checked <=> root.show-backup; enabled: !root.busy; }
-                if root.show-backup : VerticalBox { alignment: start;
-                    spacing: 8px;
-                    Text { text: "New .img.xz path on another disk, with at least the card capacity plus 1 GiB free:"; wrap: word-wrap; }
-                    LineEdit { text <=> root.backup-path; enabled: !root.busy; }
-                    Button { text: "Back up selected card"; enabled: !root.busy && root.target-eligible && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
-                    Text { text: root.backup-ready ? "A verified backup was made for this selection." : "No backup has been made for this selection in this session."; wrap: word-wrap; }
-                }
-                CheckBox { text: "Set up Wi-Fi or SSH for first boot (optional)"; checked <=> root.show-setup; enabled: !root.busy; }
-                if root.show-setup : VerticalBox { alignment: start;
-                    spacing: 8px;
-                    Text { text: "Leave fields blank for image defaults. Wi-Fi credentials stay in plaintext on the boot partition until nibOS applies and removes the setup file."; wrap: word-wrap; }
-                    Text { text: "Wi-Fi network name"; }
-                    LineEdit { text <=> root.wifi-ssid; enabled: !root.busy; edited(_) => { root.confirmation = ""; } }
-                    Text { text: "Wi-Fi password (blank for an open network)"; }
-                    LineEdit { text <=> root.wifi-password; input-type: InputType.password; enabled: !root.busy; edited(_) => { root.confirmation = ""; } }
-                    Text { text: "SSH public key — one .pub line, never a private key"; }
-                    LineEdit { text <=> root.ssh-public-key; enabled: !root.busy; edited(_) => { root.confirmation = ""; } }
-                    Text { text: "SSH stays off without a public key. Passwordless console login remains the image default."; wrap: word-wrap; }
-                }
-            }
-            if root.step == 3 : VerticalBox { alignment: start;
-                spacing: 16px;
-                Text { text: "Review before writing"; font-size: 24px; font-weight: 700; }
-                Text { text: root.image-details; wrap: word-wrap; }
-                Text { text: "Image: " + root.image-path; wrap: word-wrap; color: #626b78; }
-                Text { text: "Destination card"; font-weight: 700; }
-                Text { text: root.target-index >= 0 ? root.targets[root.target-index] : "No card selected"; wrap: word-wrap; }
-                Text { text: "FRESH INSTALL — the selected card's system, games, saves and settings will be replaced. This is not a secure wipe."; color: #a02b25; font-weight: 700; wrap: word-wrap; }
-                Text { text: root.show-setup ? "Wi-Fi: " + (root.wifi-ssid != "" ? root.wifi-ssid : "image default") + "\nSSH: " + (root.ssh-public-key != "" ? "one public key" : "off") : "First-boot setup: image defaults."; wrap: word-wrap; }
-                CheckBox { text: "I have backed up anything I need, or I accept losing this card's contents."; checked <=> root.review-ack; }
-                if root.target-large : Text { text: "Warning: this drive is larger than 64 GiB. Check its identity and capacity again before erasing it."; wrap: word-wrap; color: #a02b25; font-weight: 700; }
-                if root.target-large : CheckBox { text: "I confirm this large drive is the intended destination."; checked <=> root.large-target-ack; }
-                Text { text: "Type ERASE to confirm this card:"; }
-                LineEdit { text <=> root.confirmation; }
-                Button { text: "Erase card, install and verify"; enabled: root.can-write; clicked => { root.write-card(); } }
-            }
-            if root.step == 4 : VerticalBox { alignment: start;
-                spacing: 16px;
-                Text { text: root.busy ? "Installing your firmware" : (root.write-succeeded ? "Card write verified" : "Installation did not complete"); font-size: 24px; font-weight: 700; wrap: word-wrap; }
-                if root.busy : ProgressIndicator { progress: root.progress-value; }
-                if root.busy : Button { text: "Cancel installation"; enabled: root.cancel-available; clicked => { root.cancel-write(); } }
-                if root.busy : Text { text: "Keep the card connected. Cancellation waits for the writer to stop and flush; an interrupted card may be incomplete."; wrap: word-wrap; }
-                if !root.busy && root.write-succeeded : VerticalBox { alignment: start;
-                    spacing: 12px;
-                    Text { text: "1. Safely eject the card with your desktop file manager.\n2. Insert it into TF1 on the powered-off RG DS+.\n3. Power on and allow first boot to finish."; wrap: word-wrap; }
-                    Text { text: "Readback confirms the written bytes. The first boot still needs to complete successfully on the handheld."; color: #626b78; wrap: word-wrap; }
-                }
-                if !root.busy && !root.write-succeeded : Text { text: "If writing started, the card may be incomplete. Correct the reported cause, refresh cards and review the destination again before retrying."; wrap: word-wrap; }
-                if !root.busy : Button { text: root.write-succeeded ? "Prepare another card" : "Choose card and retry"; clicked => { root.step = 2; root.target-index = -1; root.confirmation = ""; root.review-ack = false; root.refresh-targets(); } }
+                Note { text: (root.step + 1) + " of 5 · " + root.stage-name; horizontal-alignment: right; vertical-alignment: center; }
             }
         }
+        Rule {}
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalBox {
+                alignment: start;
+                padding-top: 32px;
+                padding-bottom: 24px;
+                padding-left: root.width > 780px ? 80px : 32px;
+                padding-right: root.width > 780px ? 80px : 32px;
+                spacing: 18px;
+                if root.step == 0 : VerticalBox { alignment: start; padding: 0px; spacing: 20px;
+                    Eyebrow { text: "ANBERNIC RG DS+ · TF1 FIRMWARE CARD"; }
+                    Heading { text: "Set up your handheld."; }
+                    Note { text: "Start with a complete gaming experience. You can play, explore Linux and contribute from the same installation."; }
+                    Rectangle {
+                        background: GuideColors.surface; border-color: GuideColors.border; border-width: 1px; border-radius: 10px;
+                        min-height: 135px;
+                        Rectangle { x: 0px; y: 20px; width: 3px; height: parent.height - 40px; background: GuideColors.accent; }
+                        VerticalBox { padding: 24px; spacing: 10px;
+                            Body { text: root.edition-name; font-size: 20px; font-weight: 600; }
+                            Body { text: root.edition-index == 0 ? "Recommended" : "Advanced"; font-size: 12px; color: root.edition-index == 0 ? GuideColors.success : GuideColors.muted; }
+                            Note { text: root.edition-index == 0 ? "The operating system and game frontend, together. A comfortable place to start." : "The operating system with a shell, ready for your own frontend."; }
+                        }
+                    }
+                    Rule {}
+                    Disclosure { label: "What’s included?"; expanded <=> root.show-included; }
+                    if root.show-included : Note { text: root.edition-index == 0 ? "nibOS runs the handheld; DSlot provides the game frontend. Both editions support development. You do not need a special developer image to contribute." : "Plain nibOS boots to a shell. You supply your own frontend and setup. For a ready-to-play frontend, choose nibOS + DSlot."; }
+                    Rule {}
+                    Disclosure { label: "Explore the other edition"; expanded <=> root.show-editions; }
+                    if root.show-editions : VerticalBox { padding: 0px; spacing: 10px;
+                        Body { text: root.edition-index == 0 ? "Plain nibOS" : "nibOS + DSlot"; font-weight: 600; }
+                        Note { text: root.edition-index == 0 ? "Advanced: boots to a shell for your own frontend." : "Recommended for playing games and contributing; includes the game frontend."; }
+                        Button { text: root.edition-index == 0 ? "Choose plain nibOS" : "Choose nibOS + DSlot"; clicked => { root.edition-index = 1 - root.edition-index; root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                    }
+                    Note { text: "Fresh install. Back up anything you need from the firmware card."; }
+                }
+                if root.step == 1 : VerticalBox { alignment: start; padding: 0px; spacing: 16px;
+                    Eyebrow { text: "YOUR SYSTEM IMAGE"; }
+                    Heading { text: "A good place to begin."; }
+                    Note { text: "Use the current official release. We’ll check the download and card layout before you choose a destination."; }
+                    if root.busy : ProgressIndicator { progress: root.download-progress; indeterminate: root.download-indeterminate; }
+                    if root.busy : Body { text: root.image-activity; }
+                    Rectangle { background: GuideColors.surface; border-color: GuideColors.border; border-width: 1px; border-radius: 10px;
+                        VerticalBox { padding: 22px; spacing: 14px;
+                            Body { text: root.edition-name; font-size: 20px; font-weight: 600; }
+                            Note { text: root.release-details; }
+                            CheckBox { text: "Use current official release (recommended)"; checked <=> root.use-current-release; enabled: !root.busy;
+                                toggled => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; root.local-image = false; if root.use-current-release { root.select-current-release(); } }
+                            }
+                            if !root.local-image : Button { text: root.image-ready ? "Download and verify again" : "Download and verify"; enabled: !root.busy && root.release-index >= 0; clicked => { root.review-ack = false; root.download-image(); } }
+                            if root.image-ready && !root.busy : Body { text: "✓  Image verified"; color: GuideColors.success; }
+                        }
+                    }
+                    if !root.use-current-release : VerticalBox { padding: 0px; spacing: 10px;
+                        Body { text: "Choose another release or a local image"; font-weight: 600; }
+                        HorizontalBox {
+                            ComboBox { model: root.release-options; current-index <=> root.release-index; enabled: !root.busy && !root.local-image; selected(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; root.select-release(root.release-index); } }
+                            Button { text: "Refresh releases"; enabled: !root.busy; clicked => { root.refresh-releases(); } }
+                        }
+                        CheckBox { text: "Use an image I already downloaded"; checked <=> root.local-image; enabled: !root.busy; toggled => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                    }
+                    if root.use-current-release && root.release-index < 0 && !root.busy : Button { text: "Retry release lookup"; clicked => { root.refresh-releases(); } }
+                    if root.local-image : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
+                        Body { text: "Image path (.img.xz)"; }
+                        LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                        Body { text: "Matching release SHA256SUMS path"; }
+                        LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                        Button { text: "Verify local image"; enabled: !root.busy && root.image-path != "" && root.sums-path != ""; clicked => { root.inspect-image(); } }
+                    }
+                    Rule {}
+                    Disclosure { label: "What gets checked?"; expanded <=> root.show-image-details; }
+                    if root.show-image-details : VerticalBox { padding: 0px; spacing: 10px;
+                        Note { text: "We verify the compressed checksum, expanded image and RG DS+ layout. Checksums confirm agreement with official release metadata; card-image signatures are not verified."; }
+                        if root.image-ready : Note { text: root.image-details; }
+                    }
+                }
+                if root.step == 2 : VerticalBox { alignment: start; padding: 0px; spacing: 16px;
+                    Eyebrow { text: "DESTINATION"; }
+                    Heading { text: "Which card should we use?"; }
+                    Note { text: "Insert the TF1 firmware card for your RG DS+. Check the capacity and reader name before continuing. Nothing is selected automatically."; }
+                    Body { text: "Connected storage"; font-weight: 600; }
+                    HorizontalBox {
+                        ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; root.review-ack = false; root.backup-ready = false; root.select-target(root.target-index); } }
+                        Button { text: "Refresh cards"; enabled: !root.busy; clicked => { root.refresh-targets(); } }
+                    }
+                    Body { text: root.target-details; color: root.target-eligible ? GuideColors.muted : GuideColors.warning; }
+                    Note { text: "The chosen card will be erased, including games, saves and settings. Back up anything you want to keep."; }
+                    Rule {}
+                    Disclosure { label: "Make a whole-card backup (optional)"; expanded <=> root.show-backup; enabled: !root.busy; }
+                    if root.show-backup : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
+                        Note { text: "New .img.xz path on another disk, with at least the card capacity plus 1 GiB free:"; }
+                        LineEdit { text <=> root.backup-path; enabled: !root.busy; }
+                        Button { text: "Back up selected card"; enabled: !root.busy && root.target-eligible && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
+                        Note { text: root.backup-ready ? "A verified backup was made for this selection." : "No backup has been made for this selection in this session."; }
+                    }
+                    Rule {}
+                    Disclosure { label: "Set up Wi-Fi or SSH for first boot (optional)"; expanded <=> root.show-setup; enabled: !root.busy; }
+                    if root.show-setup : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
+                        Note { text: "Leave fields blank for image defaults. Wi-Fi credentials stay in plaintext on the boot partition until nibOS applies and removes the setup file."; }
+                        Body { text: "Wi-Fi network name"; }
+                        LineEdit { text <=> root.wifi-ssid; enabled: !root.busy; edited(_) => { root.confirmation = ""; } }
+                        Body { text: "Wi-Fi password (blank for an open network)"; }
+                        LineEdit { text <=> root.wifi-password; input-type: InputType.password; enabled: !root.busy; edited(_) => { root.confirmation = ""; } }
+                        Body { text: "SSH public key — one .pub line, never a private key"; }
+                        LineEdit { text <=> root.ssh-public-key; enabled: !root.busy; edited(_) => { root.confirmation = ""; } }
+                        Note { text: "SSH stays off without a public key. Passwordless console login remains the image default. Collapsing this section uses image defaults."; }
+                    }
+                }
+                if root.step == 3 : VerticalBox { alignment: start; padding: 0px; spacing: 14px;
+                    Eyebrow { text: "ONE LAST CHECK"; }
+                    Heading { text: "Prepare this card?"; }
+                    Note { text: "Check the destination carefully. This is a fresh installation."; }
+                    Rectangle { background: GuideColors.surface; border-color: GuideColors.border; border-width: 1px; border-radius: 10px;
+                        VerticalBox { padding: 18px; spacing: 10px;
+                            Note { text: "INSTALL"; font-size: 11px; }
+                            Body { text: root.image-details; font-weight: 600; }
+                            Note { text: "ON THIS CARD"; font-size: 11px; }
+                            Body { text: root.target-index >= 0 && root.target-index < root.targets.length ? root.targets[root.target-index] : "No card selected"; font-weight: 600; }
+                            Note { text: root.show-setup ? "Wi-Fi: " + (root.wifi-ssid != "" ? root.wifi-ssid : "image default") + " · SSH: " + (root.ssh-public-key != "" ? "one public key" : "off") : "First boot: image defaults. No Wi-Fi credentials or SSH key added."; }
+                        }
+                    }
+                    Body { text: "Everything on this card will be replaced, including games, saves and settings. This is not a secure wipe."; color: GuideColors.warning; }
+                    CheckBox { text: "I’ve backed up what I need, or accept losing this card’s contents."; checked <=> root.review-ack; enabled: !root.busy; }
+                    if root.target-large : Body { text: "This drive is larger than 64 GiB. Check its identity and capacity again."; color: GuideColors.warning; }
+                    if root.target-large : CheckBox { text: "I confirm this large drive is the intended destination."; checked <=> root.large-target-ack; enabled: !root.busy; }
+                    Body { text: "Type ERASE to confirm this card"; }
+                    LineEdit { text <=> root.confirmation; enabled: !root.busy; }
+                    Disclosure { label: "Image and device details"; expanded <=> root.show-review-details; }
+                    if root.show-review-details : Note { text: "Image: " + root.image-path + "\n" + root.target-details; }
+                    Note { text: "Administrator approval comes next, for the card operation."; }
+                }
+                if root.step == 4 : VerticalBox { alignment: start; padding: 0px; spacing: 20px;
+                    Eyebrow { text: root.busy ? "WRITING YOUR CARD" : "INSTALLATION RESULT"; }
+                    Heading { text: root.busy ? "Installing your firmware." : (root.write-succeeded ? "Ready for first boot." : "Installation did not complete."); }
+                    if root.busy : ProgressIndicator { progress: root.progress-value; }
+                    if root.busy : Button { text: "Cancel installation"; enabled: root.cancel-available; clicked => { root.cancel-write(); } }
+                    if root.busy : Note { text: "Keep the card connected. Cancellation waits for the writer to stop and flush; an interrupted card may be incomplete."; }
+                    if !root.busy && root.write-succeeded : VerticalBox { alignment: start; padding: 0px; spacing: 16px;
+                        Body { text: "✓  Card write verified"; color: GuideColors.success; font-weight: 600; }
+                        Body { text: "1. Safely eject the card with your desktop file manager.\n2. Insert it into TF1 on the powered-off RG DS+.\n3. Power on and allow first boot to finish."; }
+                        Note { text: "Readback confirms the written bytes. The first boot still needs to complete successfully on the handheld."; }
+                    }
+                    if !root.busy && !root.write-succeeded : Note { text: "If writing started, the card may be incomplete. Correct the reported cause, refresh cards and review the destination again before retrying."; }
+                }
+            }
         }
-        Text { text: root.status; wrap: word-wrap; }
-        if root.step < 4 : HorizontalBox {
-            Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
-            Text { text: ""; horizontal-stretch: 1; }
-            if root.step < 3 : Button { text: "Continue"; enabled: !root.busy && root.step < 3 && (root.step != 1 || root.image-ready) && (root.step != 2 || (root.target-index >= 0 && root.target-eligible)); clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } } }
+        // Status and actions remain visible while expanded content scrolls.
+        Rule {}
+        VerticalBox { padding: 24px; spacing: 12px;
+            if root.status != "Ready" : Note { text: root.status; }
+            HorizontalBox { padding: 0px; spacing: 12px;
+                if root.step < 4 : Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.step < 3 : Button {
+                    text: root.step == 0 ? "Continue with " + (root.edition-index == 0 ? "DSlot" : "plain nibOS") : root.step == 1 ? "Choose a card" : "Review installation";
+                    min-height: 40px;
+                    enabled: !root.busy && (root.step != 1 || root.image-ready) && (root.step != 2 || (root.target-index >= 0 && root.target-index < root.targets.length && root.target-eligible));
+                    clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } }
+                }
+                if root.step == 3 : Button { text: "Erase and install"; min-height: 40px; enabled: root.can-write; clicked => { root.write-card(); } }
+                if root.step == 4 && !root.busy : Button { text: root.write-succeeded ? "Prepare another card" : "Choose card and retry"; min-height: 40px; clicked => { root.step = 2; root.target-index = -1; root.confirmation = ""; root.review-ack = false; root.refresh-targets(); } }
+            }
         }
     }
 }

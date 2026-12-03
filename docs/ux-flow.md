@@ -1,23 +1,34 @@
-# Guided Linux installation flow
+# Quiet Guide installation flow
 
-The native Slint app presents five stages. See the [screenshot tour](screenshots/README.md)
-for the current screens and example failure states.
+The native Slint app uses the Quiet Guide design: a charcoal surface, restrained red accent,
+a compact “N of 5” stage caption and a single primary action at the bottom. Details open in
+keyboard-focusable disclosure rows. Content scrolls independently of status and navigation;
+these remain visible at the minimum window size. The app presents five stages. See the
+[screenshot tour](screenshots/README.md) for the current screens and example failure states.
 
-1. **Experience:** DSlot recommended for gaming and contributing; plain nibOS is advanced.
+1. **Experience:** DSlot recommended for gaming and contributing. “What’s included?” explains
+   the choice; “Explore the other edition” reveals plain nibOS and its explicit selection button.
+   Exploring an edition never selects it.
 2. **Image:** current official release is checked by default for the chosen edition. Load recent
-   published RG DS+ images before download; uncheck the default to choose another edition/release
-   or enable local image/checksum inputs. Show the exact filename and compressed download size.
+   published RG DS+ images before download; uncheck the default to choose another release of the selected edition
+   or enable local image/checksum inputs. Alternate controls appear only after opting out of
+   the current release. The list and download selection share the same edition-filtered choices;
+   return to Experience to change editions. Back navigation keeps a manually selected older
+   release when the edition is unchanged. Show the exact filename and compressed download size. “What gets
+   checked?” reveals verification details and the checksum/signature distinction.
    Lookup, checksum fetch, cache verification, transfer bytes/percentage and expanded-image
    verification have separate states. Progress appears near the top, including at minimum size.
    Continue stays blocked until verification succeeds.
 3. **Card and setup:** external USB/MMC inventory includes unavailable devices and reasons.
    Explicit eligible card selection and backup reminder; optional backup and Wi-Fi/SSH
    sections are collapsed until requested. Hidden setup fields are not applied.
-4. **Review:** exact verified image and selected card, data-loss warning, backup/loss acknowledgement
+4. **Review:** verified image, selected card and first-boot summary, data-loss warning, backup/loss acknowledgement
    and typed `ERASE`. Writing requires all gates plus an idle app; changing image/card invalidates
    confirmation. Drives over 64 GiB require an additional acknowledgement, enforced again by
    the helper. Missing stable identifiers prevent writing rather than hiding the entire inventory.
-   The helper independently revalidates the reviewed image and target.
+   “Image and device details” reveals the image path and full destination details. The final
+   “Erase and install” action remains in the bottom bar and requests administrator approval
+   only for the card operation. The helper independently revalidates the reviewed image and target.
 5. **Finish:** live write/cancel state, followed by an explicit success or failure result.
    Success explains manual safe eject, TF1 insertion and first boot. Failure requires renewed
    card selection/review; it never presents a verified success state.
@@ -34,7 +45,8 @@ and busy operations. They start no discovery, authorization or writer. Set
 renderings. Fixture screenshots are not evidence of a real successful card write.
 
 The same test sends pointer and keyboard events through the actual view at 860×760.
-It exercises Continue with an unverified image or missing card, partial/exact typed
+It exercises pointer and Space-key disclosure toggling without changing the selected edition,
+forward navigation with an unverified image or missing card, partial/exact typed
 confirmation, backup acknowledgement, busy-state activation blocking, Back invalidation
 and failed-write retry requiring a new card selection. Service callbacks are inert fixtures:
 this does not execute the Rust service wiring, authorization, cancellation or a card write.
