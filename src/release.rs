@@ -1,6 +1,5 @@
 use crate::image::{
-    CheckedImage, Edition, InspectionProgress, checksum_for, filename_identity,
-    inspect_with_progress,
+    CheckedImage, Edition, InspectionProgress, checksum_for, filename_identity, inspect_cancellable,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -124,41 +123,6 @@ fn curl_text(url: &str) -> Result<String> {
     String::from_utf8(result.stdout).context("release response is not UTF-8")
 }
 
-fn curl_file(url: &str, path: &Path) -> Result<()> {
-    let file = File::create(path).context("create download staging file")?;
-    let result = Command::new("curl")
-        .args([
-            "--fail",
-            "--location",
-            "--silent",
-            "--show-error",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--connect-timeout",
-            "15",
-            "--speed-time",
-            "30",
-            "--speed-limit",
-            "1024",
-            "--max-time",
-            "30",
-            "--user-agent",
-            "nibos-card-installer/0.1",
-        ])
-        .arg(url)
-        .stdout(Stdio::from(file))
-        .output()
-        .context("run curl download")?;
-    ensure!(
-        result.status.success(),
-        "download failed: {}",
-        String::from_utf8_lossy(&result.stderr).trim()
-    );
-    Ok(())
-}
-
 pub fn current(edition: Edition) -> Result<Choice> {
     let json = curl_text(RELEASES_URL)?;
     choose(&json, edition)
@@ -174,17 +138,35 @@ pub enum DownloadProgress {
     CheckingCache,
     Downloading { received: u64, total: u64 },
     Verifying,
+    Publishing,
     Inspecting(InspectionProgress),
 }
 
 // Own the child on every path, including a local disk error or oversized response.
 // Stderr uses a separate staging file so it cannot deadlock a full pipe.
+#[cfg(test)]
 fn receive_download(
     command: &mut Command,
     path: &Path,
     expected_size: u64,
     progress: &mut (impl FnMut(DownloadProgress) + ?Sized),
 ) -> Result<()> {
+    receive_cancellable(
+        command,
+        path,
+        Some(expected_size),
+        &crate::cancel::Token::default(),
+        progress,
+    )
+}
+fn receive_cancellable(
+    command: &mut Command,
+    path: &Path,
+    expected_size: Option<u64>,
+    cancel: &crate::cancel::Token,
+    progress: &mut (impl FnMut(DownloadProgress) + ?Sized),
+) -> Result<()> {
+    cancel.check()?;
     let mut file = File::create(path).context("create download staging file")?;
     let mut diagnostics = tempfile::tempfile()?;
     let mut child = command
@@ -193,45 +175,56 @@ fn receive_download(
         .spawn()
         .context("start image download")?;
     let result = (|| {
-        let mut output = child.stdout.take().context("missing download stream")?;
+        let mut output = crate::cancel::Reader::new(
+            child.stdout.take().context("missing download stream")?,
+            cancel.clone(),
+        );
         let mut received = 0;
         let mut reported = Instant::now();
         let mut buffer = [0_u8; 64 * 1024];
-        progress(DownloadProgress::Downloading {
-            received,
-            total: expected_size,
-        });
+        if let Some(total) = expected_size {
+            progress(DownloadProgress::Downloading { received, total });
+        }
         loop {
+            cancel.check()?;
             let count = output.read(&mut buffer).context("read image download")?;
             if count == 0 {
                 break;
             }
             received += count as u64;
-            ensure!(received <= expected_size, "download exceeds release length");
+            ensure!(
+                received <= expected_size.unwrap_or(4 * 1024 * 1024),
+                "download exceeds release length or checksum size limit"
+            );
             file.write_all(&buffer[..count])
                 .context("write image download")?;
             if reported.elapsed() >= Duration::from_millis(100) {
-                progress(DownloadProgress::Downloading {
-                    received,
-                    total: expected_size,
-                });
+                if let Some(total) = expected_size {
+                    progress(DownloadProgress::Downloading { received, total });
+                }
                 reported = Instant::now();
             }
         }
-        let status = child.wait().context("wait for image download")?;
+        cancel.check()?;
+        let status = loop {
+            cancel.check()?;
+            if let Some(status) = child.try_wait().context("wait for image download")? {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
         diagnostics.seek(SeekFrom::Start(0))?;
         let mut message = String::new();
         diagnostics.take(8192).read_to_string(&mut message)?;
         ensure!(status.success(), "download failed: {}", message.trim());
         ensure!(
-            received == expected_size,
+            expected_size.is_none_or(|size| received == size),
             "download length does not match release"
         );
         file.sync_all().context("sync downloaded image")?;
-        progress(DownloadProgress::Downloading {
-            received,
-            total: expected_size,
-        });
+        if let Some(total) = expected_size {
+            progress(DownloadProgress::Downloading { received, total });
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -249,16 +242,27 @@ pub fn download(choice: &Choice, directory: &Path) -> Result<(PathBuf, PathBuf)>
 pub fn download_verified(
     choice: &Choice,
     directory: &Path,
-    mut progress: impl FnMut(DownloadProgress),
+    progress: impl FnMut(DownloadProgress),
 ) -> Result<(CheckedImage, PathBuf)> {
-    download_verified_with(
+    download_verified_cancellable(
         choice,
         directory,
+        &crate::cancel::Token::default(),
+        progress,
+    )
+}
+pub fn download_verified_cancellable(
+    choice: &Choice,
+    directory: &Path,
+    cancel: &crate::cancel::Token,
+    mut progress: impl FnMut(DownloadProgress),
+) -> Result<(CheckedImage, PathBuf)> {
+    download_controlled(
+        choice,
+        directory,
+        cancel,
         &mut progress,
         |url, path, size, progress| {
-            let Some(size) = size else {
-                return curl_file(url, path);
-            };
             let mut command = Command::new("curl");
             command
                 .args([
@@ -277,22 +281,39 @@ pub fn download_verified(
                     "--speed-limit",
                     "1024",
                     "--max-time",
-                    "7200",
+                    if size.is_some() { "7200" } else { "30" },
                     "--user-agent",
                     "nibos-card-installer/0.1",
                 ])
                 .arg(url);
-            receive_download(&mut command, path, size, progress)
+            receive_cancellable(&mut command, path, size, cancel, progress)
         },
     )
 }
 
+#[cfg(test)]
 fn download_verified_with(
     choice: &Choice,
     directory: &Path,
     progress: &mut dyn FnMut(DownloadProgress),
+    fetch: impl FnMut(&str, &Path, Option<u64>, &mut dyn FnMut(DownloadProgress)) -> Result<()>,
+) -> Result<(CheckedImage, PathBuf)> {
+    download_controlled(
+        choice,
+        directory,
+        &crate::cancel::Token::default(),
+        progress,
+        fetch,
+    )
+}
+fn download_controlled(
+    choice: &Choice,
+    directory: &Path,
+    cancel: &crate::cancel::Token,
+    progress: &mut dyn FnMut(DownloadProgress),
     mut fetch: impl FnMut(&str, &Path, Option<u64>, &mut dyn FnMut(DownloadProgress)) -> Result<()>,
 ) -> Result<(CheckedImage, PathBuf)> {
+    cancel.check()?;
     ensure!(
         choice.image_size > 0 && choice.image_size <= 32 * 1024 * 1024 * 1024,
         "invalid image download size"
@@ -329,18 +350,23 @@ fn download_verified_with(
     let staged_sums = stage_dir.path().join("SHA256SUMS");
     check_url(&choice.image_url)?;
     check_url(&choice.sums_url)?;
+    cancel.check()?;
     progress(DownloadProgress::Checksums);
     fetch(&choice.sums_url, &staged_sums, None, progress)?;
+    cancel.check()?;
     let expected = checksum_for(Path::new(&choice.image_name), &staged_sums)?;
     if image.exists() {
         progress(DownloadProgress::CheckingCache);
-        if let Ok(checked) = inspect_with_progress(&image, &expected, |event| {
+        if let Ok(checked) = inspect_cancellable(&image, &expected, cancel, |event| {
             progress(DownloadProgress::Inspecting(event))
         }) {
+            cancel.commit()?;
+            progress(DownloadProgress::Publishing);
             fs::rename(&staged_sums, &sums)?;
             return Ok((checked, sums));
         }
     }
+    cancel.check()?;
     fetch(
         &choice.image_url,
         &staged,
@@ -348,9 +374,11 @@ fn download_verified_with(
         progress,
     )?;
     progress(DownloadProgress::Verifying);
-    let mut checked = inspect_with_progress(&staged, &expected, |event| {
+    let mut checked = inspect_cancellable(&staged, &expected, cancel, |event| {
         progress(DownloadProgress::Inspecting(event))
     })?;
+    cancel.commit()?;
+    progress(DownloadProgress::Publishing);
     fs::rename(&staged_sums, &sums)?;
     fs::rename(&staged, &image)?;
     checked.path = image.canonicalize()?;
@@ -505,6 +533,90 @@ mod tests {
             assert_eq!(
                 events.contains(&DownloadProgress::Verifying),
                 !transfer_fails
+            );
+        }
+    }
+    #[test]
+    fn cancellation_discards_download_staging_and_preserves_cache_at_every_phase() {
+        use sha2::{Digest, Sha256};
+        let choice=Choice{edition:Edition::DSlot,tag:"v1.0.0-beta3".into(),image_name:"dslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),image_url:"https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),image_size:3,sums_url:"https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/SHA256SUMS".into()};
+        for phase in 0..4 {
+            let d = tempfile::tempdir().unwrap();
+            let image = d.path().join(&choice.image_name);
+            let sums = d.path().join("v1.0.0-beta3.SHA256SUMS");
+            fs::write(&image, b"OLD").unwrap();
+            fs::write(&sums, b"OLD-SUMS").unwrap();
+            let token = crate::cancel::Token::default();
+            let signal = token.clone();
+            let result = download_controlled(
+                &choice,
+                d.path(),
+                &token,
+                &mut |event| {
+                    if matches!(
+                        (phase, event),
+                        (0, DownloadProgress::Checksums)
+                            | (1, DownloadProgress::Inspecting(_))
+                            | (2, DownloadProgress::Downloading { .. })
+                            | (3, DownloadProgress::Verifying)
+                    ) {
+                        signal.request();
+                    }
+                },
+                |_, path, size, progress| {
+                    if size.is_none() {
+                        fs::write(
+                            path,
+                            format!("{:x}  {}\n", Sha256::digest(b"bad"), choice.image_name),
+                        )?;
+                    } else {
+                        fs::write(path, b"bad")?;
+                        progress(DownloadProgress::Downloading {
+                            received: 3,
+                            total: 3,
+                        });
+                    }
+                    Ok(())
+                },
+            );
+            assert!(crate::cancel::is_cancelled(&result.unwrap_err()));
+            assert_eq!(fs::read(image).unwrap(), b"OLD");
+            assert_eq!(fs::read(sums).unwrap(), b"OLD-SUMS");
+            assert_eq!(fs::read_dir(d.path()).unwrap().count(), 2);
+        }
+    }
+    #[test]
+    fn cancellation_of_quiet_transfer_kills_and_reaps_its_child() {
+        for size in [Some(8), None] {
+            let d = tempfile::tempdir().unwrap();
+            let pid_file = d.path().join("pid");
+            let path = d.path().join("staging");
+            let token = crate::cancel::Token::default();
+            let signal = token.clone();
+            let marker = pid_file.clone();
+            let mut command = Command::new("python3");
+            command.args(["-c","import os,sys,time; open(sys.argv[1],'w').write(str(os.getpid())); sys.stdout.buffer.write(b'x'); sys.stdout.flush(); time.sleep(10)"]).arg(&pid_file);
+            let control = std::thread::spawn(move || {
+                for _ in 0..200 {
+                    if marker.exists() {
+                        signal.request();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                panic!("child did not start");
+            });
+            let start = Instant::now();
+            let result = receive_cancellable(&mut command, &path, size, &token, &mut |_| {});
+            control.join().unwrap();
+            assert!(crate::cancel::is_cancelled(&result.unwrap_err()));
+            assert!(start.elapsed() < Duration::from_secs(3));
+            let pid: i32 = fs::read_to_string(pid_file).unwrap().parse().unwrap();
+            // SAFETY: signal 0 only checks whether the completed test child exists.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
             );
         }
     }

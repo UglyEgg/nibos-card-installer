@@ -18,7 +18,8 @@ both platforms are supported.
 
 The **Quiet Guide** interface keeps one decision in focus, with expandable details and
 status/navigation always visible. These captures render the compiled Slint UI with illustrative
-data. Write, cancellation and result screens are simulated; the screenshots do not represent new physical-card tests.
+data. Write, cancellation and result screens are simulated; the screenshots do not represent
+new physical-card tests.
 
 Linux releases will be distributed as **AppImage and Flatpak only**. No binary release is
 available yet. See the [distribution decision](docs/decisions/0002-linux-distribution.md).
@@ -46,8 +47,9 @@ launcher with the same desktop/taskbar identity, see [Linux desktop registration
 
 Requires Rust 1.96 or newer, a C/C++ build toolchain, pkg-config, liblzma development headers,
 and Slint's Linux desktop libraries (Fontconfig, X11/Wayland, OpenGL). Runtime tools are `curl`,
-`lsblk` (util-linux) and `pkexec`, with a desktop polkit authentication agent. Run as your
-normal user; only the narrow card helper requests administrator authorization.
+`lsblk` (util-linux), `pkexec`, and `busctl` (systemd) with UDisks2 and a desktop polkit
+authentication agent. Native file dialogs use the desktop’s XDG portal backend, with Zenity
+as the Linux fallback; direct path entry also remains available. Run as your normal user; only the narrow card helper requests administrator authorization.
 
 ```sh
 cargo run --locked
@@ -56,12 +58,15 @@ cargo run --locked
 1. Choose your experience (DSlot is recommended). On Image, **Use current official release**
    is checked by default. Review its filename/size, then download with progress and verification.
    Uncheck it to choose an older release of that edition or enable local `.img.xz` / `SHA256SUMS` inputs.
+   Each local path has a **Browse…** button; Cancel keeps the current path and verification state.
 2. Verify the image. Refresh cards and explicitly select the intended whole card by its
    identity and capacity. External USB/MMC devices remain visible with reasons when they
    cannot be used. Writing refuses mounted, busy, internal or ambiguous targets. If needed,
    unmount the card's partitions through your desktop file manager and refresh.
 3. Back up games, saves and settings you need. The optional whole-card backup needs a new
    `.img.xz` destination on another disk with at least the card capacity plus 1 GiB free.
+   Use **Browse…** to choose a new backup filename. This only selects a destination; it does
+   not create a backup. Existing backups are refused even if the host Save dialog offers replacement.
    A backup archive and JSON manifest are published only after verification succeeds.
 4. Optionally enable first-boot setup and enter Wi-Fi details and one SSH **public** key.
    Leave fields blank for image defaults. Never paste a private key.
@@ -73,19 +78,41 @@ cargo run --locked
    then authorize the write in the polkit dialog. Targets larger than 64 GiB require a
    separate acknowledgement; this never overrides device safety checks.
 6. Wait for write, flush, full image readback and any requested provisioning verification.
+   Progress shows the phase, bytes processed, phase-average throughput and elapsed time.
    A failure after writing starts can leave the card unbootable: fix the cause and start again.
-7. Safely eject through your desktop, insert the card in **TF1**, and let first boot finish.
+7. After verification, choose **Eject card** and wait for confirmation before removing the
+   reader. Insert the card in **TF1** and let first boot finish. If the reader cannot be
+   ejected here, use your desktop file manager instead.
    Verified card bytes do not guarantee a successful boot; follow the
    [upstream installation guide](https://github.com/abradburne/nibos/blob/main/docs/install.md).
 
 The provisioning password is masked, cleared from the form at submission, and passed to the
-helper through stdin rather than command-line arguments. The app does not automatically eject
-cards yet. **Cancel write** requests a cooperative stop and waits for the helper to finish
+helper through stdin rather than command-line arguments.
+
+Ejection is an explicit action after a verified write, not automatic. It revalidates the
+written card’s stable identity and disk sequence, refuses mounted/busy cards and shared
+readers, then asks UDisks2 to power off the USB reader as the desktop user. No force-unmount
+or root GUI fallback is used. Unsupported readers, missing services and authorization
+failures leave desktop ejection available. Eject failures do not undo a verified write.
+Removing/reinserting the card invalidates the remembered device identity; use your desktop
+file manager in that case. The owner reports a successful manual eject and native Browse
+check; these smoke tests do not qualify every desktop, reader, error path or future package.
+
+**Cancel write** requests a cooperative stop and waits for the helper to finish
 cleanup; an interrupted card may be incomplete. Closing the window during a write requests
 the same stop and keeps the window open until the operation returns. If the authorization
-dialog is still open, cancel it there too. Other active operations must finish before the
-window closes. A blocked kernel I/O call can delay stopping; do not remove a card while it
-is stopping. Completion that wins the cancellation race can still report a verified write.
+dialog is still open, cancel it there too.
+
+Downloads, local image verification and backups have **Cancel operation**. Closing during
+one of these operations requests the same stop and keeps the window open until cleanup
+finishes. Cancel any pending backup authorization dialog too. Cancellation discards temporary
+downloads or staged backups and retains the previous cache; it cannot interrupt final
+publication once that has begun. A publication that wins the race may finish successfully.
+Native file dialogs, ejection and release-list lookup must finish or be dismissed separately.
+A blocked kernel I/O call can delay stopping; keep the card connected while a backup or
+write is stopping. Completion that wins the writer’s cancellation race can still report a
+verified write.
+
 This behavior has file/process tests; real polkit and hardware cancellation remain release
 gates.
 

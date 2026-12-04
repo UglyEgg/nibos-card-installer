@@ -341,11 +341,31 @@ pub fn probe_block(expected: &Target, image: &CheckedImage) -> Result<PreservePr
     probe(&mut device, target.size, image)
 }
 
-pub fn stream_backup_block(expected: &Target, mut output: impl Write) -> Result<()> {
-    let (target, device) = open_bound_target(expected, false)?;
-    let copied = std::io::copy(&mut device.take(target.size), &mut output)
-        .context("stream whole-card backup")?;
-    ensure!(copied == target.size, "card ended during backup");
+pub fn stream_backup_block(expected: &Target, output: impl Write) -> Result<()> {
+    stream_backup_block_cancellable(expected, output, &AtomicBool::new(false))
+}
+pub fn stream_backup_block_cancellable(
+    expected: &Target,
+    mut output: impl Write,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    cancelled(cancel)?;
+    let (target, mut device) = open_bound_target(expected, false)?;
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut copied = 0;
+    while copied < target.size {
+        cancelled(cancel)?;
+        let take = (target.size - copied).min(buffer.len() as u64) as usize;
+        let n = device
+            .read(&mut buffer[..take])
+            .context("read whole-card backup")?;
+        ensure!(n > 0, "card ended during backup");
+        output
+            .write_all(&buffer[..n])
+            .context("stream whole-card backup")?;
+        copied += n as u64;
+    }
+    cancelled(cancel)?;
     output.flush().context("flush backup stream")?;
     revalidate(&target).context("card changed during backup")?;
     Ok(())

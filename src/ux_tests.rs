@@ -169,6 +169,154 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     ui.hide().unwrap();
 }
 
+fn exercise_work_cancellation(window: &MinimalSoftwareWindow) {
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(860, 760));
+    ui.set_step(1);
+    ui.set_busy(true);
+    let slot: WorkSlot = Arc::new(Mutex::new(None));
+    let token = begin_work(&ui, &slot);
+    let weak = ui.as_weak();
+    let control = slot.clone();
+    ui.on_cancel_work(move || {
+        if let Some(ui) = weak.upgrade() {
+            request_work_stop(&ui, &control);
+        }
+    });
+    render(window, &ui);
+    click(&ui, 120.0, 662.0);
+    assert!(token.is_requested());
+    assert!(ui.get_work_stopping());
+    assert!(ui.get_busy(), "Cancel must wait for worker cleanup");
+    assert!(!ui.get_work_cancel_available());
+    assert!(!ui.get_can_write());
+    finish_work_ui(&ui);
+    assert!(!ui.get_work_active());
+    assert!(!ui.get_busy());
+    ui.set_busy(true);
+    let token = begin_work(&ui, &slot);
+    token.commit().unwrap();
+    ui.invoke_cancel_work();
+    assert!(!token.is_requested());
+    assert!(!ui.get_work_stopping());
+    assert!(!ui.get_work_cancel_available());
+    assert!(
+        ui.get_busy(),
+        "Publication must finish before controls unlock"
+    );
+    finish_work_ui(&ui);
+    ui.hide().unwrap();
+}
+
+fn exercise_file_selection() {
+    use file_dialog::Kind;
+    let ui = AppWindow::new().unwrap();
+    ui.set_image_path("/example/original.img.xz".into());
+    ui.set_sums_path("/example/SHA256SUMS".into());
+    ui.set_backup_path("/example/backup.img.xz".into());
+    ui.set_image_ready(true);
+    ui.set_backup_ready(true);
+    ui.set_review_ack(true);
+    ui.set_confirmation("ERASE".into());
+    for kind in [Kind::Image, Kind::Checksums, Kind::Backup] {
+        apply_file_selection(&ui, kind, None).unwrap();
+        assert!(ui.get_image_ready());
+        assert!(ui.get_backup_ready());
+        assert!(ui.get_review_ack());
+        assert_eq!(ui.get_confirmation(), "ERASE");
+    }
+    assert_eq!(ui.get_image_path(), "/example/original.img.xz");
+    assert_eq!(ui.get_sums_path(), "/example/SHA256SUMS");
+    assert_eq!(ui.get_backup_path(), "/example/backup.img.xz");
+    apply_file_selection(
+        &ui,
+        Kind::Image,
+        Some("/example/My images/new.img.xz".into()),
+    )
+    .unwrap();
+    assert_eq!(ui.get_image_path(), "/example/My images/new.img.xz");
+    assert!(!ui.get_image_ready());
+    assert!(!ui.get_review_ack());
+    assert!(ui.get_confirmation().is_empty());
+    ui.set_image_ready(true);
+    ui.set_review_ack(true);
+    ui.set_confirmation("ERASE".into());
+    apply_file_selection(
+        &ui,
+        Kind::Checksums,
+        Some("/example/Other release/SHA256SUMS".into()),
+    )
+    .unwrap();
+    assert_eq!(ui.get_sums_path(), "/example/Other release/SHA256SUMS");
+    assert!(!ui.get_image_ready());
+    assert!(!ui.get_review_ack());
+    assert!(ui.get_confirmation().is_empty());
+    let d = tempfile::tempdir().unwrap();
+    let existing = d.path().join("existing.img.xz");
+    std::fs::write(&existing, b"existing backup").unwrap();
+    assert!(apply_file_selection(&ui, Kind::Backup, Some(existing.clone())).is_err());
+    assert_eq!(ui.get_backup_path(), "/example/backup.img.xz");
+    assert!(ui.get_backup_ready());
+    apply_file_selection(&ui, Kind::Backup, Some(d.path().join("new backup"))).unwrap();
+    assert!(ui.get_backup_path().ends_with("new backup.img.xz"));
+    assert!(!ui.get_backup_ready());
+    assert!(
+        !d.path().join("new backup.img.xz").exists(),
+        "choosing a save path must not create a file"
+    );
+    assert_eq!(std::fs::read(existing).unwrap(), b"existing backup");
+}
+
+fn exercise_eject_result(window: &MinimalSoftwareWindow) {
+    let ui = AppWindow::new().unwrap();
+    let ejects = Rc::new(Cell::new(0));
+    let calls = ejects.clone();
+    ui.on_eject_card(move || calls.set(calls.get() + 1));
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(860, 760));
+    ui.set_step(4);
+    ui.set_eject_available(true);
+    assert!(
+        !ui.get_can_eject(),
+        "failed or incomplete writes cannot eject"
+    );
+    ui.set_write_succeeded(true);
+    ui.set_eject_available(false);
+    assert!(
+        !ui.get_can_eject(),
+        "a remembered verified target is required"
+    );
+    ui.set_eject_available(true);
+    render(window, &ui);
+    click(&ui, 625.0, 708.0);
+    assert_eq!(ejects.get(), 1);
+    ui.set_busy(true);
+    ui.set_ejecting(true);
+    render(window, &ui);
+    click(&ui, 785.0, 708.0);
+    assert_eq!(ejects.get(), 1, "pending eject cannot be activated again");
+    finish_eject(&ui, Err(anyhow::anyhow!("simulated UDisks rejection")));
+    assert!(
+        ui.get_write_succeeded(),
+        "eject failure cannot undo verified write"
+    );
+    assert!(!ui.get_ejected());
+    assert!(ui.get_can_eject(), "failed eject offers retry");
+    assert!(ui.get_eject_status().contains("simulated UDisks rejection"));
+    render(window, &ui);
+    click(&ui, 625.0, 708.0);
+    assert_eq!(ejects.get(), 2);
+    finish_eject(&ui, Ok(()));
+    assert!(ui.get_write_succeeded());
+    assert!(ui.get_ejected());
+    assert!(!ui.get_can_eject());
+    render(window, &ui);
+    click(&ui, 625.0, 708.0);
+    assert_eq!(ejects.get(), 2);
+    ui.hide().unwrap();
+}
+
 // Exercise the actual selection callbacks with an interleaved catalog. No
 // network or writer service is registered on this window.
 fn exercise_release_filter() {
@@ -268,6 +416,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     }))
     .unwrap();
     exercise_release_filter();
+    exercise_file_selection();
     let ui = AppWindow::new().unwrap();
     ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());
     ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
@@ -331,7 +480,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
         vec![(860, 760), (700, 620)]
     };
     for (width, default_height) in sizes {
-        for index in 0..20 {
+        for index in 0..26 {
             // A new window/renderer makes each capture independent of prior scene caches.
             let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
             *adapter.borrow_mut() = window.clone();
@@ -341,7 +490,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
                 match index {
                     7 => 1180,
                     13 => 1100,
-                    10 => 1000,
+                    10 | 24 | 25 => 1000,
                     _ => default_height,
                 }
             } else {
@@ -350,15 +499,29 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
             ui.window()
                 .set_size(slint::PhysicalSize::new(width, height));
             let step = match index {
-                7 | 11 => 2,
-                8 | 9 | 13 | 14 | 15 | 16 | 17 | 18 => 1,
+                7 | 11 | 24 | 25 => 2,
+                8 | 9 | 13 | 14 | 15 | 16 | 17 | 18 | 23 => 1,
                 12 => 0,
-                19 => 4,
+                19..=22 => 4,
                 10 => 3,
                 _ => index.min(4),
             };
             ui.set_step(step);
-            ui.set_write_succeeded(index == 4);
+            ui.set_write_succeeded(matches!(index, 4 | 20..=22));
+            ui.set_eject_available(matches!(index, 4 | 20..=22));
+            if index == 20 {
+                finish_eject(&ui, Ok(()));
+            }
+            if index == 21 {
+                finish_eject(
+                    &ui,
+                    Err(anyhow::anyhow!("Example: reader in use (simulated)")),
+                );
+            }
+            ui.set_ejecting(index == 22);
+            if index == 22 {
+                ui.set_eject_status("Safely ejecting the written card. Keep it connected until confirmation. (simulated)".into());
+            }
             ui.set_edition_index(if index == 12 { 1 } else { 0 });
             ui.set_use_current_release(index != 13 && index != 16);
             ui.set_local_image(index == 13);
@@ -387,8 +550,11 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
                 }
                 .into(),
             );
-            ui.set_busy(matches!(index, 6 | 8 | 9 | 14 | 17 | 18 | 19));
-            ui.set_image_ready(!matches!(index, 8 | 9 | 13 | 14 | 15 | 16 | 17 | 18));
+            ui.set_busy(matches!(
+                index,
+                6 | 8 | 9 | 14 | 17 | 18 | 19 | 22 | 23 | 24 | 25
+            ));
+            ui.set_image_ready(!matches!(index, 8 | 9 | 13 | 14 | 15 | 16 | 17 | 18 | 23));
             ui.set_target_large(index == 10 || index == 11);
             ui.set_target_eligible(index != 11);
             ui.set_large_target_ack(false);
@@ -415,10 +581,31 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
             }.into());
             ui.set_cancel_available(index == 6);
             ui.set_show_setup(index == 7);
-            ui.set_show_backup(index == 7);
+            ui.set_show_backup(matches!(index, 7 | 24 | 25));
+            ui.set_work_active(matches!(index, 8 | 9 | 14 | 18 | 23..=25));
+            ui.set_work_stopping(index == 23 || index == 25);
+            ui.set_work_cancel_available(ui.get_work_active() && !ui.get_work_stopping());
+            ui.set_elapsed_seconds(42);
+            if ui.get_work_active() || matches!(index, 6 | 19) {
+                ui.set_operation_details(
+                    match index {
+                        9 => "Expanded verification · 3584.0 MiB · 210.0 MiB/s",
+                        14 => "Compressed checksum · 150.0 / 300.0 MiB · 250.0 MiB/s",
+                        24 | 25 => {
+                            "Reading and compressing card · 30720.0 / 60928.0 MiB · 18.0 MiB/s"
+                        }
+                        6 | 19 => "writing · 3584.0 / 6930.0 MiB · 20.0 MiB/s",
+                        _ => "Downloading · 150.0 / 300.0 MiB · 5.0 MiB/s",
+                    }
+                    .into(),
+                );
+            }
             ui.set_progress_value(0.5);
             ui.set_status(
                 match index {
+                    23 => "Stopping download; waiting for temporary-file cleanup (simulated).",
+                    24 => "Reading and compressing card (simulated).",
+                    25 => "Stopping backup; keep the card connected until the helper exits (simulated).",
                     4 => "Example result: image and setup readback complete (simulated)",
                     5 => "Example failure: readback differs from the image (simulated)",
                     6 => "Example progress: writing image — 50% (simulated)",
@@ -457,4 +644,6 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     }
     *adapter.borrow_mut() = window.clone();
     exercise_navigation(&window);
+    exercise_eject_result(&window);
+    exercise_work_cancellation(&window);
 }

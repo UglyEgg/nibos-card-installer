@@ -1,7 +1,10 @@
 pub mod backup;
+pub mod cancel;
 pub mod compat;
+pub mod eject;
 pub mod image;
 pub mod operation;
+pub mod progress;
 pub mod provision;
 pub mod release;
 pub mod target;

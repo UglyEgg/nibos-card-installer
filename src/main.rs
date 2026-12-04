@@ -1,16 +1,18 @@
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for, inspect};
 use nibos_card_installer::provision;
-use nibos_card_installer::{backup, operation, release, target, write};
+use nibos_card_installer::{backup, cancel, eject, operation, progress, release, target, write};
 use serde::{Deserialize, Serialize};
 use slint::{ModelRc, SharedString, VecModel};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
+
+mod file_dialog;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct WriteRequest {
@@ -33,6 +35,7 @@ struct BackupRequest {
 
 #[derive(Default)]
 struct Selection {
+    completed_target: Option<target::Target>,
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
     targets: Vec<target::InventoryEntry>,
@@ -122,6 +125,123 @@ fn bind_release_selection(ui: &AppWindow, selected: &Arc<Mutex<Selection>>) {
     });
 }
 
+fn apply_file_selection(
+    ui: &AppWindow,
+    kind: file_dialog::Kind,
+    selection: Option<PathBuf>,
+) -> Result<()> {
+    let Some(path) = selection else { return Ok(()) };
+    let path = file_dialog::selected_path(kind, path)?;
+    match kind {
+        file_dialog::Kind::Image => ui.set_image_path(path.into()),
+        file_dialog::Kind::Checksums => ui.set_sums_path(path.into()),
+        file_dialog::Kind::Backup => {
+            ui.set_backup_path(path.into());
+            ui.set_backup_ready(false);
+            return Ok(());
+        }
+    }
+    ui.set_image_ready(false);
+    ui.set_confirmation("".into());
+    ui.set_review_ack(false);
+    Ok(())
+}
+
+fn bind_file_dialogs(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    ui.on_browse_path(move |index| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_busy() {
+            return;
+        }
+        let Some(kind) = file_dialog::Kind::from_index(index) else {
+            return;
+        };
+        let current = match kind {
+            file_dialog::Kind::Image | file_dialog::Kind::Checksums
+                if ui.get_step() == 1 && ui.get_local_image() =>
+            {
+                if kind == file_dialog::Kind::Image {
+                    ui.get_image_path()
+                } else {
+                    ui.get_sums_path()
+                }
+            }
+            file_dialog::Kind::Backup if ui.get_step() == 2 && ui.get_show_backup() => {
+                ui.get_backup_path()
+            }
+            _ => return,
+        };
+        let dialog = kind
+            .dialog(current.as_str())
+            .set_parent(&ui.window().window_handle());
+        ui.set_busy(true);
+        ui.set_file_dialog_open(true);
+        let weak = weak.clone();
+        if let Err(error) = slint::spawn_local(async move {
+            let selection = kind.choose(dialog).await;
+            if let Some(ui) = weak.upgrade() {
+                ui.set_file_dialog_open(false);
+                ui.set_busy(false);
+                if let Err(error) = apply_file_selection(&ui, kind, selection) {
+                    ui.set_status(format!("File selection rejected: {error:#}").into());
+                }
+            }
+        }) {
+            ui.set_file_dialog_open(false);
+            ui.set_busy(false);
+            ui.set_status(
+                format!(
+                    "Could not open file dialog: {error}. Enter the full path directly instead."
+                )
+                .into(),
+            );
+        }
+    });
+}
+
+type WorkSlot = Arc<Mutex<Option<cancel::Token>>>;
+fn begin_work(ui: &AppWindow, slot: &WorkSlot) -> cancel::Token {
+    let token = cancel::Token::default();
+    *slot.lock().unwrap() = Some(token.clone());
+    ui.set_work_active(true);
+    ui.set_work_stopping(false);
+    ui.set_work_cancel_available(true);
+    ui.set_operation_details("".into());
+    ui.set_elapsed_seconds(0);
+    token
+}
+fn finish_work_ui(ui: &AppWindow) {
+    ui.set_operation_details("".into());
+    ui.set_work_active(false);
+    ui.set_work_stopping(false);
+    ui.set_work_cancel_available(false);
+    ui.set_busy(false);
+}
+fn request_work_stop(ui: &AppWindow, slot: &WorkSlot) {
+    if let Some(token) = slot.lock().unwrap().as_ref() {
+        ui.set_work_cancel_available(false);
+        if token.request() {
+            ui.set_work_stopping(true);
+            ui.set_status("Stopping operation; waiting for cleanup. Keep the card connected during backup. If an authorization dialog is open, cancel it there too.".into());
+        } else {
+            ui.set_status(
+                "Finishing verified file publication; cancellation is no longer available.".into(),
+            );
+        }
+    }
+}
+fn inspection_counts(
+    event: nibos_card_installer::image::InspectionProgress,
+) -> (&'static str, u64, Option<u64>) {
+    use nibos_card_installer::image::InspectionProgress::*;
+    match event {
+        Compressed { checked, total } => ("Compressed checksum", checked, Some(total)),
+        Expanded { checked } => ("Expanded verification", checked, None),
+        Layout => ("Partition layout", 0, None),
+    }
+}
+
 fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
     let expected = checksum_for(image_path, sums_path)?;
     inspect(image_path, &expected)
@@ -207,9 +327,9 @@ fn helper(request: &str, cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-fn backup_helper(request: &str) -> Result<()> {
+fn backup_helper(request: &str, cancel: &AtomicBool) -> Result<()> {
     let request: BackupRequest = serde_json::from_str(request).context("invalid backup request")?;
-    write::stream_backup_block(&request.target, std::io::stdout().lock())
+    write::stream_backup_block_cancellable(&request.target, std::io::stdout().lock(), cancel)
 }
 
 fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
@@ -220,6 +340,7 @@ fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
             ui.set_busy(busy);
             if !busy {
                 ui.set_cancel_available(false);
+                finish_work_ui(&ui);
             }
         }
     });
@@ -229,12 +350,26 @@ fn finish_write(weak: &slint::Weak<AppWindow>, success: bool, message: String) {
     let weak = weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
+            ui.set_operation_details("".into());
             ui.set_write_succeeded(success);
+            ui.set_eject_available(success);
             ui.set_status(message.into());
             ui.set_cancel_available(false);
             ui.set_busy(false);
         }
     });
+}
+
+fn finish_eject(ui: &AppWindow, result: Result<()>) {
+    ui.set_ejecting(false);
+    ui.set_busy(false);
+    match result {
+        Ok(()) => {
+            ui.set_ejected(true);
+            ui.set_eject_status("Card ejected. It is safe to remove the card reader.".into());
+        }
+        Err(error) => ui.set_eject_status(format!("Ejection not confirmed: {error:#}. The write remains verified. Keep the card connected; close any files using it and retry, or safely eject through your desktop file manager.").into()),
+    }
 }
 
 fn request_from_selection(
@@ -272,9 +407,18 @@ fn request_from_selection(
 
 fn run_ui() -> Result<()> {
     let ui = AppWindow::new()?;
+    bind_file_dialogs(&ui);
     slint::set_xdg_app_id("io.github.UglyEgg.NibosCardInstaller")?;
     let selected = Arc::new(Mutex::new(Selection::default()));
     let writer_cancel = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let work_cancel: WorkSlot = Arc::new(Mutex::new(None));
+    let weak = ui.as_weak();
+    let slot = work_cancel.clone();
+    ui.on_cancel_work(move || {
+        if let Some(ui) = weak.upgrade() {
+            request_work_stop(&ui, &slot);
+        }
+    });
     let weak = ui.as_weak();
     let cancellation = writer_cancel.clone();
     ui.on_cancel_write(move || {
@@ -288,8 +432,14 @@ fn run_ui() -> Result<()> {
     });
     let weak = ui.as_weak();
     let cancellation = writer_cancel.clone();
+    let work_slot = work_cancel.clone();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() && ui.get_busy() {
+                if ui.get_file_dialog_open() {
+                    ui.set_status("Close the file dialog before closing the installer.".into());
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                if ui.get_work_active() { request_work_stop(&ui,&work_slot); return slint::CloseRequestResponse::KeepWindowShown; }
                 if let Some(flag) = cancellation.lock().unwrap().as_ref() {
                     flag.store(true, Ordering::Relaxed);
                     ui.set_cancel_available(false);
@@ -304,8 +454,13 @@ fn run_ui() -> Result<()> {
 
     let weak = ui.as_weak();
     let state = selected.clone();
+    let work_slot = work_cancel.clone();
     ui.on_inspect_image(move || {
         let Some(ui) = weak.upgrade() else { return };
+        if ui.get_busy() {
+            return;
+        }
+        let token = begin_work(&ui, &work_slot);
         let image_path = PathBuf::from(ui.get_image_path().to_string());
         let sums_path = PathBuf::from(ui.get_sums_path().to_string());
         ui.set_busy(true);
@@ -316,16 +471,25 @@ fn run_ui() -> Result<()> {
         ui.set_status("Checking image checksum, decompression, and card layout…".into());
         let state = state.clone();
         let weak = weak.clone();
+        let work_slot = work_slot.clone();
         std::thread::spawn(move || {
+            let mut meter = progress::Meter::default();
             let result = (|| {
+                token.check()?;
                 let expected = checksum_for(&image_path, &sums_path)?;
-                nibos_card_installer::image::inspect_with_progress(
+                nibos_card_installer::image::inspect_cancellable(
                     &image_path,
                     &expected,
+                    &token,
                     |event| {
+                        let (phase, done, total) = inspection_counts(event);
+                        let details = meter.sample(phase, done, total);
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak.upgrade() {
+                            if let Some(ui) = weak.upgrade()
+                                && !ui.get_work_stopping()
+                            {
+                                ui.set_operation_details(details.into());
                                 let (text, progress, indeterminate) = inspection_activity(event);
                                 ui.set_image_activity(text.into());
                                 ui.set_download_progress(progress);
@@ -335,6 +499,7 @@ fn run_ui() -> Result<()> {
                     },
                 )
             })();
+            *work_slot.lock().unwrap() = None;
             match result {
                 Ok(image) => {
                     let details = format!(
@@ -357,11 +522,19 @@ fn run_ui() -> Result<()> {
                             ui.set_status(
                                 "Image verified. Select a card and review the erase action.".into(),
                             );
-                            ui.set_busy(false);
+                            finish_work_ui(&ui);
                         }
                     });
                 }
-                Err(error) => set_status(&weak, format!("Image rejected: {error:#}"), false),
+                Err(error) => set_status(
+                    &weak,
+                    if cancel::is_cancelled(&error) {
+                        "Image verification cancelled. No card was modified.".into()
+                    } else {
+                        format!("Image rejected: {error:#}")
+                    },
+                    false,
+                ),
             }
         });
     });
@@ -406,6 +579,7 @@ fn run_ui() -> Result<()> {
     });
     let weak = ui.as_weak();
     let state = selected.clone();
+    let work_slot = work_cancel.clone();
     ui.on_download_image(move || {
         let Some(ui) = weak.upgrade() else { return };
         if ui.get_busy() { return; }
@@ -417,6 +591,7 @@ fn run_ui() -> Result<()> {
             ui.set_status("Image edition changed. Choose a matching release before downloading.".into());
             return;
         }
+        let token=begin_work(&ui,&work_slot);
         ui.set_busy(true);
         ui.set_image_ready(false);
         ui.set_confirmation("".into());
@@ -426,16 +601,30 @@ fn run_ui() -> Result<()> {
         ui.set_status(format!("Preparing {}…", choice.image_name).into());
         let weak = weak.clone();
         let state = state.clone();
+        let work_slot=work_slot.clone();
         std::thread::spawn(move || {
+            let mut meter=progress::Meter::default();
             let result = (|| {
                 let base = std::env::var_os("XDG_CACHE_HOME")
                     .map(PathBuf::from)
                     .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
                     .context("no cache directory")?.join("nibos-card-installer");
-                release::download_verified(&choice, &base, |event| {
+                release::download_verified_cancellable(&choice, &base, &token, |event| {
+                    let (phase,done,total)=match event {
+                        release::DownloadProgress::Downloading{received,total}=>("Downloading",received,Some(total)),
+                        release::DownloadProgress::Inspecting(event)=>inspection_counts(event),
+                        release::DownloadProgress::Checksums=>("Release checksums",0,None),
+                        release::DownloadProgress::CheckingCache=>("Checking cache",0,None),
+                        release::DownloadProgress::Verifying=>("Image verification",0,None),
+                        release::DownloadProgress::Publishing=>("Publishing verified cache",0,None),
+                    };
+                    let details=meter.sample(phase,done,total);
+                    let publishing=matches!(event,release::DownloadProgress::Publishing);
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = weak.upgrade() {
+                        if let Some(ui) = weak.upgrade() && !ui.get_work_stopping() {
+                            ui.set_operation_details(details.into());
+                            if publishing {ui.set_work_cancel_available(false);}
                             use release::DownloadProgress::*;
                             let (activity, progress, indeterminate) = match event {
                                 Checksums => ("Fetching release checksums…".to_owned(), 0.0, true),
@@ -446,6 +635,7 @@ fn run_ui() -> Result<()> {
                                     received as f32 / total as f32, false),
                                 Verifying => ("Download complete. Verifying checksum, expanded image and RG DS+ layout…".to_owned(), 1.0, true),
                                 Inspecting(event) => inspection_activity(event),
+                                Publishing => ("Publishing verified cache files…".into(),1.0,true),
                             };
                             ui.set_image_activity(activity.into());
                             ui.set_download_progress(progress);
@@ -454,6 +644,7 @@ fn run_ui() -> Result<()> {
                     });
                 })
             })();
+            *work_slot.lock().unwrap()=None;
             match result {
                 Ok((image, sums_path)) => {
                     let details = format!("Verified official {} {} for RG DS+ • {:.2} GiB expanded",
@@ -471,11 +662,11 @@ fn run_ui() -> Result<()> {
                             ui.set_image_details(details.into());
                             ui.set_image_ready(true);
                             ui.set_status("Image verified. Select a card and review the erase action.".into());
-                            ui.set_busy(false);
+                            finish_work_ui(&ui);
                         }
                     });
                 }
-                Err(error) => set_status(&weak, format!("Download or verification failed: {error:#}. Retry the selected image."), false),
+                Err(error) => set_status(&weak, if cancel::is_cancelled(&error) { "Download or verification cancelled. Previous cache retained; no card was modified.".into() } else {format!("Download or verification failed: {error:#}. Retry the selected image.")}, false),
             }
         });
     });
@@ -540,8 +731,10 @@ fn run_ui() -> Result<()> {
 
     let weak = ui.as_weak();
     let state = selected.clone();
+    let work_slot = work_cancel.clone();
     ui.on_backup_card(move || {
         let Some(ui) = weak.upgrade() else { return };
+        if ui.get_busy() { return; }
         let target = {
             let guard = state.lock().unwrap();
             guard.targets.get(ui.get_target_index() as usize).and_then(|entry| entry.target.clone())
@@ -552,46 +745,52 @@ fn run_ui() -> Result<()> {
             ui.set_status(format!("Backup destination rejected: {error:#}").into());
             return;
         }
+        let token=begin_work(&ui,&work_slot);
         ui.set_backup_ready(false);
         ui.set_confirmation("".into());
         ui.set_busy(true);
         ui.set_progress_value(0.0);
+        ui.set_download_indeterminate(true);
         ui.set_status("Authorizing a read-only whole-card backup…".into());
         let weak = weak.clone();
+        let work_slot=work_slot.clone();
         std::thread::spawn(move || {
             let result = (|| {
-                let mut child = Command::new("pkexec")
-                    .arg(std::env::current_exe()?)
-                    .arg("--backup-helper")
-                    .arg(serde_json::to_string(&BackupRequest { target: target.clone() })?)
-                    .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
-                    .context("start read-only backup helper")?;
-                let stdout = child.stdout.take().context("backup stream unavailable")?;
-                let stderr = child.stderr.take().context("backup diagnostics unavailable")?;
-                let diagnostics = std::thread::spawn(move || operation::drain_diagnostics(stderr));
-                let mut last_report = 0_u64;
-                let staged = backup::stage_from(stdout, target.size, &output, |done, total| {
-                    if done - last_report >= 256 * 1024 * 1024 || done == total {
-                        last_report = done;
-                        let weak = weak.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak.upgrade() {
-                                ui.set_progress_value(done as f32 / total as f32);
-                                ui.set_status(format!("Backing up: {:.1} / {:.1} GiB", done as f64 / 1024_f64.powi(3), total as f64 / 1024_f64.powi(3)).into());
-                            }
-                        });
-                    }
+                let mut meter=progress::Meter::default();
+                let mut last_phase=String::new();
+                let mut reported=std::time::Instant::now();
+                let staged=operation::run_backup(
+                    Command::new("pkexec").arg(std::env::current_exe()?).arg("--backup-helper-stdin"),
+                    &serde_json::to_string(&BackupRequest{target:target.clone()})?,&token,
+                    |source|backup::stage_cancellable(source,target.size,&output,&token,|event| {
+                        let (phase,done,total)=match event {
+                            backup::Progress::Capturing{done,total}=>("Reading and compressing card",done,Some(total)),
+                            backup::Progress::Flushing=>("Flushing backup archive",0,None),
+                            backup::Progress::Hashing{done,total}=>("Hashing backup archive",done,Some(total)),
+                            backup::Progress::Verifying{done,total}=>("Verifying backup archive",done,Some(total)),
+                        };
+                        let details=meter.sample(phase,done,total);
+                        if phase!=last_phase || reported.elapsed()>=std::time::Duration::from_millis(100) || total==Some(done) {
+                            last_phase=phase.into();reported=std::time::Instant::now();
+                            let weak=weak.clone();
+                            let _=slint::invoke_from_event_loop(move ||if let Some(ui)=weak.upgrade() && !ui.get_work_stopping() {
+                                ui.set_operation_details(details.into());
+                                ui.set_progress_value(total.map_or(0.0,|total|done as f32/total as f32));
+                                ui.set_download_indeterminate(total.is_none());
+                                ui.set_status(phase.into());
+                            });
+                        }
+                    })
+                )?;
+                token.commit()?;
+                let publication_ui=weak.clone();
+                let _=slint::invoke_from_event_loop(move ||if let Some(ui)=publication_ui.upgrade() {
+                    ui.set_work_cancel_available(false);ui.set_operation_details("Publishing verified backup and manifest…".into());ui.set_status("Publishing verified backup and manifest…".into());
                 });
-                // Dropping the failed stream closes the pipe. The read-only helper sees
-                // EPIPE and exits; the desktop user cannot kill a root-owned helper.
-                let status = child.wait();
-                let diagnostics = diagnostics.join().map_err(|_| anyhow::anyhow!("backup diagnostics reader failed"))??;
-                let status = status?;
-                let staged = staged?;
-                ensure!(status.success(), "{}", String::from_utf8_lossy(&diagnostics).trim());
-                let hash = staged.publish()?;
+                let hash=staged.publish()?;
                 Ok::<_, anyhow::Error>((output, hash))
             })();
+            *work_slot.lock().unwrap()=None;
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     match result {
@@ -599,9 +798,38 @@ fn run_ui() -> Result<()> {
                             ui.set_backup_ready(true);
                             ui.set_status(format!("Verified whole-card backup: {} (SHA-256 {}). Back up any other data you need before a fresh install.", path.display(), hash).into());
                         }
-                        Err(error) => ui.set_status(format!("Backup failed: {error:#}. No completed backup was published.").into()),
+                        Err(error) => ui.set_status(if cancel::is_cancelled(&error) { "Backup cancelled after cleanup. No completed backup was published.".into() } else {format!("Backup failed: {error:#}. Check the destination before retrying.").into()}),
                     }
-                    ui.set_busy(false);
+                    finish_work_ui(&ui);
+                }
+            });
+        });
+    });
+
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_eject_card(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_can_eject() {
+            return;
+        }
+        let Some(target) = state.lock().unwrap().completed_target.clone() else {
+            ui.set_eject_status(
+                "No verified write target is available. Use your desktop file manager.".into(),
+            );
+            return;
+        };
+        ui.set_busy(true);
+        ui.set_ejecting(true);
+        ui.set_eject_status(
+            "Safely ejecting the written card. Keep it connected until confirmation.".into(),
+        );
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let result = eject::eject(&target);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    finish_eject(&ui, result);
                 }
             });
         });
@@ -643,18 +871,26 @@ fn run_ui() -> Result<()> {
         ui.set_busy(true);
         ui.set_confirmation("".into());
         ui.set_progress_value(0.0);
+        ui.set_elapsed_seconds(0);
+        ui.set_operation_details("".into());
         ui.set_cancel_available(true);
         ui.set_step(4);
         ui.set_write_succeeded(false);
+        ui.set_eject_available(false);
+        ui.set_ejected(false);
+        ui.set_eject_status("".into());
+        state.lock().unwrap().completed_target = None;
         let cancel = Arc::new(AtomicBool::new(false));
         *cancellation.lock().unwrap() = Some(cancel.clone());
         let cancellation = cancellation.clone();
         ui.set_status("Requesting administrator authorization for this card…".into());
         let weak = weak.clone();
+        let state = state.clone();
         std::thread::spawn(move || {
             let result = (|| {
                 let executable = std::env::current_exe()?;
                 let request_json = serde_json::to_string(&request)?;
+                let mut meter = progress::Meter::default();
                 operation::run_writer(
                     Command::new("pkexec")
                         .arg(executable)
@@ -662,11 +898,13 @@ fn run_ui() -> Result<()> {
                     &request_json,
                     cancel,
                     |event| {
+                        let details = meter.sample(&event.phase, event.done, Some(event.total));
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = weak.upgrade() {
                                 ui.set_progress_value(event.done as f32 / event.total as f32);
                                 if ui.get_cancel_available() {
+                                    ui.set_operation_details(details.into());
                                     ui.set_status(
                                         format!(
                                             "{}: {:.1} GiB / {:.1} GiB",
@@ -683,6 +921,9 @@ fn run_ui() -> Result<()> {
                 )
             })();
             *cancellation.lock().unwrap() = None;
+            if result.is_ok() {
+                state.lock().unwrap().completed_target = Some(request.target.clone());
+            }
             match result {
                 Ok(()) => finish_write(
                     &weak,
@@ -719,10 +960,21 @@ fn main() -> Result<()> {
             }
             helper(&request, &cancel)
         }
+        Some("--backup-helper-stdin") => {
+            ensure!(args.next().is_none(), "unexpected backup arguments");
+            let mut input = BufReader::new(std::io::stdin());
+            let (request, controlled) = operation::read_request(&mut input)?;
+            let flag = Arc::new(AtomicBool::new(false));
+            if controlled {
+                let other = flag.clone();
+                std::thread::spawn(move || operation::watch_controller(input, &other));
+            }
+            backup_helper(&request, &flag)
+        }
         Some("--backup-helper") => {
             let request = args.next().context("missing backup request")?;
             ensure!(args.next().is_none(), "unexpected backup arguments");
-            backup_helper(&request)
+            backup_helper(&request, &AtomicBool::new(false))
         }
         Some("--inspect") => {
             let image = PathBuf::from(args.next().context("missing image path")?);

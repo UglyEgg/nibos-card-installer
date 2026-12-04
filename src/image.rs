@@ -116,8 +116,23 @@ pub enum InspectionProgress {
 pub fn inspect_with_progress(
     path: &Path,
     expected_compressed_hash: &str,
+    progress: impl FnMut(InspectionProgress),
+) -> Result<CheckedImage> {
+    inspect_cancellable(
+        path,
+        expected_compressed_hash,
+        &crate::cancel::Token::default(),
+        progress,
+    )
+}
+
+pub fn inspect_cancellable(
+    path: &Path,
+    expected_compressed_hash: &str,
+    cancel: &crate::cancel::Token,
     mut progress: impl FnMut(InspectionProgress),
 ) -> Result<CheckedImage> {
+    cancel.check()?;
     ensure!(
         is_hash(expected_compressed_hash),
         "expected SHA-256 is invalid"
@@ -133,6 +148,7 @@ pub fn inspect_with_progress(
     let mut reported = Instant::now();
     progress(InspectionProgress::Compressed { checked, total });
     loop {
+        cancel.check()?;
         let count = compressed
             .read(&mut buffer)
             .context("hash compressed image")?;
@@ -147,6 +163,7 @@ pub fn inspect_with_progress(
         }
     }
     progress(InspectionProgress::Compressed { checked, total });
+    cancel.check()?;
     let actual_compressed = format!("{:x}", compressed_hash.finalize());
     ensure!(
         actual_compressed.eq_ignore_ascii_case(expected_compressed_hash),
@@ -161,6 +178,7 @@ pub fn inspect_with_progress(
     reported = Instant::now();
     progress(InspectionProgress::Expanded { checked: 0 });
     loop {
+        cancel.check()?;
         let n = decoder.read(&mut buffer).context("decompress image")?;
         if n == 0 {
             break;
@@ -185,7 +203,9 @@ pub fn inspect_with_progress(
         "image length is not sector aligned"
     );
     progress(InspectionProgress::Layout);
+    cancel.check()?;
     let (data_start, system_partitions) = parse_gpt_layout(&prefix, raw_bytes)?;
+    cancel.check()?;
     Ok(CheckedImage {
         path: canonical,
         compressed_sha256: actual_compressed,
@@ -439,5 +459,32 @@ mod tests {
         let expected = format!("{:x}", Sha256::digest(truncated));
         assert!(inspect_with_progress(&path, &expected, |e| events.push(e)).is_err());
         assert!(!events.contains(&InspectionProgress::Layout));
+    }
+    #[test]
+    fn inspection_cancelled_in_each_phase_never_returns_a_checked_image() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dslot-1.0.0-beta3-rg-ds-plus.img.xz");
+        let mut encoder = xz2::write::XzEncoder::new(Vec::new(), 1);
+        encoder.write_all(&vec![0; 4096]).unwrap();
+        let compressed = encoder.finish().unwrap();
+        std::fs::write(&path, &compressed).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&compressed));
+        for phase in 0..3 {
+            let token = crate::cancel::Token::default();
+            let signal = token.clone();
+            let result = inspect_cancellable(&path, &hash, &token, |event| {
+                if matches!(
+                    (phase, event),
+                    (0, InspectionProgress::Compressed { .. })
+                        | (1, InspectionProgress::Expanded { .. })
+                        | (2, InspectionProgress::Layout)
+                ) {
+                    signal.request();
+                }
+            });
+            assert!(crate::cancel::is_cancelled(&result.unwrap_err()));
+            assert_eq!(std::fs::read(&path).unwrap(), compressed);
+        }
     }
 }

@@ -88,12 +88,39 @@ impl StagedBackup {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Capturing { done: u64, total: u64 },
+    Flushing,
+    Hashing { done: u64, total: u64 },
+    Verifying { done: u64, total: u64 },
+}
 pub fn stage_from<R: Read>(
-    mut source: R,
+    source: R,
     expected_bytes: u64,
     output: &Path,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<StagedBackup> {
+    stage_cancellable(
+        source,
+        expected_bytes,
+        output,
+        &crate::cancel::Token::default(),
+        |event| {
+            if let Progress::Capturing { done, total } = event {
+                progress(done, total);
+            }
+        },
+    )
+}
+pub fn stage_cancellable<R: Read>(
+    mut source: R,
+    expected_bytes: u64,
+    output: &Path,
+    cancel: &crate::cancel::Token,
+    mut progress: impl FnMut(Progress),
+) -> Result<StagedBackup> {
+    cancel.check()?;
     check_destination(output, expected_bytes)?;
     let parent = output.parent().unwrap();
     let staged = NamedTempFile::new_in(parent).context("create backup staging file")?;
@@ -101,7 +128,12 @@ pub fn stage_from<R: Read>(
     let mut raw_hash = Sha256::new();
     let mut buffer = vec![0_u8; CHUNK];
     let mut done = 0_u64;
+    progress(Progress::Capturing {
+        done: 0,
+        total: expected_bytes,
+    });
     while done < expected_bytes {
+        cancel.check()?;
         let n = source
             .read(&mut buffer[..(expected_bytes - done).min(CHUNK as u64) as usize])
             .context("read selected card for backup")?;
@@ -111,18 +143,43 @@ pub fn stage_from<R: Read>(
             .context("compress card backup")?;
         raw_hash.update(&buffer[..n]);
         done += n as u64;
-        progress(done, expected_bytes);
+        progress(Progress::Capturing {
+            done,
+            total: expected_bytes,
+        });
     }
+    cancel.check()?;
+    progress(Progress::Flushing);
     let file = encoder.finish().context("finish compressed backup")?;
     file.sync_all().context("sync staged backup")?;
     let raw_sha256 = format!("{:x}", raw_hash.finalize());
     let mut archive_hash = Sha256::new();
-    std::io::copy(&mut staged.reopen()?, &mut archive_hash).context("hash compressed backup")?;
+    let mut archive = staged.reopen()?;
+    let total = archive.metadata()?.len();
+    let mut done = 0;
+    progress(Progress::Hashing { done, total });
+    loop {
+        cancel.check()?;
+        let n = archive
+            .read(&mut buffer)
+            .context("hash compressed backup")?;
+        if n == 0 {
+            break;
+        }
+        archive_hash.update(&buffer[..n]);
+        done += n as u64;
+        progress(Progress::Hashing { done, total });
+    }
     let archive_sha256 = format!("{:x}", archive_hash.finalize());
     let mut decoder = XzDecoder::new(staged.reopen()?);
     let mut verified = Sha256::new();
     let mut verified_bytes = 0_u64;
+    progress(Progress::Verifying {
+        done: 0,
+        total: expected_bytes,
+    });
     loop {
+        cancel.check()?;
         let n = decoder
             .read(&mut buffer)
             .context("verify compressed backup")?;
@@ -131,11 +188,16 @@ pub fn stage_from<R: Read>(
         }
         verified.update(&buffer[..n]);
         verified_bytes += n as u64;
+        progress(Progress::Verifying {
+            done: verified_bytes,
+            total: expected_bytes,
+        });
     }
     ensure!(
         verified_bytes == expected_bytes && format!("{:x}", verified.finalize()) == raw_sha256,
         "backup verification failed"
     );
+    cancel.check()?;
     Ok(StagedBackup {
         staged,
         output: output.to_owned(),
@@ -277,5 +339,59 @@ mod tests {
         let output = dir.path().join("card.img.xz");
         assert!(check_destination(&output, u64::MAX / 2).is_err());
         assert!(!output.exists());
+    }
+    #[test]
+    fn cancellation_in_every_backup_phase_removes_staging_without_publication() {
+        for phase in 0..4 {
+            let dir = tempfile::tempdir().unwrap();
+            let output = dir.path().join("new.img.xz");
+            let old = dir.path().join("old.img.xz");
+            std::fs::write(&old, b"keep").unwrap();
+            let token = crate::cancel::Token::default();
+            let signal = token.clone();
+            let result = stage_cancellable(
+                Cursor::new(vec![7; 65536]),
+                65536,
+                &output,
+                &token,
+                |event| {
+                    if matches!(
+                        (phase, event),
+                        (0, Progress::Capturing { .. })
+                            | (1, Progress::Flushing)
+                            | (2, Progress::Hashing { .. })
+                            | (3, Progress::Verifying { .. })
+                    ) {
+                        signal.request();
+                    }
+                },
+            );
+            let error = result.err().expect("cancelled staging must not succeed");
+            assert!(crate::cancel::is_cancelled(&error), "{error:#}");
+            assert!(!output.exists());
+            assert!(!output.with_extension("xz.manifest.json").exists());
+            assert_eq!(std::fs::read(old).unwrap(), b"keep");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+    #[test]
+    fn cancel_before_publication_drops_verified_staging_and_late_cancel_cannot_interrupt_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("card.img.xz");
+        let token = crate::cancel::Token::default();
+        let staged =
+            stage_cancellable(Cursor::new(vec![7; 4096]), 4096, &output, &token, |_| {}).unwrap();
+        token.request();
+        assert!(token.commit().is_err());
+        drop(staged);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        let token = crate::cancel::Token::default();
+        let staged =
+            stage_cancellable(Cursor::new(vec![7; 4096]), 4096, &output, &token, |_| {}).unwrap();
+        token.commit().unwrap();
+        assert!(!token.request());
+        staged.publish().unwrap();
+        assert!(output.exists());
+        assert!(output.with_extension("xz.manifest.json").exists());
     }
 }

@@ -124,3 +124,100 @@ fn pre_cancelled_operation_does_not_launch_a_helper() {
         run_writer(&mut command, "{}", Arc::new(AtomicBool::new(true)), |_| {}).unwrap_err();
     assert!(error.to_string().contains("cancelled before authorization"));
 }
+
+#[test]
+fn backup_cancellation_waits_for_cleanup_and_reaps_read_only_helper() {
+    use nibos_card_installer::{cancel, operation::run_backup};
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("cleaned");
+    let pidfile = dir.path().join("pid");
+    let mut command = helper(
+        r#"
+import os,sys,pathlib,time
+sys.stdin.readline()
+pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))
+sys.stdout.buffer.write(b'x'); sys.stdout.flush()
+assert sys.stdin.readline().strip() == 'cancel'
+time.sleep(0.1)
+pathlib.Path(sys.argv[1]).write_text('cleaned')
+sys.exit(2)
+"#,
+    );
+    command.arg(&marker).arg(&pidfile);
+    let token = cancel::Token::default();
+    let signal = token.clone();
+    let result: anyhow::Result<()> = run_backup(&mut command, "{}", &token, |mut reader| {
+        reader.read_exact(&mut [0])?;
+        signal.request();
+        Err(cancel::Cancelled.into())
+    });
+    assert!(cancel::is_cancelled(&result.unwrap_err()));
+    assert_eq!(std::fs::read(marker).unwrap(), b"cleaned");
+    let pid: i32 = std::fs::read_to_string(pidfile).unwrap().parse().unwrap();
+    // SAFETY: signal 0 only checks the completed fixture process.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
+
+#[test]
+fn backup_requires_helper_success_and_drains_noisy_diagnostics() {
+    use nibos_card_installer::{cancel, operation::run_backup};
+    use std::io::Read;
+    for exit in [0, 2] {
+        let mut command = helper(
+            "import sys; sys.stdin.readline(); sys.stderr.write('noise'*20000); sys.stdout.buffer.write(b'fixture'); sys.stdout.flush(); sys.exit(int(sys.argv[1]))",
+        );
+        command.arg(exit.to_string());
+        let result = run_backup(
+            &mut command,
+            "{}",
+            &cancel::Token::default(),
+            |mut source| {
+                let mut bytes = Vec::new();
+                source.read_to_end(&mut bytes)?;
+                Ok(bytes)
+            },
+        );
+        assert_eq!(result.is_ok(), exit == 0);
+        if let Ok(bytes) = result {
+            assert_eq!(bytes, b"fixture");
+        }
+    }
+}
+
+#[test]
+fn pre_cancelled_backup_does_not_launch_a_helper() {
+    use nibos_card_installer::{cancel, operation::run_backup};
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("launched");
+    let mut command =
+        helper("import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('launched')");
+    command.arg(&marker);
+    let token = cancel::Token::default();
+    token.request();
+    assert!(run_backup(&mut command, "{}", &token, |_| Ok(())).is_err());
+    assert!(!marker.exists());
+}
+
+#[test]
+fn backup_early_helper_failure_retains_authorization_diagnostics() {
+    use nibos_card_installer::{cancel, operation::run_backup};
+    use std::io::Read;
+    let mut command = helper(
+        "import sys; sys.stdin.readline(); sys.stderr.write('authorization denied'); sys.exit(126)",
+    );
+    let result = run_backup(
+        &mut command,
+        "{}",
+        &cancel::Token::default(),
+        |mut source| {
+            source.read_exact(&mut [0; 8])?;
+            Ok(())
+        },
+    );
+    assert!(format!("{:#}", result.unwrap_err()).contains("authorization denied"));
+}

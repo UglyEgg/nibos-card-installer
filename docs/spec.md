@@ -54,7 +54,7 @@ flowchart TD
     G -->|No| I[Authorize narrow helper; revalidate identity]
     H --> I
     I --> J[Write, flush, readback and requested setup verification]
-    J -->|Verified| K[Finish: manual eject, TF1 and first-boot guidance]
+    J -->|Verified| K[Finish: explicit eject, TF1 and first-boot guidance]
     J -->|Failed or cancelled| L[Finish: incomplete-card warning; select and review again]
 ```
 
@@ -66,7 +66,9 @@ flowchart TD
    a separate documented route, not an installation mode in this app.
 2. **Image.** Use the current official release for the chosen edition by default. Load recent
    published images and show version, filename and download size before transferring. An
-   explicit opt-out enables other published releases/editions or local image/checksum paths.
+   explicit opt-out enables other published releases of the chosen edition or local image/checksum paths.
+   Provide native Browse actions for local image and checksum files and for the new backup
+   destination, while retaining direct path entry. Cancel preserves the current selection.
    Separate lookup, download bytes/percentage, compressed checksum, expanded bytes checked
    and layout validation. An unverified image cannot advance. Do not claim card-image signature
    verification. Failure leaves verification incomplete and permits an explicit retry.
@@ -88,7 +90,8 @@ flowchart TD
    reinsertion invalidates review; a privilege prompt alone is never confirmation.
 5. **Finish.** Show structured writer phases/byte progress and cooperative cancellation.
    Verified success follows complete readback and requested provisioning verification.
-   Give manual safe-eject, powered-off TF1 insertion and first-boot instructions; do not
+   Offer explicit safe eject after verified completion, with a desktop-file-manager fallback,
+   powered-off TF1 insertion and first-boot instructions; do not
    imply the handheld has booted. A failed/cancelled operation warns that the card may be
    incomplete and requires renewed card selection/review. Actual native authorization,
    cancellation and hardware behavior remain qualification gates.
@@ -143,7 +146,7 @@ flowchart TD
 ## Engineering boundaries
 
 Use a state machine for the operation: `select → validate → review → authorize → revalidate →
-write → flush → verify → provision → verify provision → complete`, followed by manual eject
+write → flush → verify → provision → verify provision → complete`, followed by explicit safe eject (or desktop-file-manager fallback)
 and first boot. Phases have structured progress and user-facing failures; a stable public
 error-code taxonomy remains release work. The backend owns the device for
 the full transaction; the UI must not infer success from a subprocess exit alone. Persist only
@@ -247,3 +250,9 @@ useful evidence but must not be reported as a successful physical-card boot.
   the complete packaged GUI on disposable cards; this is not secure erasure.
 - How to qualify a future compatible reinstall separately. The first public version is
   fresh-install-only; it does not wait on preservation evidence.
+
+The development preview provides cancellation for image download/verification and read-only
+backup, with a stopping/cleanup state and an atomic boundary before final file publication.
+Progress separates phase bytes/rates from elapsed time and uses indeterminate progress
+when no reliable total is known. Native authorization and hardware cancellation remain
+release qualification work.

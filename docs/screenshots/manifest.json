@@ -2,9 +2,9 @@
   "kind": "Compiled Slint UI, software-rendered with synthetic fixtures; no physical device or native desktop capture",
   "renderer": "Slint 1.19.1 software renderer",
   "sources": {
-    "ui/app.slint": "c4bb1d220cf5bafd5d32ca51d81fa6d6634bb108cd492458086689d913b4cfa0",
-    "src/ux_tests.rs": "1ae583b610699b4fa5c173a8fbc09247c5e553230b32b0e5c5a516caccd7c0b4",
-    "Cargo.lock": "b72bc6f6164ae5c066defe7f77c91ecb287314fac90e7d7add00c80ed676e557",
+    "ui/app.slint": "575c667ce2e22a463d0e4d875c41efa440095eaf897e16a649e1a4be3066b731",
+    "src/ux_tests.rs": "4acc28fa6b2f0af64513ee6c9043921b80378d6c0425178ac65b7505bd09269b",
+    "Cargo.lock": "fdf7d6ab7196b4c7c9f795301816368ca7b3f3b4fb1a0c9254a85854a5748548",
     "assets/io.github.UglyEgg.NibosCardInstaller.svg": "3ae81e3a05df161fa2e706a07c6fa04a03440f867e5f1f60a709e97be48d141f"
   },
   "images": [
@@ -42,31 +42,31 @@
       "file": "06-local-image.png",
       "width": 1000,
       "height": 1100,
-      "sha256": "a626c3162dff861f4db4b2f74814fd1fe53474c263034bcf538d6fe595c7c432"
+      "sha256": "85bc52430b359a12c58ad4ab808ea61223387deb3affe62f5daf34cd1daae4ba"
     },
     {
       "file": "07-download.png",
       "width": 1000,
       "height": 820,
-      "sha256": "e65d92dd652a4f2f7a9685fbf62f0df06ac2012dfd7d959599d4f014551a0cfb"
+      "sha256": "30ea5c3de36fcfb2f54068cadb4959b7c2efa40d91d154266197a9c953d4c219"
     },
     {
       "file": "08-compressed-checksum.png",
       "width": 1000,
       "height": 820,
-      "sha256": "bad11b12018890bb6e324fb6ac0a4917710bb2ece61e298d36893c22a3a9d4b8"
+      "sha256": "2c3c7bd3b548f1d9c1cb36d2fe2c05c4c3b94fd627c819732043880a4f303a73"
     },
     {
       "file": "09-expanded-check.png",
       "width": 1000,
       "height": 820,
-      "sha256": "dcaed1e9ea8fd31cf7eee63c5474f7bc289a4820a067142846b49fe4723c450f"
+      "sha256": "6d846ca2b1589729aa79ec6902305b41ef2ddca007899d63be6d27e7c7d87255"
     },
     {
       "file": "10-layout-check.png",
       "width": 1000,
       "height": 820,
-      "sha256": "d0de2187932fcdec9c00c8348b976be39bf2f5908cfa25806fa7b703e984fe40"
+      "sha256": "d13af7f23abfef545dc6279791f3be03f815a96dacea5e2e95c7f73360d61aea"
     },
     {
       "file": "11-download-error.png",
@@ -90,7 +90,7 @@
       "file": "14-backup-and-setup.png",
       "width": 1000,
       "height": 1180,
-      "sha256": "a713374d5f79e43286bcde0fb68a2ba429016a25e16814ead82e209073cea6e9"
+      "sha256": "0aafe5fb5f18f1439c252df8e03aaa58042eabbfe770fcfe86951d1c47752dec"
     },
     {
       "file": "15-review.png",
@@ -108,25 +108,61 @@
       "file": "17-writing.png",
       "width": 1000,
       "height": 820,
-      "sha256": "308b832fea72912adbf980e20a230f24a4268b83ad55be4e2840c408fef8c9c6"
+      "sha256": "e496840c48d60dd90214dc15578f14f579daac1000a94276123dd5327d9a7a70"
     },
     {
       "file": "18-cancelling.png",
       "width": 1000,
       "height": 820,
-      "sha256": "5474ac8154ce42bd9a84d292c26103fb6b6285b3e2ba7432064aad6ac537346f"
+      "sha256": "a8b3f9e47e9ba683eb1f20ab602cdc51733b525cd2a7746b678f8ca0fe25de2c"
     },
     {
       "file": "19-success.png",
       "width": 1000,
       "height": 820,
-      "sha256": "c7e750b06f517640a5ed8c397f78fb2c1aa849860d235899825c781c7ef595b1"
+      "sha256": "b63c47197201abd55efc722d9f642e858e8592bcd8008fb9de6e24942aa847e8"
     },
     {
       "file": "20-failure.png",
       "width": 1000,
       "height": 820,
       "sha256": "c954b6682d0f0247e38ed7520ee18a962120eeeb0fa8fc62151c1207dcb881c5"
+    },
+    {
+      "file": "21-ejecting.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "98b0aa6f84b88110cdfa221b012af3b873d477ddeaf2f7ba388a7b1dca755c00"
+    },
+    {
+      "file": "22-eject-failure.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "6b462570caeae643d8a028dcc286e9ffde115d9ceafd68c540fd130a5261f618"
+    },
+    {
+      "file": "23-ejected.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "e25c942087d0256886805713fec095f528e69d5f9f569d1b17e6c26277ee930a"
+    },
+    {
+      "file": "24-cancel-download.png",
+      "width": 1000,
+      "height": 820,
+      "sha256": "aa5d0b2495d61d80e9a5c5641445a13dafebc0df82469340428ae5a34bfc0710"
+    },
+    {
+      "file": "25-backup-progress.png",
+      "width": 1000,
+      "height": 1000,
+      "sha256": "48aacaba54f006cdcfa4956215c44612cab36defcfa052ee0ded1671bba972ad"
+    },
+    {
+      "file": "26-cancel-backup.png",
+      "width": 1000,
+      "height": 1000,
+      "sha256": "504e790620cc03fc4ec2a3f0799caaa095e3e858b029b0bed262bd39dee2432f"
     }
   ]
 }

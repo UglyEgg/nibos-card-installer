@@ -16,6 +16,8 @@ SCREENS = [
     (11, "13-unavailable-device"), (7, "14-backup-and-setup"), (3, "15-review"),
     (10, "16-large-drive-warning"), (6, "17-writing"), (19, "18-cancelling"),
     (4, "19-success"), (5, "20-failure"),
+    (22, "21-ejecting"), (21, "22-eject-failure"), (20, "23-ejected"),
+    (23, "24-cancel-download"), (24, "25-backup-progress"), (25, "26-cancel-backup"),
 ]
 
 

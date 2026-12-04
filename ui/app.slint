@@ -77,6 +77,16 @@ export component AppWindow inherits Window {
     in-out property <string> status: "Ready";
     in-out property <float> progress-value: 0;
     in-out property <bool> busy: false;
+    in-out property <bool> work-active: false;
+    in-out property <bool> work-stopping: false;
+    in-out property <bool> work-cancel-available: false;
+    in-out property <string> operation-details;
+    in-out property <int> elapsed-seconds: 0;
+    private property <int> elapsed-minutes: floor(root.elapsed-seconds / 60);
+    private property <int> elapsed-remainder: root.elapsed-seconds - root.elapsed-minutes * 60;
+    callback cancel-work();
+    in-out property <bool> file-dialog-open: false;
+    callback browse-path(int);
     in-out property <bool> cancel-available: false;
     in-out property <bool> image-ready: false;
     in-out property <bool> backup-ready: false;
@@ -88,6 +98,12 @@ export component AppWindow inherits Window {
     in-out property <int> step: 0;
     in-out property <bool> review-ack: false;
     in-out property <bool> write-succeeded: false;
+    in-out property <bool> eject-available: false;
+    in-out property <bool> ejecting: false;
+    in-out property <bool> ejected: false;
+    in-out property <string> eject-status;
+    out property <bool> can-eject: root.step == 4 && root.write-succeeded && root.eject-available && !root.busy && !root.ejected;
+    callback eject-card();
     in-out property <bool> local-image: false;
     in-out property <bool> use-current-release: true;
     in-out property <[string]> release-options;
@@ -116,6 +132,7 @@ export component AppWindow inherits Window {
     private property <string> edition-name: root.edition-index == 0 ? "nibOS + DSlot" : "Plain nibOS";
     private property <string> stage-name: root.step == 0 ? "Experience" : root.step == 1 ? "Image" : root.step == 2 ? "Card & setup" : root.step == 3 ? "Review" : "Finish";
 
+    Timer { interval: 1s; running: root.work-active || (root.step == 4 && root.busy && !root.ejecting); triggered => { root.elapsed-seconds += 1; } }
     VerticalBox {
         padding: 0px;
         spacing: 0px;
@@ -143,6 +160,7 @@ export component AppWindow inherits Window {
                 padding-left: root.width > 780px ? 80px : 32px;
                 padding-right: root.width > 780px ? 80px : 32px;
                 spacing: 18px;
+                if root.file-dialog-open : Note { text: "Choose a file in the desktop dialog, or cancel to keep the current path."; }
                 if root.step == 0 : VerticalBox { alignment: start; padding: 0px; spacing: 20px;
                     Eyebrow { text: "ANBERNIC RG DS+ · TF1 FIRMWARE CARD"; }
                     Heading { text: "Set up your handheld."; }
@@ -173,8 +191,8 @@ export component AppWindow inherits Window {
                     Eyebrow { text: "YOUR SYSTEM IMAGE"; }
                     Heading { text: "A good place to begin."; }
                     Note { text: "Use the current official release. We’ll check the download and card layout before you choose a destination."; }
-                    if root.busy : ProgressIndicator { progress: root.download-progress; indeterminate: root.download-indeterminate; }
-                    if root.busy : Body { text: root.image-activity; }
+                    if root.busy && !root.file-dialog-open : ProgressIndicator { progress: root.download-progress; indeterminate: root.download-indeterminate; }
+                    if root.busy && !root.file-dialog-open : Body { text: root.operation-details != "" ? root.operation-details : root.image-activity; }
                     Rectangle { background: GuideColors.surface; border-color: GuideColors.border; border-width: 1px; border-radius: 10px;
                         VerticalBox { padding: 22px; spacing: 14px;
                             Body { text: root.edition-name; font-size: 20px; font-weight: 600; }
@@ -197,9 +215,15 @@ export component AppWindow inherits Window {
                     if root.use-current-release && root.release-index < 0 && !root.busy : Button { text: "Retry release lookup"; clicked => { root.refresh-releases(); } }
                     if root.local-image : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
                         Body { text: "Image path (.img.xz)"; }
-                        LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                        HorizontalBox { padding: 0px; spacing: 8px;
+                            LineEdit { text <=> root.image-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                            Button { text: "Browse…"; enabled: !root.busy; accessible-label: "Browse for an image"; clicked => { root.browse-path(0); } }
+                        }
                         Body { text: "Matching release SHA256SUMS path"; }
-                        LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                        HorizontalBox { padding: 0px; spacing: 8px;
+                            LineEdit { text <=> root.sums-path; enabled: !root.busy; edited(_) => { root.image-ready = false; root.confirmation = ""; root.review-ack = false; } }
+                            Button { text: "Browse…"; enabled: !root.busy; accessible-label: "Browse for SHA256SUMS"; clicked => { root.browse-path(1); } }
+                        }
                         Button { text: "Verify local image"; enabled: !root.busy && root.image-path != "" && root.sums-path != ""; clicked => { root.inspect-image(); } }
                     }
                     Rule {}
@@ -224,7 +248,10 @@ export component AppWindow inherits Window {
                     Disclosure { label: "Make a whole-card backup (optional)"; expanded <=> root.show-backup; enabled: !root.busy; }
                     if root.show-backup : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
                         Note { text: "New .img.xz path on another disk, with at least the card capacity plus 1 GiB free:"; }
-                        LineEdit { text <=> root.backup-path; enabled: !root.busy; }
+                        HorizontalBox { padding: 0px; spacing: 8px;
+                            LineEdit { text <=> root.backup-path; enabled: !root.busy; }
+                            Button { text: "Browse…"; enabled: !root.busy; accessible-label: "Choose a backup destination"; clicked => { root.browse-path(2); } }
+                        }
                         Button { text: "Back up selected card"; enabled: !root.busy && root.target-eligible && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
                         Note { text: root.backup-ready ? "A verified backup was made for this selection." : "No backup has been made for this selection in this session."; }
                     }
@@ -265,16 +292,17 @@ export component AppWindow inherits Window {
                     Note { text: "Administrator approval comes next, for the card operation."; }
                 }
                 if root.step == 4 : VerticalBox { alignment: start; padding: 0px; spacing: 20px;
-                    Eyebrow { text: root.busy ? "WRITING YOUR CARD" : "INSTALLATION RESULT"; }
-                    Heading { text: root.busy ? "Installing your firmware." : (root.write-succeeded ? "Ready for first boot." : "Installation did not complete."); }
-                    if root.busy : ProgressIndicator { progress: root.progress-value; }
-                    if root.busy : Button { text: "Cancel installation"; enabled: root.cancel-available; clicked => { root.cancel-write(); } }
-                    if root.busy : Note { text: "Keep the card connected. Cancellation waits for the writer to stop and flush; an interrupted card may be incomplete."; }
-                    if !root.busy && root.write-succeeded : VerticalBox { alignment: start; padding: 0px; spacing: 16px;
+                    Eyebrow { text: root.busy && !root.ejecting ? "WRITING YOUR CARD" : "INSTALLATION RESULT"; }
+                    Heading { text: root.write-succeeded ? (root.ejected ? "Card ready to remove." : "Ready for first boot.") : (root.busy ? "Installing your firmware." : "Installation did not complete."); }
+                    if root.busy && !root.ejecting : ProgressIndicator { progress: root.progress-value; }
+                    if root.busy && !root.ejecting : Button { text: "Cancel installation"; enabled: root.cancel-available; clicked => { root.cancel-write(); } }
+                    if root.busy && !root.ejecting : Note { text: "Keep the card connected. Cancellation waits for the writer to stop and flush; an interrupted card may be incomplete."; }
+                    if root.write-succeeded : VerticalBox { alignment: start; padding: 0px; spacing: 16px;
                         Body { text: "✓  Card write verified"; color: GuideColors.success; font-weight: 600; }
-                        Body { text: "1. Safely eject the card with your desktop file manager.\n2. Insert it into TF1 on the powered-off RG DS+.\n3. Power on and allow first boot to finish."; }
+                        Body { text: (root.ejected ? "1. Remove the ejected card reader." : "1. Choose Eject card below, or safely eject with your desktop file manager.") + "\n2. Insert it into TF1 on the powered-off RG DS+.\n3. Power on and allow first boot to finish."; }
                         Note { text: "Readback confirms the written bytes. The first boot still needs to complete successfully on the handheld."; }
                     }
+                    if root.write-succeeded && root.eject-status != "" : Body { text: root.eject-status; color: root.ejected ? GuideColors.success : GuideColors.muted; }
                     if !root.busy && !root.write-succeeded : Note { text: "If writing started, the card may be incomplete. Correct the reported cause, refresh cards and review the destination again before retrying."; }
                 }
             }
@@ -282,7 +310,11 @@ export component AppWindow inherits Window {
         // Status and actions remain visible while expanded content scrolls.
         Rule {}
         VerticalBox { padding: 24px; spacing: 12px;
-            if root.status != "Ready" : Note { text: root.status; }
+            if root.work-active && root.step == 2 : ProgressIndicator { progress: root.progress-value; indeterminate: root.download-indeterminate; }
+            if root.busy && root.step != 1 && root.operation-details != "" : Note { text: root.operation-details; }
+            if root.work-active || (root.step == 4 && root.busy && !root.ejecting) : Note { text: "Elapsed: " + root.elapsed-minutes + " min " + root.elapsed-remainder + " sec"; }
+            if root.work-active : Button { text: root.work-stopping ? "Stopping…" : "Cancel operation"; enabled: root.work-cancel-available; clicked => { root.cancel-work(); } }
+            if root.status != "Ready" && (root.operation-details == "" || !root.busy || root.work-stopping || (root.step == 4 && !root.cancel-available)) : Note { text: root.status; }
             HorizontalBox { padding: 0px; spacing: 12px;
                 if root.step < 4 : Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
                 Rectangle { horizontal-stretch: 1; }
@@ -293,6 +325,7 @@ export component AppWindow inherits Window {
                     clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } }
                 }
                 if root.step == 3 : Button { text: "Erase and install"; min-height: 40px; enabled: root.can-write; clicked => { root.write-card(); } }
+                if root.step == 4 && root.write-succeeded : Button { text: root.ejected ? "Card ejected" : root.ejecting ? "Ejecting…" : root.eject-status != "" ? "Retry eject" : "Eject card"; min-height: 40px; enabled: root.can-eject; clicked => { root.eject-card(); } }
                 if root.step == 4 && !root.busy : Button { text: root.write-succeeded ? "Prepare another card" : "Choose card and retry"; min-height: 40px; clicked => { root.step = 2; root.target-index = -1; root.confirmation = ""; root.review-ack = false; root.refresh-targets(); } }
             }
         }

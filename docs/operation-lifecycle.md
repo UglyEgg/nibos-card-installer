@@ -31,8 +31,9 @@ exit instead of trying to signal a root-owned process.
 ## User behavior and limits
 
 **Cancel write** requests a stop; closing during a write requests the same stop and keeps the
-window open. Close again after the result. Other busy operations currently keep the window
-open until they return; download/backup cancellation is future work.
+window open. Close again after the result. Downloads, image verification and backups expose **Cancel operation**. Closing during
+these operations requests cancellation and keeps the window open until cleanup finishes.
+Release-list lookup, native dialogs and ejection remain separate busy operations.
 
 If polkit authorization is still open, cancel that dialog too. The controller cannot kill a
 root-owned helper. A blocked kernel read/write/sync can delay cancellation, so no fixed stop
@@ -52,6 +53,40 @@ and confirmation for another attempt.
 - Actual installer executable: oversized requests are rejected without echoing their contents;
   v1 preservation rejection remains intact.
 
-These tests use no polkit authorization or physical card. Real GUI interaction, authorization
-timing, controller termination and blocked/unplugged-device behavior remain separate
+These automated tests use no polkit authorization or physical card. The owner separately
+confirmed a cancelled card write reached the failure/retry screen and cancelled
+download/verification kept card selection blocked; see [manual observations](hardware-evidence.md).
+The wider native GUI/polkit matrix, authorization timing, controller termination and
+blocked/unplugged-device behavior remain separate
 [release gates](release-readiness.md).
+
+## Download, verification and backup lifecycle
+
+These jobs share a cancellation token with three states: running, stop requested and
+publishing. Stop and publication compete atomically; after publication starts, Cancel is
+disabled and completion may still win a late cancellation request. The UI must not report
+“cancelled” before the worker and any owned helper have returned.
+
+Image inspection checks cancellation between compressed and expanded reads and before
+layout validation. Transfers poll their owned stdout pipe so a silent stream can be stopped,
+then kill/reap their unprivileged curl child. Checksums share this path and have a 4 MiB body
+limit. Previous completed cache entries are retained when cancellation is accepted before
+publication. Release-list metadata lookup retains its existing 30-second deadline.
+
+The GUI uses the framed `--backup-helper-stdin` entry point and an EOF/control watcher.
+The root helper checks cancellation before opening the card and between reads. The desktop
+compresses to staging, hashes and verifies that archive, drains bounded diagnostics, and
+waits for helper exit 0 before publication. Cancellation or a failed consumer closes the
+data pipe and signals the control pipe; no signal to a root-owned process is needed.
+Authorization dialogs and blocked kernel I/O can delay helper exit. No hard stop deadline
+is promised. The legacy one-shot read-only backup entry remains available.
+
+The progress view reports bytes and phase-average throughput, plus a live elapsed clock.
+Backup phases have separate totals; expanded image verification has an unknown total.
+No ETA or whole-operation percentage is inferred from these phase counters.
+
+Regressions cover cancellation in each image/backup phase, quiet checksum/image pipes,
+cache retention, staging cleanup, publication races, helper failures, bounded diagnostic
+draining, cleanup witnesses and exact-child reaping. The CLI also successfully inspected
+the cached official DSlot beta 3 image (7,265,583,104 expanded bytes) after this refactor.
+These file/process checks do not qualify real polkit cancellation or physical-card removal.

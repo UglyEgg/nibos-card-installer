@@ -34,6 +34,12 @@ Normal/minimum-window rendering and navigation are checked separately by the UI 
 - [Stopping the writer — simulated](#18-cancelling)
 - [Verified result — simulated](#19-success)
 - [Failed result — simulated](#20-failure)
+- [Ejecting — simulated](#21-ejecting)
+- [Eject failure and retry — simulated](#22-eject-failure)
+- [Card ejected — simulated](#23-ejected)
+- [Stopping a download — simulated](#24-cancel-download)
+- [Backup progress — simulated](#25-backup-progress)
+- [Stopping a backup — simulated](#26-cancel-backup)
 
 <a id="01-experience"></a>
 
@@ -83,6 +89,9 @@ Return to Experience to change editions.
 ## Use a local image
 
 Local image and checksum paths appear only after an explicit choice.
+
+Use **Browse…** to open a native file chooser for either path, or enter the path directly.
+The native chooser itself is not represented in these software-rendered captures.
 
 ![Use a local image](06-local-image.png)
 
@@ -186,7 +195,7 @@ Cancellation waits for cleanup and warns that an interrupted card may be incompl
 
 ## Verified result — simulated
 
-Illustrates the result shown after readback/setup verification, with manual eject, TF1 and first-boot guidance. It is not a hardware-success claim.
+Illustrates the result shown after readback/setup verification, with an explicit eject action, desktop fallback, TF1 and first-boot guidance. It is not a hardware-success claim.
 
 ![Verified result — simulated](19-success.png)
 
@@ -197,6 +206,54 @@ Illustrates the result shown after readback/setup verification, with manual ejec
 A failed or cancelled write requires renewed device selection and review before retry.
 
 ![Failed result — simulated](20-failure.png)
+
+<a id="21-ejecting"></a>
+
+## Ejecting — simulated
+
+The written card remains verified while the eject action is pending. Repeated activation is blocked.
+
+![Ejecting — simulated](21-ejecting.png)
+
+<a id="22-eject-failure"></a>
+
+## Eject failure and retry — simulated
+
+Eject errors are separate from write errors. Retry or use the desktop file manager; do not remove the card without confirmation.
+
+![Eject failure and retry — simulated](22-eject-failure.png)
+
+<a id="23-ejected"></a>
+
+## Card ejected — simulated
+
+A successful UDisks operation enables safe-removal guidance. This is an example result, not a physical ejection test.
+
+![Card ejected — simulated](23-ejected.png)
+
+<a id="24-cancel-download"></a>
+
+## Stopping a download — simulated
+
+Cancel requests cleanup and keeps the application busy until the worker returns.
+
+![Stopping a download — simulated](24-cancel-download.png)
+
+<a id="25-backup-progress"></a>
+
+## Backup progress — simulated
+
+Backup phases show their own byte counts, throughput and elapsed time. Reading the whole card is followed by archive hashing and verification.
+
+![Backup progress — simulated](25-backup-progress.png)
+
+<a id="26-cancel-backup"></a>
+
+## Stopping a backup — simulated
+
+The app waits for helper cleanup before enabling controls; no completed backup is published for an accepted cancellation.
+
+![Stopping a backup — simulated](26-cancel-backup.png)
 
 ## Regenerate
 

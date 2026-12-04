@@ -173,6 +173,77 @@ pub fn run_writer(
     result
 }
 
+/// Consume a read-only helper stream, then reap the helper before publication.
+/// The control pipe handles cancellation before authorization and after streaming.
+pub fn run_backup<T>(
+    command: &mut Command,
+    request: &str,
+    cancel: &crate::cancel::Token,
+    consume: impl FnOnce(crate::cancel::Reader<std::process::ChildStdout>) -> Result<T>,
+) -> Result<T> {
+    cancel.check()?;
+    ensure!(
+        request.len() < REQUEST_LIMIT as usize && !request.contains('\n'),
+        "invalid backup request framing"
+    );
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("start read-only backup helper")?;
+    let mut stdin = child.stdin.take().expect("piped backup control");
+    let stdout = child.stdout.take().expect("piped backup data");
+    let stderr = child.stderr.take().expect("piped backup diagnostics");
+    let errors = std::thread::spawn(move || drain_diagnostics(stderr));
+    let sent = writeln!(stdin, "{request}").context("send backup request");
+    let finished = Arc::new(AtomicBool::new(false));
+    let stop = finished.clone();
+    let token = cancel.clone();
+    let control = std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            if token.is_requested() {
+                let _ = stdin.write_all(b"cancel\n");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let result = match sent {
+        Ok(()) => consume(crate::cancel::Reader::new(stdout, cancel.clone())),
+        Err(e) => {
+            drop(stdout);
+            Err(e)
+        }
+    };
+    if result.is_err() {
+        cancel.request();
+    }
+    let status = child.wait();
+    finished.store(true, Ordering::Relaxed);
+    let _ = control.join();
+    let errors = errors
+        .join()
+        .map_err(|_| anyhow::anyhow!("backup diagnostics reader failed"))??;
+    let status = status.context("reap backup helper")?;
+    let value = match result {
+        Err(error) if !status.success() && !crate::cancel::is_cancelled(&error) => {
+            return Err(error.context(format!(
+                "read-only backup helper also exited {status}: {}",
+                String::from_utf8_lossy(&errors).trim()
+            )));
+        }
+        result => result?,
+    };
+    cancel.check()?;
+    ensure!(
+        status.success(),
+        "backup helper failed: {}",
+        String::from_utf8_lossy(&errors).trim()
+    );
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
