@@ -1,8 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use xz2::read::XzDecoder;
@@ -83,16 +82,7 @@ pub fn checksum_for(path: &Path, sums: &Path) -> Result<String> {
     checksum_for_cancellable(path, sums, &crate::cancel::Token::default())
 }
 
-// O_NONBLOCK prevents FIFO open from hanging before fd metadata can reject it.
-// Validate the opened object, not a racy pathname metadata observation.
-pub(crate) fn open_regular(path: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)?;
-    ensure!(file.metadata()?.is_file(), "input is not a regular file");
-    Ok(file)
-}
+pub(crate) use crate::platform::open_regular;
 
 pub fn checksum_for_cancellable(
     path: &Path,
@@ -189,7 +179,7 @@ pub fn inspect_cancellable(
     let mut compressed = open_regular(&canonical).context("open regular image")?;
     let total = compressed.metadata()?.len();
     let mut compressed_hash = Sha256::new();
-    let mut buffer = [0_u8; 1024 * 1024];
+    let mut buffer = vec![0_u8; 1024 * 1024];
     let mut checked = 0;
     let mut reported = Instant::now();
     progress(InspectionProgress::Compressed { checked, total });
@@ -417,7 +407,9 @@ fn parse_gpt_layout(prefix: &[u8], raw_bytes: u64) -> Result<(u64, [PartitionSpa
             "partition extends into backup GPT"
         );
         let name = entry[56..128]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .take_while(|c| *c != 0)
             .collect::<Vec<_>>();
@@ -630,11 +622,14 @@ mod tests {
                 .contains("4 MiB")
         );
         std::fs::remove_file(&sums).unwrap();
-        let fifo = std::ffi::CString::new(sums.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: valid disposable filename; no physical target.
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        assert!(format!("{:#}", checksum_for(name, &sums).unwrap_err()).contains("regular"));
-        std::fs::remove_file(&sums).unwrap();
+        #[cfg(unix)]
+        {
+            let fifo = std::ffi::CString::new(sums.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: valid disposable filename; no physical target.
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+            assert!(format!("{:#}", checksum_for(name, &sums).unwrap_err()).contains("regular"));
+            std::fs::remove_file(&sums).unwrap();
+        }
         let digest = "a".repeat(64);
         std::fs::write(
             &sums,

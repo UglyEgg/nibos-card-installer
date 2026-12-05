@@ -268,3 +268,8 @@ The command runs the compiled UI test with inert services, writes intermediate P
 under ignored `out/documentation-renders`, and exports lossless PNGs here. `manifest.json`
 records dimensions, PNG hashes and the hashes of UI/fixture/lock/icon inputs. This gallery
 contains product documentation, not private test campaigns or a release qualification report.
+
+An already compiled UI test executable can also be used with
+`python3 tools/capture_screenshots.py --test-binary /path/to/matched-test-binary`.
+It must be built from the same source and assets as the current checkout; the tool still runs
+the actual software-rendered UI test and records the source hashes.

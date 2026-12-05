@@ -1,10 +1,8 @@
 //! Verified whole-card backup with exclusive archive and manifest publication.
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
-use std::ffi::CString;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use xz2::{read::XzDecoder, write::XzEncoder};
@@ -27,15 +25,7 @@ pub fn check_destination(output: &Path, expected_bytes: u64) -> Result<()> {
         parent.is_dir(),
         "backup destination directory does not exist"
     );
-    let path =
-        CString::new(parent.as_os_str().as_bytes()).context("invalid backup destination path")?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: statvfs writes to the supplied valid pointer and reads a terminated path.
-    let result = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
-    ensure!(result == 0, "cannot check backup destination capacity");
-    // SAFETY: statvfs succeeded and initialized the structure.
-    let stat = unsafe { stat.assume_init() };
-    let available = stat.f_bavail.saturating_mul(stat.f_frsize);
+    let available = crate::platform::available_space(parent)?;
     ensure!(
         available >= expected_bytes.saturating_add(SPARE),
         "backup destination needs at least the card capacity plus 1 GiB free"
@@ -248,6 +238,7 @@ mod tests {
         assert!(!output.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn publication_rejects_foreign_manifest_names_without_touching_them() {
         use std::os::unix::fs::symlink;

@@ -2700,6 +2700,7 @@ dependencies = [
  "slint-build",
  "tempfile",
  "toml 0.8.23",
+ "windows-sys 0.61.2",
  "xz2",
  "zbus",
 ]

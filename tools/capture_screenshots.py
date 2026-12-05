@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Render documentation screenshots from the actual Slint UI with inert example services."""
+import argparse
 import hashlib
 import json
 import os
@@ -42,11 +43,15 @@ def convert_ppm(source, destination):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test-binary", type=Path, help="Use an already compiled, matched UI test binary instead of invoking Cargo")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     render_dir = root / "out/documentation-renders"
     destination = root / "docs/screenshots"
     environment = os.environ | {"NIBOS_UX_SNAPSHOT_DIR": str(render_dir), "NIBOS_UX_DOCUMENTATION": "1"}
-    subprocess.run(["cargo", "test", "--locked", "guided_pages_render", "--", "--nocapture"], cwd=root, env=environment, check=True)
+    command = [str(args.test_binary.resolve()), "guided_pages_render", "--nocapture"] if args.test_binary else ["cargo", "test", "--locked", "guided_pages_render", "--", "--nocapture"]
+    subprocess.run(command, cwd=root, env=environment, check=True)
     destination.mkdir(parents=True, exist_ok=True)
     images = [convert_ppm(render_dir / f"step-{index}-1000.ppm", destination / f"{name}.png") for index, name in SCREENS]
     manifest = {

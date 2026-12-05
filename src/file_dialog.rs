@@ -98,6 +98,7 @@ mod tests {
         assert!(selected_path(Kind::Backup, path.clone()).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"keep");
     }
+    #[cfg(unix)]
     #[test]
     fn backup_dangling_links_are_not_available_destinations() {
         let d = tempfile::tempdir().unwrap();
@@ -107,16 +108,22 @@ mod tests {
     }
     #[test]
     fn open_selections_preserve_paths_with_spaces_and_reject_lossy_names() {
-        let path = PathBuf::from("/example/My images/SHA256SUMS");
+        let path = tempfile::tempdir()
+            .unwrap()
+            .path()
+            .join("My images/SHA256SUMS");
         assert_eq!(
             selected_path(Kind::Checksums, path.clone()).unwrap(),
             path.to_str().unwrap()
         );
         assert!(selected_path(Kind::Image, PathBuf::from("relative.img.xz")).is_err());
-        use std::os::unix::ffi::OsStringExt;
-        let bad = PathBuf::from(std::ffi::OsString::from_vec(
-            b"/example/\xff.img.xz".to_vec(),
-        ));
-        assert!(selected_path(Kind::Image, bad).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let bad = PathBuf::from(std::ffi::OsString::from_vec(
+                b"/example/\xff.img.xz".to_vec(),
+            ));
+            assert!(selected_path(Kind::Image, bad).is_err());
+        }
     }
 }

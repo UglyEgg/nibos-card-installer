@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Native helper entry points only; every target is a disposable regular file.
 use std::io::Write;
 use std::process::{Command, Stdio};

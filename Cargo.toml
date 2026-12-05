@@ -24,7 +24,11 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 tempfile = "3"
 toml = "0.8"
 xz2 = "0.1"
+[target.'cfg(target_os = "linux")'.dependencies]
 zbus = "=5.19.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [build-dependencies]
 slint-build = "=1.19.1"

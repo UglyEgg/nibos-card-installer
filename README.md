@@ -137,6 +137,10 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 
 Lifecycle subprocess tests also need Python 3; they never authorize access to a card.
 
+The [macOS/Windows portability plan](docs/platform-portability.md) tracks the platform boundary
+and native build gates. Physical card operations remain Linux-only; native runner jobs are
+not evidence of removable-card qualification.
+
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical
 [hardware evidence](docs/hardware-evidence.md) includes successful prototype writes and SSH

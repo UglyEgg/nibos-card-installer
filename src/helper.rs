@@ -1,37 +1,18 @@
 //! GUI-free card helper and bounded stdin protocol shared by development and host builds.
 use crate::{
     image::{CheckedImage, checksum_for_cancellable},
-    operation, provision, target, write,
+    operation, target, write,
 };
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
 use std::{
     io::{BufReader, Write},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct WriteRequest {
-    pub image_path: PathBuf,
-    pub sums_path: PathBuf,
-    pub compressed_sha256: String,
-    pub raw_sha256: String,
-    pub target: target::Target,
-    pub mode: write::DataMode,
-    #[serde(default)]
-    pub provision: Option<provision::Settings>,
-    #[serde(default)]
-    pub large_target_ack: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct BackupRequest {
-    pub target: target::Target,
-}
+pub use crate::protocol::{BackupRequest, PROTOCOL_VERSION, WriteRequest};
 
 fn checked_request(
     request: &str,
@@ -109,7 +90,6 @@ pub fn backup_request(request: &str, cancel: &AtomicBool) -> Result<()> {
     write::stream_backup_block_cancellable(&request.target, output, cancel)
 }
 
-pub const PROTOCOL_VERSION: &str = "1";
 pub fn run_stdin(write: bool) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin());
     let (request, controlled) = operation::read_request(&mut input)?;

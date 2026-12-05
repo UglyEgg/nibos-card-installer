@@ -1,0 +1,92 @@
+# macOS and Windows portability
+
+Status: foundation in progress; Linux remains the only implemented physical-card backend.
+No macOS or Windows binary or card-support claim is made. The owner has neither native
+machine; native hosted-runner checks are prepared but have not yet been executed remotely.
+
+## Shared application and OS boundaries
+
+The existing Rust/Slint interface, release selection, image/checksum/GPT validation,
+provisioning text and FAT edits, regular-file writer/readback, backup archive/manifest format,
+and operation completion contracts remain shared. The public module facades preserve callers.
+
+```mermaid
+flowchart TD
+    App[Shared UI and operation contracts] --> Core[Image validation, file writer, provisioning and backup]
+    Core --> Files[Native file, capacity and pipe primitives]
+    App --> Card[Physical-card boundary]
+    Card --> Linux[Linux: implemented backend]
+    Card --> Mac[macOS: operations disabled]
+    Card --> Windows[Windows: operations disabled]
+```
+
+`src/platform/linux` owns lsblk/sysfs identity and occupancy checks, fixed root-owned helper
+selection, Linux exclusive device opens/ioctls, and UDisks ejection. The extraction keeps its
+existing safety checks and the Linux protocol-1 JSON fields. `src/protocol.rs` owns request
+types independently of the Linux helper; a regression checks the original serialized shape.
+
+`src/platform/unix.rs` owns regular-file opens, capacity queries, ordinary-user GUI checks and
+pipe readiness for Unix. `src/platform/windows.rs` provides Windows file-kind/namespace checks,
+free-space queries, process-token elevation inspection and owned-pipe readiness. Downloads use
+the native cache location. These Windows primitives require native CI/runtime evidence; Linux
+compilation does not check their target-specific code. Pipe polling assumes a single consumer
+owns the stream. It is not a generic deadline for arbitrary storage/kernel I/O.
+
+The unavailable backend returns explicit errors before discovery, authorization, input reads,
+physical writes, backup or ejection. It never constructs an elevated command. Software previews
+may inspect images; they must not look like functioning macOS/Windows card writers.
+
+Large image/write working buffers now live on the heap. A 256 KiB-stack regression exercises
+image preflight and regular-file writing; this addresses a release-mode stack overflow found
+during Linux validation and avoids assuming generous thread stacks on future platforms.
+
+## Identity and authorization contract before enabling either adapter
+
+The current `Target` wire model deliberately retains Linux identity fields for compatibility.
+They must not be filled with dummy values or interpreted as macOS/Windows identities. Native
+card support needs an explicitly versioned platform identity, reviewed together with the helper
+protocol; do not silently change the meaning of protocol 1 or reuse Linux diskseq/major:minor.
+
+Each adapter must reject system disks, unexpected media, busy/mounted targets, read-only media,
+insufficient capacity and unknown identity. Revalidation must bind the reviewed insertion to the
+opened device handle and capacity; a path, disk number or serial alone is insufficient. Hold the
+exclusive device/volume lease through writing, flushing and verified readback. Cache behavior,
+replug/reuse, alignment and cancellation must be qualified for that OS.
+
+The GUI stays unprivileged. Native helper installation, authenticated local IPC, caller identity,
+request limits, source snapshots, failure cleanup and helper lifetime need independent review.
+No fallback may elevate the whole GUI or broaden access because authorization failed.
+
+## Implementation sequence
+
+1. Obtain native build/test results for the foundation; correct compile and fixture failures.
+2. Add a versioned native identity contract and read-only discovery adapters, tested against
+   positive and hostile inventory fixtures. No disk writer is enabled by passing discovery.
+3. Implement the native helper/IPC and exclusive device adapter, with authorization rejection,
+   caller disappearance, stale selection and incomplete-operation tests. Preserve common format
+   and readback invariants. Each OS is a separate implementation/qualification milestone.
+4. Exercise disposable virtual-media integration where practical, with explicit test-only
+   capabilities; do not add a production "allow any disk" escape hatch for CI.
+5. Arrange physical removable-card testing on each OS before claiming parity. Hosted VM tests
+   cannot establish USB reader behavior, hot removal, hardware flushing or actual handheld boot.
+6. Qualify packaging, signing/notarization or Windows signing, installation/removal and desktop
+   behavior. Minimum OS versions and non-Linux packaging formats remain decisions to make.
+
+Apple's [Service Management](https://developer.apple.com/documentation/servicemanagement/smappservice)
+and Microsoft's [device control](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol)
+are references for adapter design, not claims that helper/device implementations already exist.
+
+## Native build gates without local machines
+
+The local workflow adds macOS Apple silicon (`macos-15`), macOS Intel (`macos-15-intel`) and
+Windows x64 (`windows-2022`) jobs. They compile desktop/component entry points, run common
+file/format/cancellation fixtures, and check frontend build identity. Linux-only subprocess and
+native-device contract tests remain on Linux; portable tests are retained on other platforms.
+Windows ARM64 is not covered by this initial matrix.
+
+These jobs are definitions, not passing results, until this source is pushed and Actions runs.
+They must never touch host disks or physical devices. GitHub documents the native runner
+architectures [here](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+No additional host dependencies or native Rust targets were installed during this stage.
+Earlier local Linux packages and installed host components remain pinned to their previous
+checkpoint; this refactor has not rebuilt/requalified those distributed artifacts.

@@ -212,6 +212,9 @@ fn exercise_work_cancellation(window: &MinimalSoftwareWindow) {
 
 fn exercise_file_selection() {
     use file_dialog::Kind;
+    let d = tempfile::tempdir().unwrap();
+    let chosen_image = d.path().join("My images/new.img.xz");
+    let chosen_sums = d.path().join("Other release/SHA256SUMS");
     let ui = AppWindow::new().unwrap();
     ui.set_image_path("/example/original.img.xz".into());
     ui.set_sums_path("/example/SHA256SUMS".into());
@@ -230,30 +233,19 @@ fn exercise_file_selection() {
     assert_eq!(ui.get_image_path(), "/example/original.img.xz");
     assert_eq!(ui.get_sums_path(), "/example/SHA256SUMS");
     assert_eq!(ui.get_backup_path(), "/example/backup.img.xz");
-    apply_file_selection(
-        &ui,
-        Kind::Image,
-        Some("/example/My images/new.img.xz".into()),
-    )
-    .unwrap();
-    assert_eq!(ui.get_image_path(), "/example/My images/new.img.xz");
+    apply_file_selection(&ui, Kind::Image, Some(chosen_image.clone())).unwrap();
+    assert_eq!(ui.get_image_path(), chosen_image.to_str().unwrap());
     assert!(!ui.get_image_ready());
     assert!(!ui.get_review_ack());
     assert!(ui.get_confirmation().is_empty());
     ui.set_image_ready(true);
     ui.set_review_ack(true);
     ui.set_confirmation("ERASE".into());
-    apply_file_selection(
-        &ui,
-        Kind::Checksums,
-        Some("/example/Other release/SHA256SUMS".into()),
-    )
-    .unwrap();
-    assert_eq!(ui.get_sums_path(), "/example/Other release/SHA256SUMS");
+    apply_file_selection(&ui, Kind::Checksums, Some(chosen_sums.clone())).unwrap();
+    assert_eq!(ui.get_sums_path(), chosen_sums.to_str().unwrap());
     assert!(!ui.get_image_ready());
     assert!(!ui.get_review_ack());
     assert!(ui.get_confirmation().is_empty());
-    let d = tempfile::tempdir().unwrap();
     let existing = d.path().join("existing.img.xz");
     std::fs::write(&existing, b"existing backup").unwrap();
     assert!(apply_file_selection(&ui, Kind::Backup, Some(existing.clone())).is_err());
@@ -409,6 +401,7 @@ fn exercise_release_filter() {
 // Start with unsynchronized alias text, as the real local worker receives it.
 // Exercise the same completion function as local/download callbacks, then the
 // real request builder. No writer or device discovery is registered here.
+#[cfg(unix)]
 fn exercise_verified_local_alias() {
     use nibos_card_installer::image::PartitionSpan;
     let dir = tempfile::tempdir().unwrap();
@@ -492,6 +485,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
         clock: clock.clone(),
     }))
     .unwrap();
+    #[cfg(unix)]
     exercise_verified_local_alias();
     exercise_release_filter();
     exercise_file_selection();

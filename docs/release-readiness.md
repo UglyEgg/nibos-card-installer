@@ -30,6 +30,11 @@ authorization cancellation with temporary-copy cleanup. The Flatpak client ran i
 build sandbox with a read-only fixture-directory override. Installed-app/portal behavior,
 desktop/portability coverage and package-level physical-card operations remain unqualified.
 
+The subsequent [portability foundation](platform-portability.md) passes 96 Rust tests and 8
+Python tests on Linux, including a small-stack image/write regression. Its macOS/Windows hosted
+build gates are prepared but not yet run; card support remains disabled on those platforms.
+Existing local package artifacts and installed components retain their earlier source identity.
+
 ## Remaining release gates
 
 | Area | Required before recommending the first binary release |

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
-use nibos_card_installer::helper::{BackupRequest, WriteRequest};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for_cancellable, inspect};
+use nibos_card_installer::protocol::{BackupRequest, WriteRequest};
 use nibos_card_installer::provision;
 use nibos_card_installer::{backend, backup, cancel, operation, progress, release, target, write};
 use slint::{ModelRc, SharedString, VecModel};
@@ -355,11 +355,7 @@ fn accept_verified_image(
 }
 
 fn run_ui() -> Result<()> {
-    // SAFETY: geteuid reads the current process credential, without arguments.
-    ensure!(
-        unsafe { libc::geteuid() } != 0,
-        "run the desktop app as your normal user; only the card helper may be elevated"
-    );
+    nibos_card_installer::platform::ensure_unprivileged_gui()?;
     let ui = AppWindow::new()?;
     bind_file_dialogs(&ui);
     slint::set_xdg_app_id("io.github.UglyEgg.NibosCardInstaller")?;
@@ -548,10 +544,7 @@ fn run_ui() -> Result<()> {
         std::thread::spawn(move || {
             let mut meter=progress::Meter::default();
             let result = (|| {
-                let base = std::env::var_os("XDG_CACHE_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-                    .context("no cache directory")?.join("nibos-card-installer");
+                let base = nibos_card_installer::platform::cache_directory()?;
                 release::download_verified_cancellable(&choice, &base, &token, |event| {
                     let (phase,done,total)=match event {
                         release::DownloadProgress::Downloading{received,total}=>("Downloading",received,Some(total)),
@@ -883,9 +876,10 @@ fn main() -> Result<()> {
             println!(
                 "{}",
                 serde_json::json!({
-                    "version": env!("CARGO_PKG_VERSION"), "protocol": nibos_card_installer::helper::PROTOCOL_VERSION,
+                    "version": env!("CARGO_PKG_VERSION"), "protocol": nibos_card_installer::protocol::PROTOCOL_VERSION,
                     "dev_self_helper": cfg!(feature = "dev-self-helper"), "debug": cfg!(debug_assertions),
                     "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+                    "physical_cards_available": nibos_card_installer::platform::physical_cards_available(),
                 })
             );
             Ok(())

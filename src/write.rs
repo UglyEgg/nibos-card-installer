@@ -1,20 +1,16 @@
-use crate::compat::{PreserveProof, probe, verify_preserved};
+use crate::compat::{probe, verify_preserved};
 use crate::image::{CheckedImage, PreparedSource};
 use crate::provision;
-use crate::target::{Target, revalidate};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+#[cfg(test)]
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK: usize = 4 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
-const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
-const BLKFLSBUF: libc::c_ulong = 0x1261;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DataMode {
@@ -23,9 +19,9 @@ pub enum DataMode {
 }
 
 #[derive(Clone, Copy)]
-struct WriteOptions<'a> {
-    data_mode: DataMode,
-    provision_text: Option<&'a str>,
+pub(crate) struct WriteOptions<'a> {
+    pub(crate) data_mode: DataMode,
+    pub(crate) provision_text: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +58,7 @@ pub struct Progress {
     pub total: u64,
 }
 
-fn cancelled(flag: &AtomicBool) -> Result<()> {
+pub(crate) fn cancelled(flag: &AtomicBool) -> Result<()> {
     if flag.load(Ordering::Relaxed) {
         bail!("write cancelled; the card may be incomplete")
     }
@@ -71,7 +67,7 @@ fn cancelled(flag: &AtomicBool) -> Result<()> {
 
 fn zero_at<D: Write + Seek>(device: &mut D, offset: u64, size: u64) -> Result<()> {
     device.seek(SeekFrom::Start(offset))?;
-    let zeros = [0_u8; 1024 * 1024];
+    let zeros = vec![0_u8; 1024 * 1024];
     let mut left = size;
     while left > 0 {
         let n = left.min(zeros.len() as u64) as usize;
@@ -85,7 +81,7 @@ fn zero_at<D: Write + Seek>(device: &mut D, offset: u64, size: u64) -> Result<()
 
 fn verify_zero_at<D: Read + Seek>(device: &mut D, offset: u64, size: u64) -> Result<()> {
     device.seek(SeekFrom::Start(offset))?;
-    let mut buffer = [0_u8; 1024 * 1024];
+    let mut buffer = vec![0_u8; 1024 * 1024];
     let mut left = size;
     while left > 0 {
         let n = left.min(buffer.len() as u64) as usize;
@@ -178,12 +174,12 @@ fn write_to_with_flush<D: Read + Write + Seek>(
     )
 }
 
-struct PreparedImage<'a> {
-    image: &'a CheckedImage,
-    source: PreparedSource,
+pub(crate) struct PreparedImage<'a> {
+    pub(crate) image: &'a CheckedImage,
+    pub(crate) source: PreparedSource,
 }
 
-fn write_prepared<D: Read + Write + Seek>(
+pub(crate) fn write_prepared<D: Read + Write + Seek>(
     device: &mut D,
     device_size: u64,
     prepared: PreparedImage<'_>,
@@ -317,134 +313,12 @@ fn write_prepared<D: Read + Write + Seek>(
     Ok(())
 }
 
-fn block_size(file: &File) -> Result<u64> {
-    let mut bytes = 0_u64;
-    // SAFETY: BLKGETSIZE64 writes one u64 to the supplied valid pointer.
-    let rc = unsafe { libc::ioctl(file.as_raw_fd(), BLKGETSIZE64, &mut bytes) };
-    ensure!(rc == 0 && bytes > 0, "cannot read block-device capacity");
-    Ok(bytes)
-}
+pub use crate::platform::block::{probe_block, stream_backup_block_cancellable, write_block};
 
-fn open_bound_target(expected: &Target, writable: bool) -> Result<(Target, File)> {
-    ensure!(cfg!(target_os = "linux"), "physical writing is Linux-only");
-    // SAFETY: geteuid has no arguments and reads process credentials.
-    ensure!(
-        unsafe { libc::geteuid() } == 0,
-        "card access requires administrator authorization"
-    );
-    let target = revalidate(expected)?;
-    ensure!(
-        target.size >= 15_000_000_000,
-        "a 16 GB or larger microSD card is required"
-    );
-    let device = OpenOptions::new()
-        .read(true)
-        .write(writable)
-        .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&target.device_path)
-        .context("open selected card exclusively")?;
-    let meta = device.metadata()?;
-    ensure!(
-        meta.file_type().is_block_device(),
-        "target is not a block device"
-    );
-    let (major, minor) = target
-        .major_minor
-        .split_once(':')
-        .context("invalid disk major:minor")?;
-    let major: u32 = major.parse().context("invalid disk major")?;
-    let minor: u32 = minor.parse().context("invalid disk minor")?;
-    ensure!(
-        libc::major(meta.rdev()) == major && libc::minor(meta.rdev()) == minor,
-        "opened card changed identity"
-    );
-    ensure!(
-        block_size(&device)? == target.size,
-        "opened card changed capacity"
-    );
-    revalidate(&target)?;
-    Ok((target, device))
-}
-
-pub fn probe_block(expected: &Target, image: &CheckedImage) -> Result<PreserveProof> {
-    let (target, mut device) = open_bound_target(expected, false)?;
-    probe(&mut device, target.size, image)
-}
-
-pub fn stream_backup_block_cancellable(
-    expected: &Target,
-    mut output: impl Write,
-    cancel: &AtomicBool,
+pub(crate) fn finish_with_cleanup(
+    result: Result<()>,
+    cleanup: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    cancelled(cancel)?;
-    let (target, mut device) = open_bound_target(expected, false)?;
-    let mut buffer = vec![0; 1024 * 1024];
-    let mut copied = 0;
-    while copied < target.size {
-        cancelled(cancel)?;
-        let take = (target.size - copied).min(buffer.len() as u64) as usize;
-        let n = device
-            .read(&mut buffer[..take])
-            .context("read whole-card backup")?;
-        ensure!(n > 0, "card ended during backup");
-        output
-            .write_all(&buffer[..n])
-            .context("stream whole-card backup")?;
-        copied += n as u64;
-    }
-    cancelled(cancel)?;
-    output.flush().context("flush backup stream")?;
-    revalidate(&target).context("card changed during backup")?;
-    Ok(())
-}
-
-pub fn write_block(
-    expected: &Target,
-    image: &CheckedImage,
-    mode: DataMode,
-    provision_text: Option<&str>,
-    cancel: &AtomicBool,
-    mut progress: impl FnMut(Progress),
-) -> Result<()> {
-    cancelled(cancel)?;
-    progress(Progress {
-        phase: Phase::StagingImage,
-        done: 0,
-        total: 1,
-    });
-    // Prepare before even opening the destination. Missing/changed input and
-    // temporary-space failures must not invalidate an otherwise usable card.
-    let prepared = PreparedImage {
-        image,
-        source: PreparedSource::new(image, cancel)?,
-    };
-    cancelled(cancel)?;
-    let (target, mut device) = open_bound_target(expected, true)?;
-    let result = write_prepared(
-        &mut device,
-        target.size,
-        prepared,
-        WriteOptions {
-            data_mode: mode,
-            provision_text,
-        },
-        cancel,
-        progress,
-        |device| {
-            device.sync_all().context("sync card")?;
-            // SAFETY: BLKFLSBUF takes no pointer argument; it flushes and invalidates this block device.
-            let rc = unsafe { libc::ioctl(device.as_raw_fd(), BLKFLSBUF) };
-            ensure!(
-                rc == 0,
-                "could not invalidate card cache before verification"
-            );
-            Ok(())
-        },
-    );
-    finish_with_cleanup(result, || device.sync_all().context("sync incomplete card"))
-}
-
-fn finish_with_cleanup(result: Result<()>, cleanup: impl FnOnce() -> Result<()>) -> Result<()> {
     match result {
         Ok(()) => Ok(()),
         Err(error) => match cleanup() {
@@ -708,7 +582,11 @@ mod tests {
     }
     #[test]
     fn source_failure_before_staging_preserves_all_destination_bytes() {
-        for failure in ["missing", "truncated", "replaced", "fifo"] {
+        #[cfg(unix)]
+        let failures = ["missing", "truncated", "replaced", "fifo"].as_slice();
+        #[cfg(windows)]
+        let failures = ["missing", "truncated", "replaced"].as_slice();
+        for &failure in failures {
             let (_dir, image) = test_image(&[0x5a; 4096], 8192);
             match failure {
                 "missing" => std::fs::remove_file(&image.path).unwrap(),
@@ -723,13 +601,15 @@ mod tests {
                     std::fs::write(&replacement, b"different bytes").unwrap();
                     std::fs::rename(replacement, &image.path).unwrap();
                 }
-                _ => {
+                #[cfg(unix)]
+                "fifo" => {
                     std::fs::remove_file(&image.path).unwrap();
                     let path =
                         std::ffi::CString::new(image.path.as_os_str().as_encoded_bytes()).unwrap();
                     // SAFETY: valid NUL-terminated disposable path; no device target.
                     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
                 }
+                _ => unreachable!(),
             }
             let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
             let mut phases = Vec::new();
@@ -792,5 +672,26 @@ mod tests {
             finish_with_cleanup(Err(anyhow::anyhow!("original failure")), || Ok(())).unwrap_err();
         assert_eq!(error.to_string(), "original failure");
         finish_with_cleanup(Ok(()), || panic!("success does not run error cleanup")).unwrap();
+    }
+    #[test]
+    fn image_preflight_and_file_write_work_on_a_small_thread_stack() {
+        let (directory, image) = test_image(&[0x5a; 4096], 8192);
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let _keep_files_alive = directory;
+                // This invalid-layout fixture still exercises hash/decompression working buffers.
+                assert!(crate::image::inspect(&image.path, &image.compressed_sha256).is_err());
+                let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
+                let mut phases = Vec::new();
+                write_to(&mut output, 3 * MIB, &image, &AtomicBool::new(false), |p| {
+                    phases.push(p.phase)
+                })
+                .unwrap();
+                assert_eq!(phases.last(), Some(&Phase::Complete));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

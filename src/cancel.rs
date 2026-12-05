@@ -1,6 +1,9 @@
 //! Cooperative cancellation with an explicit, non-cancellable publication boundary.
 use anyhow::Result;
-use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::io::Write;
+use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::sync::{
     Arc,
@@ -87,7 +90,7 @@ impl<R> Reader<R> {
         Self { inner, cancel }
     }
 }
-impl<R: Read + AsRawFd> Read for Reader<R> {
+impl<R: Read + crate::platform::PipeRead> Read for Reader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
@@ -96,21 +99,12 @@ impl<R: Read + AsRawFd> Read for Reader<R> {
             if self.cancel.is_requested() {
                 return Err(io::Error::other(Cancelled));
             }
-            let mut fd = libc::pollfd {
-                fd: self.inner.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
+            let ready = match self.inner.wait_readable() {
+                Ok(ready) => ready,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
             };
-            // SAFETY: one valid pollfd referring to our live, owned reader.
-            let ready = unsafe { libc::poll(&mut fd, 1, 100) };
-            if ready < 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e);
-            }
-            if ready > 0 {
+            if ready {
                 if self.cancel.is_requested() {
                     return Err(io::Error::other(Cancelled));
                 }
@@ -121,11 +115,13 @@ impl<R: Read + AsRawFd> Read for Reader<R> {
 }
 /// Cancellable pipe/socket output. A stalled consumer cannot hide cancellation
 /// behind a blocking write_all. Storage/device kernel I/O may still block.
+#[cfg(unix)]
 pub struct Writer<'a, W: AsRawFd> {
     inner: W,
     cancel: &'a std::sync::atomic::AtomicBool,
     original_flags: libc::c_int,
 }
+#[cfg(unix)]
 impl<'a, W: Write + AsRawFd> Writer<'a, W> {
     pub fn new(inner: W, cancel: &'a std::sync::atomic::AtomicBool) -> io::Result<Self> {
         // SAFETY: fcntl borrows this live owned writer descriptor.
@@ -172,6 +168,7 @@ impl<'a, W: Write + AsRawFd> Writer<'a, W> {
         }
     }
 }
+#[cfg(unix)]
 impl<W: Write + AsRawFd> Write for Writer<'_, W> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         if buffer.is_empty() {
@@ -206,6 +203,7 @@ impl<W: Write + AsRawFd> Write for Writer<'_, W> {
         }
     }
 }
+#[cfg(unix)]
 impl<W: AsRawFd> Drop for Writer<'_, W> {
     fn drop(&mut self) {
         // SAFETY: inner is still live; restore its original shared open-file flags.
@@ -226,6 +224,7 @@ mod tests {
         assert!(!token.request());
         token.check().unwrap();
     }
+    #[cfg(unix)]
     #[test]
     fn silent_pipe_cancels_without_waiting_for_data() {
         let (reader, _writer) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -236,6 +235,7 @@ mod tests {
         let error = anyhow::Error::new(thread.join().unwrap().unwrap_err()).context("read failed");
         assert!(is_cancelled(&error));
     }
+    #[cfg(unix)]
     #[test]
     fn stalled_output_remains_cancellable_and_restores_flags() {
         use std::sync::atomic::AtomicBool;

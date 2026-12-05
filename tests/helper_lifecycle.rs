@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Real subprocess controls, without authorization or block-device access.
 use nibos_card_installer::operation::run_writer;
 use std::process::Command;

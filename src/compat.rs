@@ -34,7 +34,9 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 fn part_name(entry: &[u8]) -> Result<String> {
     let codes: Vec<_> = entry[56..128]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .take_while(|value| *value != 0)
         .collect();
@@ -105,7 +107,7 @@ fn exfat_label<R: Read + Seek>(device: &mut R, start: u64, end: u64) -> Result<(
     device
         .read_exact(&mut root)
         .context("read exFAT root directory")?;
-    for entry in root.chunks_exact(32) {
+    for entry in root.as_chunks::<32>().0 {
         if entry[0] == 0 {
             break;
         }
@@ -115,7 +117,9 @@ fn exfat_label<R: Read + Seek>(device: &mut R, start: u64, end: u64) -> Result<(
         let length = entry[1] as usize;
         ensure!(length <= 11, "invalid exFAT volume label");
         let codes: Vec<_> = entry[2..2 + length * 2]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
         ensure!(

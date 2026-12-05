@@ -589,6 +589,7 @@ mod tests {
             assert_eq!(fs::read_dir(d.path()).unwrap().count(), 2);
         }
     }
+    #[cfg(unix)]
     #[test]
     fn cancellation_of_quiet_transfer_kills_and_reaps_its_child() {
         for size in [Some(8), None] {

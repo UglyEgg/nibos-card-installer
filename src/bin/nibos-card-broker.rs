@@ -1,4 +1,5 @@
 //! Unprivileged host bridge, activated on the user's session bus.
+#[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let action = args.next();
@@ -11,4 +12,9 @@ fn main() -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("unsupported host broker operation"),
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() -> anyhow::Result<()> {
+    anyhow::bail!("This Linux host component is unavailable on this platform")
 }
