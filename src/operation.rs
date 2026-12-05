@@ -10,6 +10,33 @@ use std::time::Duration;
 const REQUEST_LIMIT: u64 = 64 * 1024;
 const EVENT_LIMIT: u64 = 4096;
 
+/// No helper/proxy child may inherit unrelated descriptors, including transient
+/// D-Bus descriptors received while another thread is spawning. Linux 5.11+.
+pub(crate) fn isolate_descriptors(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: the child callback uses only a raw syscall and errno; no locks
+        // or allocation after fork. Stdio setup has already duplicated 0,1,2.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    3u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = command;
+}
+
 pub fn read_request(input: &mut impl BufRead) -> Result<(String, bool)> {
     let mut bytes = Vec::new();
     input
@@ -70,6 +97,10 @@ fn events(input: impl Read, mut progress: impl FnMut(Event)) -> Result<()> {
             matches!(
                 event.phase.as_str(),
                 "preparing"
+                    | "checking compressed image"
+                    | "checking expanded image"
+                    | "checking image layout"
+                    | "staging image"
                     | "writing"
                     | "flushing"
                     | "verifying"
@@ -124,6 +155,7 @@ pub fn run_writer(
         request.len() < REQUEST_LIMIT as usize && !request.contains('\n'),
         "invalid writer request framing"
     );
+    isolate_descriptors(command);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -186,6 +218,7 @@ pub fn run_backup<T>(
         request.len() < REQUEST_LIMIT as usize && !request.contains('\n'),
         "invalid backup request framing"
     );
+    isolate_descriptors(command);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -261,5 +294,31 @@ mod tests {
         assert_eq!(read_request(&mut input).unwrap(), ("{}\n".into(), true));
         assert_eq!(input, b"cancel\n");
         assert!(read_request(&mut vec![b'x'; REQUEST_LIMIT as usize + 1].as_slice()).is_err());
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn helper_exec_does_not_inherit_non_cloexec_descriptors() {
+        use std::os::fd::AsRawFd;
+        let (_reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let fd = writer.as_raw_fd();
+        // A deliberate received-FD style fixture: unlike File::open, this FD
+        // is temporarily inheritable. No host file or physical device is used.
+        // SAFETY: fcntl changes only our live owned fixture descriptor.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
+        let script = "import os,sys; p='/proc/self/fd/'+sys.argv[1]; print(os.readlink(p) if os.path.exists(p) else 'closed')";
+        let expected = std::fs::read_link(format!("/proc/self/fd/{fd}"))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut baseline = Command::new("python3");
+        baseline.args(["-c", script, &fd.to_string()]);
+        let output = baseline.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+        let mut isolated = Command::new("python3");
+        isolated.args(["-c", script, &fd.to_string()]);
+        isolate_descriptors(&mut isolated);
+        let output = isolated.output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"closed\n");
     }
 }

@@ -5,6 +5,11 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Guided RG DS+ card image installer"
 build = "build.rs"
+default-run = "nibos-card-installer"
+
+[features]
+# Explicit opt-in for local source development only; package builders reject it.
+dev-self-helper = []
 
 [dependencies]
 anyhow = "1"
@@ -19,6 +24,7 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 tempfile = "3"
 toml = "0.8"
 xz2 = "0.1"
+zbus = "=5.19.0"
 
 [build-dependencies]
 slint-build = "=1.19.1"

@@ -10,7 +10,7 @@ on each supported desktop; those environments are not qualified merely by instal
 After building, register a development preview without sudo:
 
 ```sh
-cargo build --locked
+cargo build --locked --features dev-self-helper
 python3 tools/install_desktop.py --binary target/debug/nibos-card-installer
 ```
 
@@ -32,7 +32,9 @@ Linux distribution is **AppImage and Flatpak only**; see the
 [accepted decision](decisions/0002-linux-distribution.md). The development registration above
 is not either release format.
 
-Both builders will use the desktop template in `packaging/` and the SVG in `assets/`, while
+The [package workbench](linux-packaging.md) now stages AppImage inputs and a Flatpak source manifest. The GUI-free native helper and root-owned path checks are implemented; installed-host qualification and installed Flatpak host-broker qualification are pending. Neither prototype is a qualified binary release.
+
+Both builders use the desktop template in `packaging/` and the SVG in `assets/`, while
 adapting the launch command and export locations to their format. Keep the same application
 ID for window grouping. AppImage needs its AppDir/AppRun integration; Flatpak needs exported
 desktop/icon metadata and an explicitly designed, authorized host writer/helper interface.

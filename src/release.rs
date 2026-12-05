@@ -1,5 +1,6 @@
 use crate::image::{
-    CheckedImage, Edition, InspectionProgress, checksum_for, filename_identity, inspect_cancellable,
+    CheckedImage, Edition, InspectionProgress, checksum_for_cancellable, filename_identity,
+    inspect_cancellable,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -79,13 +80,6 @@ fn choices(json: &str) -> Result<Vec<Choice>> {
     Ok(choices)
 }
 
-fn choose(json: &str, edition: Edition) -> Result<Choice> {
-    choices(json)?
-        .into_iter()
-        .find(|c| c.edition == edition)
-        .context("no published RG DS+ image and SHA256SUMS found for this edition")
-}
-
 fn check_url(url: &str) -> Result<()> {
     ensure!(
         url.starts_with("https://github.com/abradburne/nibos/releases/download/"),
@@ -121,11 +115,6 @@ fn curl_text(url: &str) -> Result<String> {
         String::from_utf8_lossy(&result.stderr).trim()
     );
     String::from_utf8(result.stdout).context("release response is not UTF-8")
-}
-
-pub fn current(edition: Edition) -> Result<Choice> {
-    let json = curl_text(RELEASES_URL)?;
-    choose(&json, edition)
 }
 
 pub fn available() -> Result<Vec<Choice>> {
@@ -193,7 +182,7 @@ fn receive_cancellable(
             }
             received += count as u64;
             ensure!(
-                received <= expected_size.unwrap_or(4 * 1024 * 1024),
+                received <= expected_size.unwrap_or(crate::image::MAX_CHECKSUM_BYTES),
                 "download exceeds release length or checksum size limit"
             );
             file.write_all(&buffer[..count])
@@ -234,23 +223,6 @@ fn receive_cancellable(
     result
 }
 
-pub fn download(choice: &Choice, directory: &Path) -> Result<(PathBuf, PathBuf)> {
-    let (image, sums) = download_verified(choice, directory, |_| {})?;
-    Ok((image.path, sums))
-}
-
-pub fn download_verified(
-    choice: &Choice,
-    directory: &Path,
-    progress: impl FnMut(DownloadProgress),
-) -> Result<(CheckedImage, PathBuf)> {
-    download_verified_cancellable(
-        choice,
-        directory,
-        &crate::cancel::Token::default(),
-        progress,
-    )
-}
 pub fn download_verified_cancellable(
     choice: &Choice,
     directory: &Path,
@@ -342,6 +314,8 @@ fn download_controlled(
     fs::create_dir_all(directory).context("create download directory")?;
     let image = directory.join(&choice.image_name);
     let sums = directory.join(format!("{}.SHA256SUMS", choice.tag));
+    check_cache_destination(&image)?;
+    check_cache_destination(&sums)?;
     let stage_dir = tempfile::Builder::new()
         .prefix(".download-")
         .tempdir_in(directory)
@@ -354,16 +328,27 @@ fn download_controlled(
     progress(DownloadProgress::Checksums);
     fetch(&choice.sums_url, &staged_sums, None, progress)?;
     cancel.check()?;
-    let expected = checksum_for(Path::new(&choice.image_name), &staged_sums)?;
+    let expected = checksum_for_cancellable(Path::new(&choice.image_name), &staged_sums, cancel)?;
     if image.exists() {
         progress(DownloadProgress::CheckingCache);
-        if let Ok(checked) = inspect_cancellable(&image, &expected, cancel, |event| {
+        match inspect_cancellable(&image, &expected, cancel, |event| {
             progress(DownloadProgress::Inspecting(event))
         }) {
-            cancel.commit()?;
-            progress(DownloadProgress::Publishing);
-            fs::rename(&staged_sums, &sums)?;
-            return Ok((checked, sums));
+            Ok(checked) => {
+                cancel.commit()?;
+                progress(DownloadProgress::Publishing);
+                fs::rename(&staged_sums, &sums)?;
+                return Ok((checked, sums));
+            }
+            Err(error)
+                if crate::cancel::is_cancelled(&error)
+                    || error.chain().any(|cause| cause.is::<std::io::Error>()) =>
+            {
+                return Err(error).with_context(|| format!(
+                    "cannot inspect cached image {}; check the cache path and permissions before retrying", image.display()));
+            }
+            // A regular readable file with stale/corrupt contents can be replaced.
+            Err(_) => {}
         }
     }
     cancel.check()?;
@@ -385,6 +370,21 @@ fn download_controlled(
     Ok((checked, sums))
 }
 
+fn check_cache_destination(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                meta.file_type().is_file(),
+                "cache path {} is not a regular file; move the conflicting entry before retrying",
+                path.display()
+            );
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("inspect cache path {}", path.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,9 +395,10 @@ mod tests {
             {"name":"SHA256SUMS","size":120,"browser_download_url":"https://github.com/abradburne/nibos/releases/download/v1.0.0-beta2/SHA256SUMS"},
             {"name":"dslot-1.0.0-beta2-rg-ds-plus.img.xz","size":55,"browser_download_url":"https://github.com/abradburne/nibos/releases/download/v1.0.0-beta2/dslot-1.0.0-beta2-rg-ds-plus.img.xz"}
         ]}]"#;
-        let choice = choose(json, Edition::DSlot).unwrap();
+        let all = choices(json).unwrap();
+        let choice = all.iter().find(|c| c.edition == Edition::DSlot).unwrap();
         assert_eq!(choice.tag, "v1.0.0-beta2");
-        assert!(choose(json, Edition::Plain).is_err());
+        assert!(!all.iter().any(|c| c.edition == Edition::Plain));
     }
 
     #[test]
@@ -422,7 +423,10 @@ mod tests {
         let all = choices(&json).unwrap();
         assert_eq!(all.len(), 4);
         for edition in [Edition::DSlot, Edition::Plain] {
-            assert_eq!(choose(&json, edition).unwrap().tag, "v1.0.0-beta3");
+            assert_eq!(
+                all.iter().find(|c| c.edition == edition).unwrap().tag,
+                "v1.0.0-beta3"
+            );
             assert_eq!(all.iter().filter(|c| c.edition == edition).count(), 2);
         }
     }
@@ -618,6 +622,21 @@ mod tests {
                 std::io::Error::last_os_error().raw_os_error(),
                 Some(libc::ESRCH)
             );
+        }
+    }
+    #[test]
+    fn cache_path_conflicts_fail_before_any_transfer_or_publication() {
+        let choice=Choice{edition:Edition::DSlot,tag:"v1.0.0-beta3".into(),image_name:"dslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),image_url:"https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into(),image_size:3,sums_url:"https://github.com/abradburne/nibos/releases/download/v1.0.0-beta3/SHA256SUMS".into()};
+        for name in [&choice.image_name, "v1.0.0-beta3.SHA256SUMS"] {
+            let directory = tempfile::tempdir().unwrap();
+            std::fs::create_dir(directory.path().join(name)).unwrap();
+            let error =
+                download_verified_with(&choice, directory.path(), &mut |_| {}, |_, _, _, _| {
+                    panic!("permanent conflict must precede network I/O")
+                })
+                .unwrap_err();
+            assert!(error.to_string().contains("not a regular file"));
+            assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
         }
     }
 }

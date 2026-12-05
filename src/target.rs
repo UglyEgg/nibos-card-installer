@@ -203,7 +203,7 @@ fn parse(
     Ok(result)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InventoryEntry {
     pub device_path: PathBuf,
     pub size: u64,

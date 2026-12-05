@@ -1,5 +1,5 @@
 use crate::compat::{PreserveProof, probe, verify_preserved};
-use crate::image::CheckedImage;
+use crate::image::{CheckedImage, PreparedSource};
 use crate::provision;
 use crate::target::{Target, revalidate};
 use anyhow::{Context, Result, bail, ensure};
@@ -10,7 +10,6 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::sync::atomic::{AtomicBool, Ordering};
-use xz2::read::XzDecoder;
 
 const CHUNK: usize = 4 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
@@ -31,6 +30,7 @@ struct WriteOptions<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    StagingImage,
     Preparing,
     Writing,
     Flushing,
@@ -43,6 +43,7 @@ pub enum Phase {
 impl Phase {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::StagingImage => "staging image",
             Self::Preparing => "preparing",
             Self::Writing => "writing",
             Self::Flushing => "flushing",
@@ -159,9 +160,40 @@ fn write_to_with_flush<D: Read + Write + Seek>(
     image: &CheckedImage,
     options: WriteOptions<'_>,
     cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+    flush: impl FnMut(&mut D) -> Result<()>,
+) -> Result<()> {
+    let prepared = PreparedImage {
+        image,
+        source: PreparedSource::new(image, cancel)?,
+    };
+    write_prepared(
+        device,
+        device_size,
+        prepared,
+        options,
+        cancel,
+        progress,
+        flush,
+    )
+}
+
+struct PreparedImage<'a> {
+    image: &'a CheckedImage,
+    source: PreparedSource,
+}
+
+fn write_prepared<D: Read + Write + Seek>(
+    device: &mut D,
+    device_size: u64,
+    prepared: PreparedImage<'_>,
+    options: WriteOptions<'_>,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
     mut flush: impl FnMut(&mut D) -> Result<()>,
 ) -> Result<()> {
+    let PreparedImage { image, source } = prepared;
+    let mut decoder = source.into_decoder()?;
     ensure!(
         device_size >= image.data_start + MIB,
         "card has no room for its data partition"
@@ -195,8 +227,6 @@ fn write_to_with_flush<D: Read + Write + Seek>(
     cancelled(cancel)?;
 
     device.seek(SeekFrom::Start(0))?;
-    let input = File::open(&image.path).context("reopen verified image")?;
-    let mut decoder = XzDecoder::new(input);
     let mut buffer = vec![0_u8; CHUNK];
     let mut raw_hash = Sha256::new();
     let mut written = 0_u64;
@@ -341,9 +371,6 @@ pub fn probe_block(expected: &Target, image: &CheckedImage) -> Result<PreservePr
     probe(&mut device, target.size, image)
 }
 
-pub fn stream_backup_block(expected: &Target, output: impl Write) -> Result<()> {
-    stream_backup_block_cancellable(expected, output, &AtomicBool::new(false))
-}
 pub fn stream_backup_block_cancellable(
     expected: &Target,
     mut output: impl Write,
@@ -377,14 +404,26 @@ pub fn write_block(
     mode: DataMode,
     provision_text: Option<&str>,
     cancel: &AtomicBool,
-    progress: impl FnMut(Progress),
+    mut progress: impl FnMut(Progress),
 ) -> Result<()> {
     cancelled(cancel)?;
+    progress(Progress {
+        phase: Phase::StagingImage,
+        done: 0,
+        total: 1,
+    });
+    // Prepare before even opening the destination. Missing/changed input and
+    // temporary-space failures must not invalidate an otherwise usable card.
+    let prepared = PreparedImage {
+        image,
+        source: PreparedSource::new(image, cancel)?,
+    };
+    cancelled(cancel)?;
     let (target, mut device) = open_bound_target(expected, true)?;
-    let result = write_to_with_flush(
+    let result = write_prepared(
         &mut device,
         target.size,
-        image,
+        prepared,
         WriteOptions {
             data_mode: mode,
             provision_text,
@@ -402,10 +441,19 @@ pub fn write_block(
             Ok(())
         },
     );
-    if result.is_err() {
-        let _ = device.sync_all();
+    finish_with_cleanup(result, || device.sync_all().context("sync incomplete card"))
+}
+
+fn finish_with_cleanup(result: Result<()>, cleanup: impl FnOnce() -> Result<()>) -> Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => match cleanup() {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(error.context(format!(
+                "cleanup sync also failed: {cleanup:#}; card may be incomplete"
+            ))),
+        },
     }
-    result
 }
 
 #[cfg(test)]
@@ -423,8 +471,8 @@ mod tests {
         encoder.write_all(raw).unwrap();
         encoder.finish().unwrap();
         let image = CheckedImage {
-            path,
-            compressed_sha256: String::new(),
+            path: path.clone(),
+            compressed_sha256: format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap())),
             raw_sha256: format!("{:x}", Sha256::digest(raw)),
             raw_bytes: raw.len() as u64,
             data_start,
@@ -657,5 +705,92 @@ mod tests {
                 .to_string()
                 .contains("stale card metadata")
         );
+    }
+    #[test]
+    fn source_failure_before_staging_preserves_all_destination_bytes() {
+        for failure in ["missing", "truncated", "replaced", "fifo"] {
+            let (_dir, image) = test_image(&[0x5a; 4096], 8192);
+            match failure {
+                "missing" => std::fs::remove_file(&image.path).unwrap(),
+                "truncated" => File::options()
+                    .write(true)
+                    .open(&image.path)
+                    .unwrap()
+                    .set_len(1)
+                    .unwrap(),
+                "replaced" => {
+                    let replacement = image.path.with_extension("replacement");
+                    std::fs::write(&replacement, b"different bytes").unwrap();
+                    std::fs::rename(replacement, &image.path).unwrap();
+                }
+                _ => {
+                    std::fs::remove_file(&image.path).unwrap();
+                    let path =
+                        std::ffi::CString::new(image.path.as_os_str().as_encoded_bytes()).unwrap();
+                    // SAFETY: valid NUL-terminated disposable path; no device target.
+                    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+                }
+            }
+            let mut output = Cursor::new(vec![0x33; 3 * MIB as usize]);
+            let mut phases = Vec::new();
+            assert!(
+                write_to(&mut output, 3 * MIB, &image, &AtomicBool::new(false), |p| {
+                    phases.push(p.phase)
+                })
+                .is_err()
+            );
+            assert!(output.get_ref().iter().all(|v| *v == 0x33), "{failure}");
+            assert!(!phases.contains(&Phase::Complete));
+        }
+    }
+
+    #[test]
+    fn private_snapshot_survives_path_replacement_and_in_place_source_changes() {
+        for in_place in [false, true] {
+            let raw = vec![0x5a; 4096];
+            let (_dir, image) = test_image(&raw, 8192);
+            let mut output = tempfile::tempfile().unwrap();
+            output.set_len(3 * MIB).unwrap();
+            let mut changed = false;
+            write_to(
+                &mut output,
+                3 * MIB,
+                &image,
+                &AtomicBool::new(false),
+                |event| {
+                    if event.phase == Phase::Preparing {
+                        if in_place {
+                            std::fs::write(&image.path, b"changed in place").unwrap();
+                        } else {
+                            std::fs::remove_file(&image.path).unwrap();
+                            std::fs::write(&image.path, b"new pathname contents").unwrap();
+                        }
+                        changed = true;
+                    }
+                },
+            )
+            .unwrap();
+            assert!(changed);
+            output.seek(SeekFrom::Start(0)).unwrap();
+            let mut actual = vec![0; raw.len()];
+            output.read_exact(&mut actual).unwrap();
+            assert_eq!(actual, raw);
+        }
+    }
+
+    #[test]
+    fn failed_cleanup_retains_both_causes_without_fabricating_success() {
+        let error = finish_with_cleanup(Err(anyhow::anyhow!("original write cancelled")), || {
+            anyhow::bail!("fixture sync I/O failure")
+        })
+        .unwrap_err();
+        let diagnostic = format!("{error:#}");
+        assert!(diagnostic.contains("original write cancelled"));
+        assert!(diagnostic.contains("fixture sync I/O failure"));
+        assert!(diagnostic.contains("card may be incomplete"));
+        let error =
+            finish_with_cleanup(Err(anyhow::anyhow!("original failure")), || Ok(())).unwrap_err();
+        assert_eq!(error.to_string(), "original failure");
+        finish_with_cleanup(Ok(()), || panic!("success does not run error cleanup")).unwrap();
     }
 }

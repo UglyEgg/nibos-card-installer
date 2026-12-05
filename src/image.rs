@@ -1,13 +1,16 @@
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use xz2::read::XzDecoder;
 
 const SECTOR: u64 = 512;
 const PREFIX: usize = 1024 * 1024;
+pub const MAX_CHECKSUM_BYTES: u64 = 4 * 1024 * 1024;
+const DECODER_MEMORY: u64 = 256 * 1024 * 1024;
 const MAX_IMAGE: u64 = 32 * 1024 * 1024 * 1024;
 const EXPECTED_LABELS: [&str; 5] = [
     "falcon",
@@ -77,11 +80,51 @@ pub fn filename_identity(path: &Path) -> Result<(Edition, String)> {
 }
 
 pub fn checksum_for(path: &Path, sums: &Path) -> Result<String> {
+    checksum_for_cancellable(path, sums, &crate::cancel::Token::default())
+}
+
+// O_NONBLOCK prevents FIFO open from hanging before fd metadata can reject it.
+// Validate the opened object, not a racy pathname metadata observation.
+pub(crate) fn open_regular(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    ensure!(file.metadata()?.is_file(), "input is not a regular file");
+    Ok(file)
+}
+
+pub fn checksum_for_cancellable(
+    path: &Path,
+    sums: &Path,
+    cancel: &impl crate::cancel::Check,
+) -> Result<String> {
+    cancel.check()?;
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
         .context("image filename is not UTF-8")?;
-    let contents = std::fs::read_to_string(sums).context("read SHA256SUMS")?;
+    let mut input = open_regular(sums).context("open regular SHA256SUMS")?;
+    ensure!(
+        input.metadata()?.len() <= MAX_CHECKSUM_BYTES,
+        "SHA256SUMS exceeds 4 MiB limit"
+    );
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 8192];
+    loop {
+        cancel.check()?;
+        let n = input.read(&mut buffer).context("read SHA256SUMS")?;
+        if n == 0 {
+            break;
+        }
+        ensure!(
+            bytes.len() + n <= MAX_CHECKSUM_BYTES as usize,
+            "SHA256SUMS exceeds 4 MiB limit"
+        );
+        bytes.extend_from_slice(&buffer[..n]);
+    }
+    cancel.check()?;
+    let contents = String::from_utf8(bytes).context("SHA256SUMS is not UTF-8")?;
     let mut match_hash = None;
     for line in contents.lines() {
         let Some((digest, filename)) = line.split_once(char::is_whitespace) else {
@@ -129,7 +172,7 @@ pub fn inspect_with_progress(
 pub fn inspect_cancellable(
     path: &Path,
     expected_compressed_hash: &str,
-    cancel: &crate::cancel::Token,
+    cancel: &impl crate::cancel::Check,
     mut progress: impl FnMut(InspectionProgress),
 ) -> Result<CheckedImage> {
     cancel.check()?;
@@ -139,8 +182,11 @@ pub fn inspect_cancellable(
     );
     let (edition, version) = filename_identity(path)?;
     let canonical = path.canonicalize().context("image does not exist")?;
-    ensure!(canonical.is_file(), "image is not a regular file");
-    let mut compressed = File::open(&canonical).context("open image")?;
+    ensure!(
+        filename_identity(&canonical)? == (edition, version.clone()),
+        "image alias filename differs from its canonical release identity"
+    );
+    let mut compressed = open_regular(&canonical).context("open regular image")?;
     let total = compressed.metadata()?.len();
     let mut compressed_hash = Sha256::new();
     let mut buffer = [0_u8; 1024 * 1024];
@@ -171,7 +217,7 @@ pub fn inspect_cancellable(
     );
 
     compressed.seek(SeekFrom::Start(0))?;
-    let mut decoder = XzDecoder::new(compressed);
+    let mut decoder = decoder(compressed)?;
     let mut raw_hash = Sha256::new();
     let mut prefix = Vec::with_capacity(PREFIX);
     let mut raw_bytes = 0_u64;
@@ -216,6 +262,60 @@ pub fn inspect_cancellable(
         edition,
         version,
     })
+}
+
+/// A format budget, independent of the maximum expanded image length.
+pub(crate) fn decoder<R: Read>(input: R) -> Result<XzDecoder<R>> {
+    let stream = xz2::stream::Stream::new_stream_decoder(DECODER_MEMORY, 0)?;
+    Ok(XzDecoder::new_stream(input, stream))
+}
+
+/// An anonymous private copy: writes never reacquire mutable input paths.
+/// Only the reviewed compressed digest can authorize this source. A retained
+/// source fd alone would still allow in-place edits by another process.
+pub(crate) struct PreparedSource(File);
+impl PreparedSource {
+    pub(crate) fn new(image: &CheckedImage, cancel: &impl crate::cancel::Check) -> Result<Self> {
+        cancel.check()?;
+        ensure!(
+            is_hash(&image.compressed_sha256),
+            "invalid reviewed compressed digest"
+        );
+        let mut input = open_regular(&image.path).context("open reviewed image")?;
+        ensure!(
+            input.metadata()?.len() <= MAX_IMAGE,
+            "compressed image is too large"
+        );
+        let mut private = tempfile::tempfile().context("create private image snapshot")?;
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0; 1024 * 1024];
+        let mut copied = 0u64;
+        loop {
+            cancel.check()?;
+            let n = input
+                .read(&mut buffer)
+                .context("read reviewed image snapshot")?;
+            if n == 0 {
+                break;
+            }
+            copied += n as u64;
+            ensure!(copied <= MAX_IMAGE, "compressed image grew beyond limit");
+            private
+                .write_all(&buffer[..n])
+                .context("stage private image snapshot (temporary space required)")?;
+            hash.update(&buffer[..n]);
+        }
+        ensure!(
+            format!("{:x}", hash.finalize()) == image.compressed_sha256,
+            "image changed after review; verify it again"
+        );
+        cancel.check()?;
+        private.seek(SeekFrom::Start(0))?;
+        Ok(Self(private))
+    }
+    pub(crate) fn into_decoder(self) -> Result<XzDecoder<File>> {
+        decoder(self.0)
+    }
 }
 
 fn le_u32(bytes: &[u8], offset: usize) -> Result<u32> {
@@ -338,8 +438,8 @@ fn parse_gpt_layout(prefix: &[u8], raw_bytes: u64) -> Result<(u64, [PartitionSpa
         last_end = end;
     }
     ensure!(
-        table[5 * 128..6 * 128].iter().all(|x| *x == 0),
-        "image already has a data partition"
+        table[5 * 128..].iter().all(|x| *x == 0),
+        "image has unsupported additional partitions"
     );
     let data_lba = (last_end + 1 + 16_384).div_ceil(2_048) * 2_048;
     let data_start = data_lba * SECTOR;
@@ -486,5 +586,106 @@ mod tests {
             assert!(crate::cancel::is_cancelled(&result.unwrap_err()));
             assert_eq!(std::fs::read(&path).unwrap(), compressed);
         }
+    }
+    #[test]
+    fn rejects_every_used_gpt_slot_after_supported_system_partitions() {
+        for slot in [5, 6, 127] {
+            let (mut prefix, raw_bytes) = beta2_layout_prefix();
+            for (start, end) in [
+                (163840u64, 294911u64),
+                (raw_bytes / 512 + 10, raw_bytes / 512 + 20),
+            ] {
+                let at = 1024 + slot * 128;
+                prefix[at] = 1;
+                prefix[at + 32..at + 40].copy_from_slice(&start.to_le_bytes());
+                prefix[at + 40..at + 48].copy_from_slice(&end.to_le_bytes());
+                let table_crc = crc32fast::hash(&prefix[1024..1024 + 128 * 128]);
+                let header = &mut prefix[512..1024];
+                header[88..92].copy_from_slice(&table_crc.to_le_bytes());
+                header[16..20].fill(0);
+                let header_crc = crc32fast::hash(&header[..92]);
+                header[16..20].copy_from_slice(&header_crc.to_le_bytes());
+                let error = parse_gpt(&prefix, raw_bytes).unwrap_err();
+                assert!(
+                    error.to_string().contains("additional partitions"),
+                    "{error:#}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn checksum_inputs_are_bounded_regular_files_and_observe_live_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = Path::new("dslot-test-rg-ds-plus.img.xz");
+        let sums = dir.path().join("SHA256SUMS");
+        File::create(&sums)
+            .unwrap()
+            .set_len(MAX_CHECKSUM_BYTES + 1)
+            .unwrap();
+        assert!(
+            checksum_for(name, &sums)
+                .unwrap_err()
+                .to_string()
+                .contains("4 MiB")
+        );
+        std::fs::remove_file(&sums).unwrap();
+        let fifo = std::ffi::CString::new(sums.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: valid disposable filename; no physical target.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(format!("{:#}", checksum_for(name, &sums).unwrap_err()).contains("regular"));
+        std::fs::remove_file(&sums).unwrap();
+        let digest = "a".repeat(64);
+        std::fs::write(
+            &sums,
+            format!("{digest}  {}\n{}", name.display(), " ".repeat(32768)),
+        )
+        .unwrap();
+        struct StopAfterRead(std::cell::Cell<usize>);
+        impl crate::cancel::Check for StopAfterRead {
+            fn check(&self) -> Result<()> {
+                let n = self.0.get();
+                self.0.set(n + 1);
+                if n >= 2 {
+                    Err(crate::cancel::Cancelled.into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        assert!(crate::cancel::is_cancelled(
+            &checksum_for_cancellable(name, &sums, &StopAfterRead(std::cell::Cell::new(0)))
+                .unwrap_err()
+        ));
+        assert_eq!(checksum_for(name, &sums).unwrap(), digest);
+    }
+
+    #[test]
+    fn decoder_rejects_high_workspace_header_before_expansion() {
+        use std::io::Write;
+        let raw = b"small bounded decoder control";
+        let mut encoder = xz2::write::XzEncoder::new(Vec::new(), 1);
+        encoder.write_all(raw).unwrap();
+        let mut compressed = encoder.finish().unwrap();
+        let mut control = Vec::new();
+        decoder(&compressed[..])
+            .unwrap()
+            .read_to_end(&mut control)
+            .unwrap();
+        assert_eq!(control, raw);
+        let header_len = (compressed[12] as usize + 1) * 4;
+        let header = &mut compressed[12..12 + header_len];
+        assert_eq!(&header[1..4], &[0, 0x21, 1]); // One LZMA2 filter, one-byte properties.
+        header[4] = 34; // Advertise 512 MiB dictionary, exceeding the 256 MiB policy.
+        let crc = crc32fast::hash(&header[..header_len - 4]);
+        header[header_len - 4..].copy_from_slice(&crc.to_le_bytes());
+        let error = decoder(&compressed[..])
+            .unwrap()
+            .read(&mut [0; 1])
+            .unwrap_err();
+        assert!(
+            error.to_string().to_lowercase().contains("memory"),
+            "{error}"
+        );
     }
 }

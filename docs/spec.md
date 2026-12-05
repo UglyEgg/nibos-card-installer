@@ -112,6 +112,15 @@ flowchart TD
   expanded length, board/layout metadata and target capacity before writing where feasible;
   if full expanded validation requires a second pass, perform it before opening the target.
   Reject truncated, oversized, wrong-board and unsupported-format input.
+- Local checksum input must be a regular file, limited to 4 MiB and read cooperatively
+  with cancellation. Limit XZ decoder workspace to 256 MiB separately from the 32 GiB
+  expanded-image limit. Unsupported extra GPT entries must be rejected, including slots
+  after the future data partition.
+- Before opening a write target, create an anonymous private compressed-image snapshot
+  and verify its digest against the reviewed asset. Write from that snapshot; never reopen
+  the original image path after mutation starts. Temporary storage must have room for one
+  compressed image (no expanded temporary image). Copy/read/space/checksum failures must
+  occur before target access. Required target checks and written-image readback still apply.
 - Pin the chosen release asset and hash through the operation. A changed upstream release or
   an edited local file must require a new review.
 
@@ -127,8 +136,10 @@ flowchart TD
 - Keep the UI unprivileged. A small privileged backend owns only the reviewed write
   transaction. It accepts an image descriptor, an already selected disk identity, an explicit
   data mode and optional validated provisioning; it must not accept arbitrary shell commands.
-  The preview uses `pkexec`; AppImage trust and Flatpak host-helper authorization still need
-  explicit design and qualification before release.
+  Standard native builds use `pkexec` with the separately installed, root-owned GUI-free
+  helper; only an explicit `dev-self-helper` build may elevate the source executable.
+  Installed-helper and AppImage trust qualification remain open. The Flatpak unprivileged host broker uses named session-bus access and regular-file
+  descriptors; installed authorization and sandbox transport still need qualification.
 - For fresh install, explicitly remove all previously usable nibOS data on the selected card
   before writing the image, then verify first boot will create a new NIBOS-DATA. The technique
   must be proven on disposable images and spare cards; no privacy-grade wipe is promised.

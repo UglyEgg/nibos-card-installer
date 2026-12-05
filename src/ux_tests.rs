@@ -3,6 +3,7 @@ use super::*;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, Model};
+use std::io::Write;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -405,6 +406,82 @@ fn exercise_release_filter() {
     assert_eq!(ui.get_edition_index(), 1);
 }
 
+// Start with unsynchronized alias text, as the real local worker receives it.
+// Exercise the same completion function as local/download callbacks, then the
+// real request builder. No writer or device discovery is registered here.
+fn exercise_verified_local_alias() {
+    use nibos_card_installer::image::PartitionSpan;
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("images");
+    std::fs::create_dir(&real).unwrap();
+    let alias = dir.path().join("images-link");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let name = "dslot-test-rg-ds-plus.img.xz";
+    std::fs::write(
+        real.join(name),
+        b"controller fixture; not inspected image bytes",
+    )
+    .unwrap();
+    let sums = dir.path().join("SHA256SUMS");
+    for input in [
+        real.join(name),
+        alias.join(name),
+        real.join("..").join("images").join(name),
+    ] {
+        let ui = AppWindow::new().unwrap();
+        ui.set_image_path(input.to_string_lossy().into_owned().into());
+        ui.set_sums_path(sums.to_string_lossy().into_owned().into());
+        let target = target::Target {
+            stable_path: dir.path().join("fixture-stable"),
+            device_path: dir.path().join("fixture-target"),
+            major_minor: "0:0".into(),
+            diskseq: 1,
+            size: 16_000_000_000,
+            model: "fixture".into(),
+            serial: "fixture".into(),
+        };
+        let state = Arc::new(Mutex::new(Selection {
+            targets: vec![target::InventoryEntry {
+                device_path: target.device_path.clone(),
+                size: target.size,
+                model: target.model.clone(),
+                serial: target.serial.clone(),
+                target: Some(target),
+                unavailable_reason: String::new(),
+            }],
+            ..Selection::default()
+        }));
+        let checked = CheckedImage {
+            path: input.canonicalize().unwrap(),
+            compressed_sha256: "a".repeat(64),
+            raw_sha256: "b".repeat(64),
+            raw_bytes: 4096,
+            data_start: 8192,
+            system_partitions: [PartitionSpan {
+                start_lba: 1,
+                end_lba: 2,
+            }; 5],
+            edition: Edition::DSlot,
+            version: "test".into(),
+        };
+        accept_verified_image(
+            &ui,
+            &state,
+            checked,
+            sums.clone(),
+            "Verified fixture".into(),
+        );
+        ui.set_target_index(0);
+        assert!(
+            request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Fresh).is_ok()
+        );
+        ui.set_image_path("/changed/dslot-test-rg-ds-plus.img.xz".into());
+        assert!(
+            request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Fresh).is_err()
+        );
+    }
+}
+
 #[test]
 fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -415,6 +492,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
         clock: clock.clone(),
     }))
     .unwrap();
+    exercise_verified_local_alias();
     exercise_release_filter();
     exercise_file_selection();
     let ui = AppWindow::new().unwrap();

@@ -3,8 +3,8 @@
   "renderer": "Slint 1.19.1 software renderer",
   "sources": {
     "ui/app.slint": "575c667ce2e22a463d0e4d875c41efa440095eaf897e16a649e1a4be3066b731",
-    "src/ux_tests.rs": "4acc28fa6b2f0af64513ee6c9043921b80378d6c0425178ac65b7505bd09269b",
-    "Cargo.lock": "fdf7d6ab7196b4c7c9f795301816368ca7b3f3b4fb1a0c9254a85854a5748548",
+    "src/ux_tests.rs": "5ec3efd16a8252e0898ef9e51eebbaa16a508abb3bf51e840e5efc5bfda0daf3",
+    "Cargo.lock": "5fe2203d7349cffa55318b460406d35c333d87e2169f10ece0df8473169a885b",
     "assets/io.github.UglyEgg.NibosCardInstaller.svg": "3ae81e3a05df161fa2e706a07c6fa04a03440f867e5f1f60a709e97be48d141f"
   },
   "images": [

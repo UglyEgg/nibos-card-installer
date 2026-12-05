@@ -1,37 +1,17 @@
 use anyhow::{Context, Result, bail, ensure};
-use nibos_card_installer::image::{CheckedImage, Edition, checksum_for, inspect};
+use nibos_card_installer::helper::{BackupRequest, WriteRequest};
+use nibos_card_installer::image::{CheckedImage, Edition, checksum_for_cancellable, inspect};
 use nibos_card_installer::provision;
-use nibos_card_installer::{backup, cancel, eject, operation, progress, release, target, write};
-use serde::{Deserialize, Serialize};
+use nibos_card_installer::{backend, backup, cancel, operation, progress, release, target, write};
 use slint::{ModelRc, SharedString, VecModel};
-use std::io::{BufReader, Write};
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 slint::include_modules!();
 
 mod file_dialog;
-
-#[derive(Clone, Serialize, Deserialize)]
-struct WriteRequest {
-    image_path: PathBuf,
-    sums_path: PathBuf,
-    compressed_sha256: String,
-    raw_sha256: String,
-    target: target::Target,
-    mode: write::DataMode,
-    #[serde(default)]
-    provision: Option<provision::Settings>,
-    #[serde(default)]
-    large_target_ack: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct BackupRequest {
-    target: target::Target,
-}
 
 #[derive(Default)]
 struct Selection {
@@ -243,7 +223,7 @@ fn inspection_counts(
 }
 
 fn checked_local(image_path: &Path, sums_path: &Path) -> Result<CheckedImage> {
-    let expected = checksum_for(image_path, sums_path)?;
+    let expected = checksum_for_cancellable(image_path, sums_path, &cancel::Token::default())?;
     inspect(image_path, &expected)
 }
 
@@ -275,61 +255,6 @@ fn inspection_activity(
         ),
         Layout => ("Checking RG DS+ partition layout…".to_owned(), 0.0, true),
     }
-}
-
-fn checked_request(request: &str) -> Result<(WriteRequest, CheckedImage, target::Target)> {
-    let request: WriteRequest = serde_json::from_str(request).context("invalid write request")?;
-    ensure!(
-        request.mode == write::DataMode::Fresh,
-        "v1 supports fresh installs only; data-preserving reinstall is not available"
-    );
-    ensure!(
-        request.target.size <= target::LARGE_TARGET_BYTES || request.large_target_ack,
-        "a target larger than 64 GiB requires additional confirmation"
-    );
-    let image = checked_local(&request.image_path, &request.sums_path)?;
-    ensure!(
-        image.compressed_sha256 == request.compressed_sha256,
-        "image checksum changed after review"
-    );
-    ensure!(
-        image.raw_sha256 == request.raw_sha256,
-        "expanded image changed after review"
-    );
-    let actual = target::revalidate(&request.target)?;
-    ensure!(
-        actual.identity_matches(&request.target),
-        "card changed after review"
-    );
-    Ok((request, image, actual))
-}
-
-fn helper(request: &str, cancel: &AtomicBool) -> Result<()> {
-    let (request, image, actual) = checked_request(request)?;
-    let provision_text = request.provision.as_ref().map(|p| p.render()).transpose()?;
-    ensure!(
-        !cancel.load(Ordering::Relaxed),
-        "write cancelled before opening card"
-    );
-    write::write_block(
-        &actual,
-        &image,
-        request.mode,
-        provision_text.as_deref(),
-        cancel,
-        |progress| {
-            let event = serde_json::json!({"phase": progress.phase.as_str(), "done": progress.done, "total": progress.total});
-            if writeln!(std::io::stdout().lock(), "{event}").is_err() {
-                cancel.store(true, Ordering::Relaxed);
-            }
-        },
-    )?;
-    Ok(())
-}
-
-fn backup_helper(request: &str, cancel: &AtomicBool) -> Result<()> {
-    let request: BackupRequest = serde_json::from_str(request).context("invalid backup request")?;
-    write::stream_backup_block_cancellable(&request.target, std::io::stdout().lock(), cancel)
 }
 
 fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
@@ -405,7 +330,36 @@ fn request_from_selection(
     })
 }
 
+fn accept_verified_image(
+    ui: &AppWindow,
+    state: &Arc<Mutex<Selection>>,
+    image: CheckedImage,
+    sums: PathBuf,
+    details: String,
+) {
+    ui.set_image_path(image.path.to_string_lossy().into_owned().into());
+    ui.set_sums_path(sums.to_string_lossy().into_owned().into());
+    ui.set_edition_index(if image.edition == Edition::Plain {
+        1
+    } else {
+        0
+    });
+    let mut guard = state.lock().unwrap();
+    guard.image = Some(image);
+    guard.sums = Some(sums);
+    drop(guard);
+    ui.set_image_details(details.into());
+    ui.set_image_ready(true);
+    ui.set_status("Image verified. Select a card and review the erase action.".into());
+    finish_work_ui(ui);
+}
+
 fn run_ui() -> Result<()> {
+    // SAFETY: geteuid reads the current process credential, without arguments.
+    ensure!(
+        unsafe { libc::geteuid() } != 0,
+        "run the desktop app as your normal user; only the card helper may be elevated"
+    );
     let ui = AppWindow::new()?;
     bind_file_dialogs(&ui);
     slint::set_xdg_app_id("io.github.UglyEgg.NibosCardInstaller")?;
@@ -476,7 +430,7 @@ fn run_ui() -> Result<()> {
             let mut meter = progress::Meter::default();
             let result = (|| {
                 token.check()?;
-                let expected = checksum_for(&image_path, &sums_path)?;
+                let expected = checksum_for_cancellable(&image_path, &sums_path, &token)?;
                 nibos_card_installer::image::inspect_cancellable(
                     &image_path,
                     &expected,
@@ -509,20 +463,9 @@ fn run_ui() -> Result<()> {
                         image.raw_bytes as f64 / 1024_f64.powi(3),
                         image.compressed_sha256
                     );
-                    let image_edition_is_plain = image.edition == Edition::Plain;
-                    let mut guard = state.lock().unwrap();
-                    guard.image = Some(image);
-                    guard.sums = Some(sums_path);
-                    drop(guard);
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
-                            ui.set_edition_index(if image_edition_is_plain { 1 } else { 0 });
-                            ui.set_image_details(details.into());
-                            ui.set_image_ready(true);
-                            ui.set_status(
-                                "Image verified. Select a card and review the erase action.".into(),
-                            );
-                            finish_work_ui(&ui);
+                            accept_verified_image(&ui, &state, image, sums_path, details);
                         }
                     });
                 }
@@ -649,20 +592,9 @@ fn run_ui() -> Result<()> {
                 Ok((image, sums_path)) => {
                     let details = format!("Verified official {} {} for RG DS+ • {:.2} GiB expanded",
                         image.edition.label(), image.version, image.raw_bytes as f64 / 1024_f64.powi(3));
-                    let image_path = image.path.display().to_string();
-                    let sums_string = sums_path.display().to_string();
-                    let mut guard = state.lock().unwrap();
-                    guard.image = Some(image);
-                    guard.sums = Some(sums_path);
-                    drop(guard);
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
-                            ui.set_image_path(image_path.into());
-                            ui.set_sums_path(sums_string.into());
-                            ui.set_image_details(details.into());
-                            ui.set_image_ready(true);
-                            ui.set_status("Image verified. Select a card and review the erase action.".into());
-                            finish_work_ui(&ui);
+                            accept_verified_image(&ui, &state, image, sums_path, details);
                         }
                     });
                 }
@@ -709,7 +641,7 @@ fn run_ui() -> Result<()> {
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
         let state = state.clone();
-        std::thread::spawn(move || match target::inventory() {
+        std::thread::spawn(move || match backend::inventory() {
             Ok(targets) => {
                 let labels: Vec<SharedString> =
                     targets.iter().map(|t| t.display().into()).collect();
@@ -760,7 +692,7 @@ fn run_ui() -> Result<()> {
                 let mut last_phase=String::new();
                 let mut reported=std::time::Instant::now();
                 let staged=operation::run_backup(
-                    Command::new("pkexec").arg(std::env::current_exe()?).arg("--backup-helper-stdin"),
+                    &mut backend::command(backend::Operation::Backup)?,
                     &serde_json::to_string(&BackupRequest{target:target.clone()})?,&token,
                     |source|backup::stage_cancellable(source,target.size,&output,&token,|event| {
                         let (phase,done,total)=match event {
@@ -826,7 +758,7 @@ fn run_ui() -> Result<()> {
         );
         let weak = weak.clone();
         std::thread::spawn(move || {
-            let result = eject::eject(&target);
+            let result = backend::eject(&target);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     finish_eject(&ui, result);
@@ -888,13 +820,10 @@ fn run_ui() -> Result<()> {
         let state = state.clone();
         std::thread::spawn(move || {
             let result = (|| {
-                let executable = std::env::current_exe()?;
                 let request_json = serde_json::to_string(&request)?;
                 let mut meter = progress::Meter::default();
                 operation::run_writer(
-                    Command::new("pkexec")
-                        .arg(executable)
-                        .arg("--write-helper-stdin"),
+                    &mut backend::command(backend::Operation::Write)?,
                     &request_json,
                     cancel,
                     |event| {
@@ -949,32 +878,38 @@ fn main() -> Result<()> {
     let _program = args.next();
     match args.next().as_deref() {
         None => run_ui(),
+        Some("--build-info") => {
+            ensure!(args.next().is_none(), "unexpected build-info arguments");
+            println!(
+                "{}",
+                serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"), "protocol": nibos_card_installer::helper::PROTOCOL_VERSION,
+                    "dev_self_helper": cfg!(feature = "dev-self-helper"), "debug": cfg!(debug_assertions),
+                    "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+                })
+            );
+            Ok(())
+        }
+        Some("--broker-write-stdin") => {
+            ensure!(args.next().is_none(), "unexpected broker arguments");
+            nibos_card_installer::broker::client(true)
+        }
+        Some("--broker-backup-stdin") => {
+            ensure!(args.next().is_none(), "unexpected broker arguments");
+            nibos_card_installer::broker::client(false)
+        }
         Some("--write-helper-stdin") => {
             ensure!(args.next().is_none(), "unexpected writer arguments");
-            let mut input = BufReader::new(std::io::stdin());
-            let (request, controlled) = operation::read_request(&mut input)?;
-            let cancel = Arc::new(AtomicBool::new(false));
-            if controlled {
-                let flag = cancel.clone();
-                std::thread::spawn(move || operation::watch_controller(input, &flag));
-            }
-            helper(&request, &cancel)
+            nibos_card_installer::helper::run_stdin(true)
         }
         Some("--backup-helper-stdin") => {
             ensure!(args.next().is_none(), "unexpected backup arguments");
-            let mut input = BufReader::new(std::io::stdin());
-            let (request, controlled) = operation::read_request(&mut input)?;
-            let flag = Arc::new(AtomicBool::new(false));
-            if controlled {
-                let other = flag.clone();
-                std::thread::spawn(move || operation::watch_controller(input, &other));
-            }
-            backup_helper(&request, &flag)
+            nibos_card_installer::helper::run_stdin(false)
         }
         Some("--backup-helper") => {
             let request = args.next().context("missing backup request")?;
             ensure!(args.next().is_none(), "unexpected backup arguments");
-            backup_helper(&request, &AtomicBool::new(false))
+            nibos_card_installer::helper::backup_request(&request, &AtomicBool::new(false))
         }
         Some("--inspect") => {
             let image = PathBuf::from(args.next().context("missing image path")?);
@@ -992,13 +927,16 @@ fn main() -> Result<()> {
         }
         Some("--list-devices") => {
             ensure!(args.next().is_none(), "unexpected inventory arguments");
-            for entry in target::inventory()? {
+            for entry in backend::inventory()? {
                 println!("{}", entry.display());
             }
             Ok(())
         }
         Some("--list-cards") => {
-            for card in target::discover()? {
+            for card in backend::inventory()?
+                .into_iter()
+                .filter_map(|entry| entry.target)
+            {
                 println!("{}", card.display());
             }
             Ok(())

@@ -90,3 +90,52 @@ cache retention, staging cleanup, publication races, helper failures, bounded di
 draining, cleanup witnesses and exact-child reaping. The CLI also successfully inspected
 the cached official DSlot beta 3 image (7,265,583,104 expanded bytes) after this refactor.
 These file/process checks do not qualify real polkit cancellation or physical-card removal.
+
+A later [manual backup/polkit check](hardware-evidence.md#read-only-backup-through-polkit)
+covered authorization refusal, cancellation during authorized streaming, and completion
+on one real card. Filesystem/process checks confirmed cancellation cleanup; an independent
+archive pass matched compressed/raw hashes and all 63,864,569,856 expanded bytes. This
+evidence does not qualify physical restore, blocked kernel I/O or the wider package matrix.
+
+## Image input and preflight boundaries
+
+Local `SHA256SUMS` is opened nonblocking, checked as a regular file on its opened
+handle, bounded to 4 MiB during reading, and checked for cancellation between chunks.
+Image inspection and writing use a 256 MiB XZ decoder-workspace limit; this is separate
+from the 32 GiB expanded-image limit. All GPT slots after the five supported system
+partitions must be unused.
+
+The helper reports `checking compressed image`, `checking expanded image`, and
+`checking image layout` before target revalidation. These stages use the controller's
+live cancellation state. `staging image` makes an anonymous private compressed copy and
+verifies its reviewed digest before the target is opened. It needs temporary space for
+one compressed image and keeps cancellation active between reads. Source path replacement
+or in-place changes cannot alter the private byte source used for the write. A copy,
+space, source-open or checksum failure leaves the target unopened.
+
+A local verification completion reconciles the canonical image path with the displayed
+selection before enabling review. Same-name directory aliases are accepted; a filename
+alias declaring a different release identity is rejected. A genuine selection edit still
+invalidates verification. Permanent nonregular cache-path conflicts fail before transfer;
+read/I/O failures retain the cache error instead of triggering an ineffective redownload.
+Cancellation/write errors retain an additional failed cleanup-sync error when present;
+the card remains explicitly incomplete.
+
+The new regressions use disposable regular files, controlled subprocesses and the real
+local-image/helper entry points. They do not establish native polkit, physical-card
+removal, filesystem power-loss durability or AppImage/Flatpak qualification.
+
+## Native package helper
+
+Standard native builds now select an administrator-owned standalone helper at a fixed path,
+using the same stdin/control/progress contracts. Only explicit development builds with
+`dev-self-helper` select the GUI executable for elevation. GUI startup refuses root. See
+[the package workbench](linux-packaging.md) for setup and current qualification limits.
+Flatpak builds use the unprivileged named host broker and four one-way channels. The broker
+requests native helper authorization; the sandbox does not execute host commands. Installed-host
+qualification is pending. Helper/proxy child launches isolate all non-stdio descriptors on exec
+(Linux 5.11+); an explicit inherited-FD control covers that boundary.
+Native helper output uses nonblocking, cancellation-aware writes so a stalled progress or
+backup-stream consumer cannot hide cancellation behind a full pipe. The regression fills a
+socket, cancels without draining it, and checks both completion and restored descriptor flags.
+This does not impose a deadline on blocked storage/kernel I/O or authorization dialogs.

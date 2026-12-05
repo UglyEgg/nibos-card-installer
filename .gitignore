@@ -6,3 +6,4 @@
 *.part
 *.log
 __pycache__/
+/.flatpak-builder/

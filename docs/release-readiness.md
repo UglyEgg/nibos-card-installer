@@ -3,6 +3,7 @@
 Status: development preview. Version `0.1.0` in Cargo metadata is not a released binary.
 Public source availability does not establish release qualification.
 [AppImage and Flatpak are the only Linux release formats](decisions/0002-linux-distribution.md).
+Local [packaging prototypes, the native helper split and the Flatpak host broker](linux-packaging.md) are implemented. Local AppImage and Flatpak builds have passed CLI smoke checks; installed-host authorization, desktop integration and the package/hardware matrix remain open.
 The [screenshot tour](screenshots/README.md) illustrates the current UI with synthetic data.
 
 ## Supported v1 contract
@@ -13,18 +14,34 @@ confirmation; full written-image readback; optional Wi-Fi and SSH-public-key pro
 Back up games, saves and settings before writing. No data-preserving reinstall, OTA updater,
 game transfer, macOS or Windows support is promised for v1.
 
+## Source review corrections
+
+The December 4 source review corrections initially passed 80 Rust tests and 3 Python tool tests. The subsequent packaging and broker work passes 91 Rust tests and 8 Python tool tests.
+The writer binds a private checksum-verified compressed snapshot before opening the target;
+image validation rejects extra GPT partitions and limits decoder workspace. Local input,
+helper preflight cancellation, canonical-path review, cache conflicts and cleanup diagnostics
+have focused regressions. These source/file/process results do not qualify installed packages
+or replace the hardware and desktop matrix below.
+
+Local AppImage startup and Flatpak build/export/bundle-integrity checks pass. One explicitly
+approved Fedora KDE setup also passes installed-file trust checks, unprivileged broker activation,
+root helper authorization, synthetic-image rejection before target access, and explicit
+authorization cancellation with temporary-copy cleanup. The Flatpak client ran in the uninstalled
+build sandbox with a read-only fixture-directory override. Installed-app/portal behavior,
+desktop/portability coverage and package-level physical-card operations remain unqualified.
+
 ## Remaining release gates
 
 | Area | Required before recommending the first binary release |
 |---|---|
 | Build and distribution | Clean-clone locked build and tests in Linux CI; inspect dependency licences; document the supported distro/runtime baseline; produce AppImage and Flatpak with installation/removal instructions, checksums and format-specific validation. No .deb, .rpm or other Linux packages are planned. |
-| Privilege boundary | Review the installed executable trust model, request limits, descriptor/identity revalidation and helper lifetime; prove malformed requests cannot redirect or broaden a write. Qualify AppImage helper trust and Flatpak-to-host authorization/device access separately; neither is solved by the development launcher. |
-| Cancellation and close | Cooperative writer control, helper-disconnection detection, completion acknowledgement, concurrent bounded stderr draining and a busy-window close guard are implemented. File/process regressions pass. Still qualify the real GUI/polkit flow, authorization cancellation, UI termination and blocked/unplugged-device behavior. Downloads, local verification and backups now have cooperative cancellation, quiet-pipe polling, cleanup waits and publication boundaries. Owner-reported write-cancel and download/verification gate smoke checks passed; backup/polkit cancellation, authorization races and the wider desktop matrix still need qualification. |
-| Download lifecycle | Current-release default, explicit published-image selection, transfer byte progress and separate verification states are implemented. Transfer size/time bounds and failure/cache regressions pass. Checksums have a 4 MiB body bound and cancellation coverage. Still qualify production transport, release-metadata body limits, cache concurrency and real desktop cancellation. |
+| Privilege boundary | Review the installed executable trust model, request limits, descriptor/identity revalidation and helper lifetime; prove malformed requests cannot redirect or broaden a write. Qualify AppImage helper trust and Flatpak-to-host authorization/device access separately; the GUI-free native helper, fixed root-owned path validation, non-retained polkit template and unprivileged session-bus broker are implemented, but their installed-host behavior is not yet qualified. Real private-bus fixtures cover descriptor transfer, cancellation, caller loss and input rejection. |
+| Cancellation and close | Cooperative writer control, helper-disconnection detection, completion acknowledgement, concurrent bounded stderr draining and a busy-window close guard are implemented. File/process regressions pass. Still qualify the real GUI/polkit flow, authorization cancellation, UI termination and blocked/unplugged-device behavior. Downloads, local verification and backups now have cooperative cancellation, quiet-pipe polling, cleanup waits and publication boundaries. Owner-reported write-cancel and download/verification gate smoke checks passed; one manual backup/polkit refusal, stream-cancel and completion run also passed. Authorization races and the wider desktop matrix still need qualification. |
+| Download lifecycle | Current-release default, explicit published-image selection, transfer byte progress and separate verification states are implemented. Transfer size/time bounds and failure/cache regressions pass. Remote and local checksums have a 4 MiB bound and cancellation coverage; permanent cache-path conflicts fail before transfer. Still qualify production transport, release-metadata body limits, cache concurrency and real desktop cancellation. |
 | Card lifecycle | Reject changed, busy and unexpected targets; test unplug/reinsert and insufficient capacity; qualify the explicit UDisks2 eject action and desktop-eject fallback, including unavailable services, shared readers, mounted cards and authorization failure. No automatic device selection. |
 | Fresh installation | Retain regular-file failure tests; test real fresh writes through the complete GUI for both editions, including an existing nibOS card with stale data. Confirm first boot creates fresh data and the requested frontend starts. |
 | Provisioning | Qualify Wi-Fi and SSH end to end on the matched image; no secrets in diagnostics; verify failure/retry guidance. The owner reports one successful full GUI write, boot and Wi-Fi provision; historical SSH evidence is separate. The complete edition/package matrix remains open. |
-| Backup and recovery | Either qualify the exposed backup/archive/manifest/recovery path on disposable media, including helper failures, or remove the backup feature from the release UI and document an external backup route. |
+| Backup and recovery | One real GUI/polkit run passed authorization-refusal cleanup, authorized stream-cancel cleanup, and full backup with independent archive/hash/length verification. Still qualify physical restore/recovery, unplug/power-loss behavior and the package/reader matrix before claiming recoverability. |
 | User flow | Five-stage guided flow, approved icon, guarded review and explicit success/failure views are implemented. The screenshot gallery covers main screens and failure/progress states with example data. Software-rendered fixtures and gate checks pass. Still qualify keyboard/screen-reader behavior, actual native interaction, file pickers and representative new-user comprehension. |
 | Release evidence | Record exact source/artifact identities, distro, reader/card, commands and outcomes. Separate automated checks, file fixtures and physical-card observations. No unexplained failed safety test may be presented as passing. |
 

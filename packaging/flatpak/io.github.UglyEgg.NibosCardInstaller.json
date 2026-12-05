@@ -1,0 +1,66 @@
+{
+  "app-id": "io.github.UglyEgg.NibosCardInstaller",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "nibos-card-installer",
+  "finish-args": [
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--share=ipc",
+    "--device=dri",
+    "--share=network",
+    "--talk-name=io.github.UglyEgg.NibosCardHost1"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/nibos-card-installer/cargo-home",
+      "CARGO_BUILD_JOBS": "1"
+    }
+  },
+  "modules": [
+    {
+      "name": "curl",
+      "buildsystem": "autotools",
+      "config-opts": [
+        "--with-openssl",
+        "--with-ca-path=/etc/ssl/certs",
+        "--disable-static",
+        "--disable-ldap",
+        "--disable-ldaps",
+        "--without-libpsl",
+        "--without-libidn2",
+        "--without-libssh2",
+        "--without-librtmp"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://curl.se/download/curl-8.23.0.tar.xz",
+          "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
+        }
+      ]
+    },
+    {
+      "name": "nibos-card-installer",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --locked --offline --no-default-features --bin nibos-card-installer",
+        "install -Dm755 target/release/nibos-card-installer /app/bin/nibos-card-installer",
+        "install -Dm644 packaging/io.github.UglyEgg.NibosCardInstaller.desktop /app/share/applications/io.github.UglyEgg.NibosCardInstaller.desktop",
+        "install -Dm644 assets/io.github.UglyEgg.NibosCardInstaller.svg /app/share/icons/hicolor/scalable/apps/io.github.UglyEgg.NibosCardInstaller.svg",
+        "install -Dm644 packaging/io.github.UglyEgg.NibosCardInstaller.metainfo.xml /app/share/metainfo/io.github.UglyEgg.NibosCardInstaller.metainfo.xml"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "source"
+        }
+      ]
+    }
+  ]
+}

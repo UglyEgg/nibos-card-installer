@@ -1,7 +1,10 @@
+pub mod backend;
 pub mod backup;
+pub mod broker;
 pub mod cancel;
 pub mod compat;
 pub mod eject;
+pub mod helper;
 pub mod image;
 pub mod operation;
 pub mod progress;

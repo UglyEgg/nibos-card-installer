@@ -52,7 +52,7 @@ authentication agent. Native file dialogs use the desktop’s XDG portal backend
 as the Linux fallback; direct path entry also remains available. Run as your normal user; only the narrow card helper requests administrator authorization.
 
 ```sh
-cargo run --locked
+cargo run --locked --features dev-self-helper
 ```
 
 1. Choose your experience (DSlot is recommended). On Image, **Use current official release**
@@ -147,6 +147,7 @@ provisioning; those results do not qualify every current UI path or a distributa
 - [Linux distribution: AppImage and Flatpak](docs/decisions/0002-linux-distribution.md)
 - [Linux desktop identity and launcher](docs/linux-desktop.md)
 - [Screenshot gallery and regeneration](docs/screenshots/README.md)
+- [Linux package workbench](docs/linux-packaging.md)
 - [Writer lifecycle and cancellation](docs/operation-lifecycle.md)
 - [Backup format and failure behavior](docs/backup-format.md)
 - [Guided user flow](docs/ux-flow.md)
@@ -161,6 +162,11 @@ This community app remains independently maintained. Report installer defects he
 OS or frontend defects in the appropriate upstream repository, with reproducible evidence.
 
 This project is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
+
+Image preparation needs temporary free space for one compressed image. Before opening
+any write target, the writer makes a private, checksum-verified snapshot so changes to
+the original download or local file cannot redirect the write. No expanded temporary
+image is required.
 
 ## Use of AI
 

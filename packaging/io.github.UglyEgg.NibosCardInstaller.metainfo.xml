@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.UglyEgg.NibosCardInstaller</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>nibOS Card Installer</name>
+  <summary>Prepare RG DS+ firmware cards with guided image verification</summary>
+  <description>
+    <p>A community-maintained installer for fresh nibOS and DSlot firmware cards.
+    Choose an official release or local image, verify it, review the destination,
+    and request a separately authorized card operation. Back up games, saves and
+    settings before writing. This is independent of the nibOS project.</p>
+    <p>The Flatpak prototype uses a separate unprivileged host broker and authorized
+    native helper for card access. Installed-host and hardware qualification are
+    still in development. This preview is not a qualified binary release.</p>
+  </description>
+  <launchable type="desktop-id">io.github.UglyEgg.NibosCardInstaller.desktop</launchable>
+  <url type="homepage">https://github.com/UglyEgg/nibos-card-installer</url>
+  <url type="bugtracker">https://github.com/UglyEgg/nibos-card-installer/issues</url>
+  <provides><binary>nibos-card-installer</binary></provides>
+  <content_rating type="oars-1.1"/>
+</component>

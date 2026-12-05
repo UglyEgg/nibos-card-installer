@@ -280,8 +280,8 @@ mod tests {
         encoder.write_all(&raw).unwrap();
         encoder.finish().unwrap();
         CheckedImage {
-            path,
-            compressed_sha256: String::new(),
+            path: path.clone(),
+            compressed_sha256: format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap())),
             raw_sha256: format!("{:x}", Sha256::digest(&raw)),
             raw_bytes: raw.len() as u64,
             data_start: DATA_START,

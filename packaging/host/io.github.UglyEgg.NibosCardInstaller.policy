@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD polkit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>nibOS Card Installer community project</vendor>
+  <vendor_url>https://github.com/UglyEgg/nibos-card-installer</vendor_url>
+  <icon_name>io.github.UglyEgg.NibosCardInstaller</icon_name>
+  <action id="io.github.UglyEgg.NibosCardInstaller.card-access">
+    <description>Access the explicitly selected firmware card</description>
+    <message>Administrator authorization is required for the selected card operation.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/nibos-card-helper</annotate>
+  </action>
+</policyconfig>

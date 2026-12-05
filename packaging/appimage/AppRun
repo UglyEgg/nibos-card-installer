@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Libraries are for the normal-user GUI only. pkexec clears this environment;
+# its helper is an independently installed native executable at a fixed path.
+export PATH="$APPDIR/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$APPDIR/usr/bin/nibos-card-installer" "$@"

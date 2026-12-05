@@ -54,3 +54,31 @@ there was no independent measurement of the cancelled writer’s flush or final 
 The interrupted card may be incomplete. Backup cancellation through real polkit, authorization
 races, device removal and the installed-package matrix remain unqualified. These observations
 do not imply that every cancellation phase or reader has been tested on hardware.
+
+## Read-only backup through polkit
+
+For product `51484174f21c09e773d3ce95c5748066bc439914` (prepared executable SHA-256
+`a04717f5bee2462c2cb1f159af1cbae901ae11f4324757f6ca94777e524cb620`), the owner
+exercised the native backup flow on one 59.5 GiB card through an MXT USB reader:
+
+- Refusing/cancelling polkit authorization returned to a usable UI. Independent checks
+  found no archive, manifest, staging file or matching helper/pkexec process left behind.
+- Authorizing backup and cancelling after streaming began reported cleanup complete.
+  Independent checks again found no archive, manifest, staging file or matching helper.
+- Letting backup finish published the archive and manifest, and the UI marked it verified.
+  A separate Python `lzma`/`hashlib` pass checked the compressed SHA-256, decompressed the
+  entire stream, and matched its raw SHA-256 and exact **63,864,569,856-byte** length to
+  the manifest. The compressed archive was **384,647,560 bytes**. This check took about
+  107 seconds without extracting an image or rereading the physical card.
+
+The owner stopped watching after roughly 45 minutes. Filesystem timestamps suggest about
+2,969 seconds for capture/compression and 71 seconds afterward through publication, or
+about 50 minutes 40 seconds total. These are approximate boundaries rather than an
+instrumented profile; they do not isolate reader throughput from compression cost.
+The established whole-card `.img.xz` and JSON manifest format remains unchanged.
+
+This qualifies these bounded observations for one development build/card/reader. The
+backup has not been physically restored or boot-tested, and power loss, unplugging,
+authorization races and packaged builds remain outside this result. The 6 TB data disk
+was not used. A wording issue remains: authorization refusal is followed by a misleading
+“card ended” stream-EOF clause, which should not imply a damaged or short card.
