@@ -884,6 +884,26 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Some("--native-inventory") => {
+            ensure!(
+                args.next().is_none(),
+                "unexpected native inventory arguments"
+            );
+            let report =
+                nibos_card_installer::platform::inventory::collect(&cancel::Token::default())?;
+            println!("{}", report.snapshot_json()?);
+            Ok(())
+        }
+        Some("--inspect-native-inventory") => {
+            let path = PathBuf::from(args.next().context("missing inventory snapshot path")?);
+            ensure!(
+                args.next().is_none(),
+                "unexpected inventory snapshot arguments"
+            );
+            let report = nibos_card_installer::platform::inventory::inspect_file(&path)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
         Some("--broker-write-stdin") => {
             ensure!(args.next().is_none(), "unexpected broker arguments");
             nibos_card_installer::broker::client(true)

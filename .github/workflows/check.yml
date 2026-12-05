@@ -50,7 +50,7 @@ jobs:
         with:
           toolchain: 1.96.0
       - name: Compile desktop and host-component entry points
-        run: cargo check --locked --bins
+        run: cargo test --locked --all-targets --no-run
       - name: Portable file, format, cancellation and disabled-backend tests
         run: cargo test --locked --all-targets
       - name: Read-only frontend identity

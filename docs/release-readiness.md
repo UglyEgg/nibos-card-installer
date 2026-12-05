@@ -34,6 +34,9 @@ The subsequent [portability foundation](platform-portability.md) passes 96 Rust 
 Python tests on Linux, including a small-stack image/write regression. Its macOS/Windows hosted
 build gates now run on its branch (see the linked Actions results); card support remains
 disabled on those platforms.
+Foundation commit `5acc5a3` passed all four hosted jobs. The separate
+[native inventory stage](native-inventory.md) adds metadata-only diagnostics and
+synthetic replay checks; live collector behavior and native card operations are unqualified.
 Existing local package artifacts and installed components retain their earlier source identity.
 
 ## Remaining release gates

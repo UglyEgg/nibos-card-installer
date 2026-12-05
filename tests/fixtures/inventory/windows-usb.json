@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "devices": [
+    {
+      "platform": "windows",
+      "number": 42,
+      "interface_path": "\\\\?\\fixture#reader#disk-interface",
+      "unique_id": "fixture-media-42",
+      "serial": "fixture-reader-serial",
+      "size": 63864569856,
+      "bus_type": 7,
+      "is_boot": false,
+      "is_system": false,
+      "boot_from_disk": false,
+      "is_clustered": false,
+      "is_offline": false,
+      "is_read_only": false
+    }
+  ]
+}

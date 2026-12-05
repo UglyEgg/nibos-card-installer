@@ -1,10 +1,15 @@
 # macOS and Windows portability
 
-Status: foundation in progress; Linux remains the only implemented physical-card backend.
+Status: foundation passes the native build/software gates; Linux remains the only implemented physical-card backend.
 No macOS or Windows binary or card-support claim is made. The owner has neither native
 machine; native hosted-runner checks now run on the `portability-foundation` branch.
 [Actions results](https://github.com/UglyEgg/nibos-card-installer/actions/workflows/check.yml?query=branch%3Aportability-foundation)
 are the source of truth for each exact commit.
+
+Foundation commit `5acc5a3` passed Linux, Apple silicon macOS, Intel macOS and Windows
+x64 in [run 47562579656](https://github.com/UglyEgg/nibos-card-installer/actions/runs/47562579656).
+The next [read-only native inventory stage](native-inventory.md) is isolated on
+`native-inventory`; it does not enable physical card operations or change GUI selection.
 
 ## Shared application and OS boundaries
 
@@ -34,7 +39,7 @@ the native cache location. These Windows primitives are compiled and exercised b
 compilation alone does not check their target-specific code. Pipe polling assumes a single consumer
 owns the stream. It is not a generic deadline for arbitrary storage/kernel I/O.
 
-The unavailable backend returns explicit errors before discovery, authorization, input reads,
+The GUI's unavailable backend returns explicit errors before discovery, authorization, input reads,
 physical writes, backup or ejection. It never constructs an elevated command. Software previews
 may inspect images; they must not look like functioning macOS/Windows card writers.
 

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "devices": [
+    {
+      "platform": "macos",
+      "bsd_name": "disk42",
+      "registry_entry_id": 42001,
+      "size": 63864569856,
+      "removable": true,
+      "writable": true,
+      "open": false
+    }
+  ]
+}

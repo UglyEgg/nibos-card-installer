@@ -12,6 +12,7 @@ pub mod eject;
 #[path = "linux/target.rs"]
 pub mod target_backend;
 
+pub mod inventory;
 pub mod unavailable;
 #[cfg(not(target_os = "linux"))]
 pub use unavailable::{backend, block, eject, target_backend};
