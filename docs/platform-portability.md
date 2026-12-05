@@ -90,7 +90,10 @@ A passing job establishes only its recorded software checks for its exact source
 The first native run exposed fixture assumptions about fixed UI coordinates and interpreter
 startup time. UI interactions now locate named controls and click their actual geometry.
 The quiet-pipe fixture observes child startup separately before timing pipe readiness and
-cancellation; startup failure and cancellation failure have distinct diagnostics.
+cancellation; startup failure and cancellation failure have distinct diagnostics. CI pins the
+fixture interpreter to setup-python's actual executable instead of relying on subprocess
+command search. The startup marker is independent of stdout so it cannot wait on the reader
+being tested.
 
 These jobs must never touch host disks or physical devices. GitHub documents the native runner
 architectures [here](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).

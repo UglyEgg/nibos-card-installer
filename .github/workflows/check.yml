@@ -41,6 +41,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Pin the fixture interpreter selected by setup-python
+        run: python -c "import os,sys; open(os.environ['GITHUB_ENV'],'a',encoding='utf-8').write('NIBOS_TEST_PYTHON='+sys.executable+'\n')"
       - name: macOS build libraries
         if: runner.os == 'macOS'
         run: brew install pkg-config xz

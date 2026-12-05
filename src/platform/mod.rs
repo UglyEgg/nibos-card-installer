@@ -71,13 +71,17 @@ mod tests {
         // runner, interpreter startup is not evidence about read cancellation.
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("ready");
-        let python = if cfg!(windows) { "python" } else { "python3" };
-        let mut child = Command::new(python)
+        let python = std::env::var_os("NIBOS_TEST_PYTHON")
+            .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
+        let diagnostics_path = dir.path().join("child-stderr");
+        let diagnostics = std::fs::File::create(&diagnostics_path).unwrap();
+        let mut child = Command::new(&python)
             .args([
                 "-I", "-S", "-u", "-c",
-                "import sys; sys.stdout.write('ready'); sys.stdout.flush(); open(sys.argv[1], 'wb').close(); sys.stdin.buffer.read(1)",
+                "import sys; open(sys.argv[1], 'wb').close(); sys.stdout.write('ready'); sys.stdout.flush(); sys.stdin.buffer.read(1)",
             ])
             .arg(&marker)
+            .stderr(diagnostics)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -92,7 +96,10 @@ mod tests {
         if !marker.exists() {
             let _ = child.kill();
             let status = child.wait().unwrap();
-            panic!("fixture did not flush readiness marker; child status: {status}");
+            panic!(
+                "fixture did not start: interpreter={python:?}, child={status}, stderr={}",
+                std::fs::read_to_string(&diagnostics_path).unwrap_or_default()
+            );
         }
         let pipe = child.stdout.take().unwrap();
         let token = crate::cancel::Token::default();
@@ -124,12 +131,15 @@ mod tests {
             None
         };
         // Kill/reap before asserting, including when the pipe oracle fails.
+        let exited_before_cleanup = child.try_wait().unwrap();
         let _ = child.kill();
         child.wait().unwrap();
         worker.join().unwrap();
-        ready
-            .expect("flushed pipe did not become readable")
-            .expect("read readiness bytes");
+        assert!(
+            matches!(&ready, Ok(Ok(()))),
+            "child pipe readiness={ready:?}, interpreter={python:?}, exited before cleanup={exited_before_cleanup:?}, stderr={}",
+            std::fs::read_to_string(&diagnostics_path).unwrap_or_default()
+        );
         let error = anyhow::Error::new(
             result
                 .unwrap()
