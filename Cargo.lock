@@ -2691,6 +2691,7 @@ dependencies = [
  "anyhow",
  "crc32fast",
  "fatfs",
+ "i-slint-backend-testing",
  "libc",
  "rfd",
  "serde",

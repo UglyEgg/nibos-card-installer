@@ -176,10 +176,10 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rule {}
-                    Disclosure { label: "What’s included?"; expanded <=> root.show-included; }
+                    included-disclosure := Disclosure { label: "What’s included?"; expanded <=> root.show-included; }
                     if root.show-included : Note { text: root.edition-index == 0 ? "nibOS runs the handheld; DSlot provides the game frontend. Both editions support development. You do not need a special developer image to contribute." : "Plain nibOS boots to a shell. You supply your own frontend and setup. For a ready-to-play frontend, choose nibOS + DSlot."; }
                     Rule {}
-                    Disclosure { label: "Explore the other edition"; expanded <=> root.show-editions; }
+                    edition-disclosure := Disclosure { label: "Explore the other edition"; expanded <=> root.show-editions; }
                     if root.show-editions : VerticalBox { padding: 0px; spacing: 10px;
                         Body { text: root.edition-index == 0 ? "Plain nibOS" : "nibOS + DSlot"; font-weight: 600; }
                         Note { text: root.edition-index == 0 ? "Advanced: boots to a shell for your own frontend." : "Recommended for playing games and contributing; includes the game frontend."; }
@@ -282,11 +282,11 @@ export component AppWindow inherits Window {
                         }
                     }
                     Body { text: "Everything on this card will be replaced, including games, saves and settings. This is not a secure wipe."; color: GuideColors.warning; }
-                    CheckBox { text: "I’ve backed up what I need, or accept losing this card’s contents."; checked <=> root.review-ack; enabled: !root.busy; }
+                    review-ack-control := CheckBox { text: "I’ve backed up what I need, or accept losing this card’s contents."; checked <=> root.review-ack; enabled: !root.busy; }
                     if root.target-large : Body { text: "This drive is larger than 64 GiB. Check its identity and capacity again."; color: GuideColors.warning; }
                     if root.target-large : CheckBox { text: "I confirm this large drive is the intended destination."; checked <=> root.large-target-ack; enabled: !root.busy; }
                     Body { text: "Type ERASE to confirm this card"; }
-                    LineEdit { text <=> root.confirmation; enabled: !root.busy; }
+                    confirmation-input := LineEdit { text <=> root.confirmation; enabled: !root.busy; accessible-label: "Erase confirmation"; }
                     Disclosure { label: "Image and device details"; expanded <=> root.show-review-details; }
                     if root.show-review-details : Note { text: "Image: " + root.image-path + "\n" + root.target-details; }
                     Note { text: "Administrator approval comes next, for the card operation."; }
@@ -313,20 +313,20 @@ export component AppWindow inherits Window {
             if root.work-active && root.step == 2 : ProgressIndicator { progress: root.progress-value; indeterminate: root.download-indeterminate; }
             if root.busy && root.step != 1 && root.operation-details != "" : Note { text: root.operation-details; }
             if root.work-active || (root.step == 4 && root.busy && !root.ejecting) : Note { text: "Elapsed: " + root.elapsed-minutes + " min " + root.elapsed-remainder + " sec"; }
-            if root.work-active : Button { text: root.work-stopping ? "Stopping…" : "Cancel operation"; enabled: root.work-cancel-available; clicked => { root.cancel-work(); } }
+            if root.work-active : cancel-operation-button := Button { text: root.work-stopping ? "Stopping…" : "Cancel operation"; enabled: root.work-cancel-available; clicked => { root.cancel-work(); } }
             if root.status != "Ready" && (root.operation-details == "" || !root.busy || root.work-stopping || (root.step == 4 && !root.cancel-available)) : Note { text: root.status; }
             HorizontalBox { padding: 0px; spacing: 12px;
-                if root.step < 4 : Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
+                if root.step < 4 : back-button := Button { text: "Back"; enabled: !root.busy && root.step > 0; clicked => { root.step -= 1; root.confirmation = ""; } }
                 Rectangle { horizontal-stretch: 1; }
-                if root.step < 3 : Button {
+                if root.step < 3 : continue-button := Button {
                     text: root.step == 0 ? "Continue with " + (root.edition-index == 0 ? "DSlot" : "plain nibOS") : root.step == 1 ? "Choose a card" : "Review installation";
                     min-height: 40px;
                     enabled: !root.busy && (root.step != 1 || root.image-ready) && (root.step != 2 || (root.target-index >= 0 && root.target-index < root.targets.length && root.target-eligible));
                     clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } }
                 }
-                if root.step == 3 : Button { text: "Erase and install"; min-height: 40px; enabled: root.can-write; clicked => { root.write-card(); } }
-                if root.step == 4 && root.write-succeeded : Button { text: root.ejected ? "Card ejected" : root.ejecting ? "Ejecting…" : root.eject-status != "" ? "Retry eject" : "Eject card"; min-height: 40px; enabled: root.can-eject; clicked => { root.eject-card(); } }
-                if root.step == 4 && !root.busy : Button { text: root.write-succeeded ? "Prepare another card" : "Choose card and retry"; min-height: 40px; clicked => { root.step = 2; root.target-index = -1; root.confirmation = ""; root.review-ack = false; root.refresh-targets(); } }
+                if root.step == 3 : write-button := Button { text: "Erase and install"; min-height: 40px; enabled: root.can-write; clicked => { root.write-card(); } }
+                if root.step == 4 && root.write-succeeded : eject-button := Button { text: root.ejected ? "Card ejected" : root.ejecting ? "Ejecting…" : root.eject-status != "" ? "Retry eject" : "Eject card"; min-height: 40px; enabled: root.can-eject; clicked => { root.eject-card(); } }
+                if root.step == 4 && !root.busy : retry-button := Button { text: root.write-succeeded ? "Prepare another card" : "Choose card and retry"; min-height: 40px; clicked => { root.step = 2; root.target-index = -1; root.confirmation = ""; root.review-ack = false; root.refresh-targets(); } }
             }
         }
     }

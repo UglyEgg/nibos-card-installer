@@ -25,9 +25,18 @@ impl Platform for RenderPlatform {
     }
 }
 
-fn click(ui: &AppWindow, x: f32, y: f32) {
+fn click_element(ui: &AppWindow, id: &str) {
+    use i_slint_backend_testing::ElementHandle;
     use slint::platform::{PointerEventButton, WindowEvent};
-    let position = slint::LogicalPosition::new(x, y);
+    let elements: Vec<_> =
+        ElementHandle::find_by_element_id(ui, &format!("AppWindow::{id}")).collect();
+    assert_eq!(elements.len(), 1, "expected one live UI control: {id}");
+    let element = &elements[0];
+    let origin = element.absolute_position();
+    let size = element.size();
+    assert!(size.width > 0.0 && size.height > 0.0, "empty control: {id}");
+    let position =
+        slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
     ui.window()
         .dispatch_event(WindowEvent::PointerMoved { position });
     ui.window().dispatch_event(WindowEvent::PointerPressed {
@@ -63,7 +72,7 @@ fn render(window: &MinimalSoftwareWindow, ui: &AppWindow) {
 
 // Send events through the real view. All service callbacks below are inert fixtures;
 // this verifies navigation and activation, not Rust service wiring or polkit.
-fn exercise_navigation(window: &MinimalSoftwareWindow) {
+fn exercise_navigation(window: &MinimalSoftwareWindow, width: u32) {
     let ui = AppWindow::new().unwrap();
     assert!(
         ui.get_use_current_release(),
@@ -82,7 +91,7 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());
     ui.set_image_path("/local/dslot-1.0.0-beta3-rg-ds-plus.img.xz".into());
     ui.show().unwrap();
-    ui.window().set_size(slint::PhysicalSize::new(860, 760));
+    ui.window().set_size(slint::PhysicalSize::new(width, 760));
     ui.window()
         .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
     render(window, &ui);
@@ -90,7 +99,7 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     // the alternate edition must not silently change the recommended image.
     assert!(!ui.get_show_included());
     assert!(!ui.get_show_editions());
-    click(&ui, 120.0, 438.0);
+    click_element(&ui, "included-disclosure");
     assert!(ui.get_show_included());
     type_text(&ui, " ");
     assert!(
@@ -98,23 +107,23 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
         "Space collapses the focused disclosure"
     );
     render(window, &ui);
-    click(&ui, 120.0, 518.0);
+    click_element(&ui, "edition-disclosure");
     assert!(ui.get_show_editions());
     assert_eq!(ui.get_edition_index(), 0);
     type_text(&ui, " ");
     assert!(!ui.get_show_editions());
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 1);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 1, "unverified image must block Continue");
     // Stand in for a successful image service; no download is made.
     ui.set_image_ready(true);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 2);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 2, "missing destination must block Continue");
     ui.set_targets(ModelRc::new(VecModel::from(vec![SharedString::from(
         "Fixture card",
@@ -122,46 +131,46 @@ fn exercise_navigation(window: &MinimalSoftwareWindow) {
     ui.set_target_index(0);
     ui.set_target_eligible(true);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 3);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "write-button");
     assert_eq!(writes.get(), 0);
-    click(&ui, 88.0, 431.0);
+    click_element(&ui, "review-ack-control");
     assert!(ui.get_review_ack());
-    click(&ui, 240.0, 499.0);
+    click_element(&ui, "confirmation-input");
     type_text(&ui, "ERAS");
     assert_eq!(ui.get_confirmation().as_str(), "ERAS");
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "write-button");
     assert_eq!(
         writes.get(),
         0,
         "partial confirmation must not activate write"
     );
-    click(&ui, 240.0, 499.0);
+    click_element(&ui, "confirmation-input");
     type_text(&ui, "E");
     assert!(ui.get_can_write());
     ui.set_busy(true);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "write-button");
     assert_eq!(writes.get(), 0, "busy write must not reactivate");
     ui.set_busy(false);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "write-button");
     assert_eq!(writes.get(), 1, "reviewed action must reach its callback");
     // Back must invalidate the typed authorization even if the card is unchanged.
-    click(&ui, 60.0, 708.0);
+    click_element(&ui, "back-button");
     assert_eq!(ui.get_step(), 2);
     assert_eq!(ui.get_confirmation().as_str(), "");
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 3);
     assert!(!ui.get_can_write());
     // A failed operation requires a new selection; retry itself must not write.
     ui.set_step(4);
     ui.set_write_succeeded(false);
     render(window, &ui);
-    click(&ui, 755.0, 708.0);
+    click_element(&ui, "retry-button");
     assert_eq!(ui.get_step(), 2);
     assert_eq!(ui.get_target_index(), -1);
     assert!(!ui.get_review_ack());
@@ -186,7 +195,7 @@ fn exercise_work_cancellation(window: &MinimalSoftwareWindow) {
         }
     });
     render(window, &ui);
-    click(&ui, 120.0, 662.0);
+    click_element(&ui, "cancel-operation-button");
     assert!(token.is_requested());
     assert!(ui.get_work_stopping());
     assert!(ui.get_busy(), "Cancel must wait for worker cleanup");
@@ -282,12 +291,12 @@ fn exercise_eject_result(window: &MinimalSoftwareWindow) {
     );
     ui.set_eject_available(true);
     render(window, &ui);
-    click(&ui, 625.0, 708.0);
+    click_element(&ui, "eject-button");
     assert_eq!(ejects.get(), 1);
     ui.set_busy(true);
     ui.set_ejecting(true);
     render(window, &ui);
-    click(&ui, 785.0, 708.0);
+    click_element(&ui, "eject-button");
     assert_eq!(ejects.get(), 1, "pending eject cannot be activated again");
     finish_eject(&ui, Err(anyhow::anyhow!("simulated UDisks rejection")));
     assert!(
@@ -298,14 +307,14 @@ fn exercise_eject_result(window: &MinimalSoftwareWindow) {
     assert!(ui.get_can_eject(), "failed eject offers retry");
     assert!(ui.get_eject_status().contains("simulated UDisks rejection"));
     render(window, &ui);
-    click(&ui, 625.0, 708.0);
+    click_element(&ui, "eject-button");
     assert_eq!(ejects.get(), 2);
     finish_eject(&ui, Ok(()));
     assert!(ui.get_write_succeeded());
     assert!(ui.get_ejected());
     assert!(!ui.get_can_eject());
     render(window, &ui);
-    click(&ui, 625.0, 708.0);
+    click_element(&ui, "eject-button");
     assert_eq!(ejects.get(), 2);
     ui.hide().unwrap();
 }
@@ -715,7 +724,9 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
         }
     }
     *adapter.borrow_mut() = window.clone();
-    exercise_navigation(&window);
+    for width in [860, 1000] {
+        exercise_navigation(&window, width);
+    }
     exercise_eject_result(&window);
     exercise_work_cancellation(&window);
 }

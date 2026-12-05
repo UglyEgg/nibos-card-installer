@@ -30,6 +30,10 @@ zbus = "=5.19.0"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
 
+[dev-dependencies]
+# Slint's preliminary test API must match its exact compiler/runtime version.
+i-slint-backend-testing = { version = "=1.19.1", default-features = false }
+
 [build-dependencies]
 slint-build = "=1.19.1"
 

@@ -2,9 +2,9 @@
   "kind": "Compiled Slint UI, software-rendered with synthetic fixtures; no physical device or native desktop capture",
   "renderer": "Slint 1.19.1 software renderer",
   "sources": {
-    "ui/app.slint": "575c667ce2e22a463d0e4d875c41efa440095eaf897e16a649e1a4be3066b731",
-    "src/ux_tests.rs": "972ec4440fb7cd1e74a12994413c66e0c00ae8678457543c1aaf262bc5ed9631",
-    "Cargo.lock": "6617a4118ad1f667abaefec4c367883aa8db8459edd3f4a2de955fdd9936bf54",
+    "ui/app.slint": "dc706b4e249901879fa9d4728ea062f5d95423e2908fb4b7b368a08486bc7cf6",
+    "src/ux_tests.rs": "f39c39dfa32d478e7117c79d83cea14c449c23bdced6ad7a925b2bcd7e598756",
+    "Cargo.lock": "b7b7866c5dd0e782235dda65d9fb8985966a48c600b2f92c8bece7b041e02161",
     "assets/io.github.UglyEgg.NibosCardInstaller.svg": "3ae81e3a05df161fa2e706a07c6fa04a03440f867e5f1f60a709e97be48d141f"
   },
   "images": [

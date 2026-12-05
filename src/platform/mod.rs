@@ -67,16 +67,33 @@ mod tests {
     }
     #[test]
     fn quiet_child_pipe_remains_cancellable() {
+        // Establish child startup independently of the pipe under test. On a cold
+        // runner, interpreter startup is not evidence about read cancellation.
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ready");
         let python = if cfg!(windows) { "python" } else { "python3" };
         let mut child = Command::new(python)
             .args([
-                "-u",
-                "-c",
-                "import sys,time; sys.stdout.write('ready'); sys.stdout.flush(); time.sleep(20)",
+                "-I", "-S", "-u", "-c",
+                "import sys; sys.stdout.write('ready'); sys.stdout.flush(); open(sys.argv[1], 'wb').close(); sys.stdin.buffer.read(1)",
             ])
+            .arg(&marker)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        let startup_deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !marker.exists() && std::time::Instant::now() < startup_deadline {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !marker.exists() {
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            panic!("fixture did not flush readiness marker; child status: {status}");
+        }
         let pipe = child.stdout.take().unwrap();
         let token = crate::cancel::Token::default();
         let signal = token.clone();
@@ -85,24 +102,41 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let mut pipe = crate::cancel::Reader::new(pipe, signal);
             let mut ready = [0; 5];
-            pipe.read_exact(&mut ready).unwrap();
-            assert_eq!(&ready, b"ready");
-            ready_tx.send(()).unwrap();
-            result_tx.send(pipe.read(&mut [0])).unwrap();
+            let readiness = pipe.read_exact(&mut ready).and_then(|()| {
+                if &ready == b"ready" {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("invalid child readiness bytes"))
+                }
+            });
+            let started = readiness.is_ok();
+            let _ = ready_tx.send(readiness);
+            if started {
+                let _ = result_tx.send(pipe.read(&mut [0]));
+            }
         });
-        let ready = ready_rx.recv_timeout(Duration::from_secs(5));
-        if ready.is_ok() {
+        let ready = ready_rx.recv_timeout(Duration::from_secs(3));
+        let result = if matches!(&ready, Ok(Ok(()))) {
             std::thread::sleep(Duration::from_millis(50));
             token.request();
-        }
-        let result = result_rx.recv_timeout(Duration::from_secs(3));
-        // Bounded cleanup also releases a broken reader oracle before joining it.
-        child.kill().unwrap();
+            Some(result_rx.recv_timeout(Duration::from_secs(3)))
+        } else {
+            None
+        };
+        // Kill/reap before asserting, including when the pipe oracle fails.
+        let _ = child.kill();
         child.wait().unwrap();
         worker.join().unwrap();
-        ready.unwrap();
-        let error = anyhow::Error::new(result.unwrap().unwrap_err());
-        assert!(crate::cancel::is_cancelled(&error));
+        ready
+            .expect("flushed pipe did not become readable")
+            .expect("read readiness bytes");
+        let error = anyhow::Error::new(
+            result
+                .unwrap()
+                .expect("quiet read did not cancel within 3 seconds")
+                .unwrap_err(),
+        );
+        assert!(crate::cancel::is_cancelled(&error), "{error:#}");
     }
     #[cfg(windows)]
     #[test]

@@ -2,7 +2,9 @@
 
 Status: foundation in progress; Linux remains the only implemented physical-card backend.
 No macOS or Windows binary or card-support claim is made. The owner has neither native
-machine; native hosted-runner checks are prepared but have not yet been executed remotely.
+machine; native hosted-runner checks now run on the `portability-foundation` branch.
+[Actions results](https://github.com/UglyEgg/nibos-card-installer/actions/workflows/check.yml?query=branch%3Aportability-foundation)
+are the source of truth for each exact commit.
 
 ## Shared application and OS boundaries
 
@@ -28,8 +30,8 @@ types independently of the Linux helper; a regression checks the original serial
 `src/platform/unix.rs` owns regular-file opens, capacity queries, ordinary-user GUI checks and
 pipe readiness for Unix. `src/platform/windows.rs` provides Windows file-kind/namespace checks,
 free-space queries, process-token elevation inspection and owned-pipe readiness. Downloads use
-the native cache location. These Windows primitives require native CI/runtime evidence; Linux
-compilation does not check their target-specific code. Pipe polling assumes a single consumer
+the native cache location. These Windows primitives are compiled and exercised by native CI; Linux
+compilation alone does not check their target-specific code. Pipe polling assumes a single consumer
 owns the stream. It is not a generic deadline for arbitrary storage/kernel I/O.
 
 The unavailable backend returns explicit errors before discovery, authorization, input reads,
@@ -84,8 +86,13 @@ file/format/cancellation fixtures, and check frontend build identity. Linux-only
 native-device contract tests remain on Linux; portable tests are retained on other platforms.
 Windows ARM64 is not covered by this initial matrix.
 
-These jobs are definitions, not passing results, until this source is pushed and Actions runs.
-They must never touch host disks or physical devices. GitHub documents the native runner
+A passing job establishes only its recorded software checks for its exact source commit.
+The first native run exposed fixture assumptions about fixed UI coordinates and interpreter
+startup time. UI interactions now locate named controls and click their actual geometry.
+The quiet-pipe fixture observes child startup separately before timing pipe readiness and
+cancellation; startup failure and cancellation failure have distinct diagnostics.
+
+These jobs must never touch host disks or physical devices. GitHub documents the native runner
 architectures [here](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 No additional host dependencies or native Rust targets were installed during this stage.
 Earlier local Linux packages and installed host components remain pinned to their previous
