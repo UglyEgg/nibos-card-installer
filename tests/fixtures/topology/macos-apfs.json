@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "collection_complete": true,
+  "nodes": [
+    {
+      "id": "ssd-a",
+      "kind": "physical_media",
+      "parents": [],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "ssd-b",
+      "kind": "physical_media",
+      "parents": [],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "tf1-fixture",
+      "kind": "physical_media",
+      "parents": [],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "store-a",
+      "kind": "partition",
+      "parents": [
+        "ssd-a"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "store-b",
+      "kind": "partition",
+      "parents": [
+        "ssd-b"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "apfs-container",
+      "kind": "container",
+      "parents": [
+        "store-a",
+        "store-b"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "system-volume",
+      "kind": "volume",
+      "parents": [
+        "apfs-container"
+      ],
+      "backing_complete": true,
+      "critical": true,
+      "mounted": true,
+      "busy": true,
+      "read_only": false
+    },
+    {
+      "id": "recovery-volume",
+      "kind": "volume",
+      "parents": [
+        "apfs-container"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "tf1-partition",
+      "kind": "partition",
+      "parents": [
+        "tf1-fixture"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    }
+  ]
+}

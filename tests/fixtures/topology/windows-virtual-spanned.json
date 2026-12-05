@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "platform": "windows",
+  "collection_complete": true,
+  "nodes": [
+    {
+      "id": "ssd-a",
+      "kind": "physical_media",
+      "parents": [],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "ssd-b",
+      "kind": "physical_media",
+      "parents": [],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "tf1-fixture",
+      "kind": "physical_media",
+      "parents": [],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "host-partition",
+      "kind": "partition",
+      "parents": [
+        "ssd-a"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "host-volume",
+      "kind": "volume",
+      "parents": [
+        "host-partition"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": true,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "vhd-device",
+      "kind": "virtual_media",
+      "parents": [
+        "host-volume"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "vhd-partition",
+      "kind": "partition",
+      "parents": [
+        "vhd-device"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "system-volume",
+      "kind": "volume",
+      "parents": [
+        "vhd-partition"
+      ],
+      "backing_complete": true,
+      "critical": true,
+      "mounted": true,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "span-part-a",
+      "kind": "partition",
+      "parents": [
+        "ssd-a"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "span-part-b",
+      "kind": "partition",
+      "parents": [
+        "ssd-b"
+      ],
+      "backing_complete": true,
+      "critical": false,
+      "mounted": false,
+      "busy": false,
+      "read_only": false
+    },
+    {
+      "id": "critical-spanned-volume",
+      "kind": "volume",
+      "parents": [
+        "span-part-a",
+        "span-part-b"
+      ],
+      "backing_complete": true,
+      "critical": true,
+      "mounted": true,
+      "busy": false,
+      "read_only": false
+    }
+  ]
+}

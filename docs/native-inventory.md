@@ -74,6 +74,10 @@ versioned helper request and authenticated IPC. Those checks must bind capacity
 and identity to the handle used through write, flush and readback. Inventory metadata
 must not be promoted into authority by adding an `eligible=true` flag.
 
+The [topology and ownership stage](native-helper-contract.md) implements the graph
+policy and a regular-file retention/locking proof. Its native helper contract remains
+a proposal; it does not collect live volume topology or claim physical exclusivity.
+
 API references: Microsoft's [MSFT_Disk schema](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-disk),
 Apple's [IOMedia property definitions](https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMedia.h),
 and Apple's [IOKitLib declarations](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.h).

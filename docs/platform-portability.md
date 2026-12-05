@@ -10,6 +10,10 @@ Foundation commit `5acc5a3` passed Linux, Apple silicon macOS, Intel macOS and W
 x64 in [run 47562579656](https://github.com/UglyEgg/nibos-card-installer/actions/runs/47562579656).
 The next [read-only native inventory stage](native-inventory.md) is isolated on
 `native-inventory`; it does not enable physical card operations or change GUI selection.
+That stage passed all four jobs at `1d5caf6` in
+[run 47569440806](https://github.com/UglyEgg/nibos-card-installer/actions/runs/47569440806).
+The [topology and resource-ownership stage](native-helper-contract.md) adds the next
+policy/regular-file proof on `native-topology-lease`, with native media operations disabled.
 
 ## Shared application and OS boundaries
 

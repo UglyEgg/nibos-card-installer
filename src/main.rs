@@ -904,6 +904,13 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Some("--inspect-native-topology") => {
+            let path = PathBuf::from(args.next().context("missing topology snapshot path")?);
+            ensure!(args.next().is_none(), "unexpected topology arguments");
+            let report = nibos_card_installer::platform::topology::inspect_file(&path)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
         Some("--broker-write-stdin") => {
             ensure!(args.next().is_none(), "unexpected broker arguments");
             nibos_card_installer::broker::client(true)

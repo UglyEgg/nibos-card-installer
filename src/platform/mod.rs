@@ -13,6 +13,8 @@ pub mod eject;
 pub mod target_backend;
 
 pub mod inventory;
+pub mod regular_lease;
+pub mod topology;
 pub mod unavailable;
 #[cfg(not(target_os = "linux"))]
 pub use unavailable::{backend, block, eject, target_backend};

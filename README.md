@@ -142,6 +142,8 @@ and native build gates. Physical card operations remain Linux-only; native runne
 not evidence of removable-card qualification.
 The [read-only native inventory diagnostic](docs/native-inventory.md) is the next
 development stage; it is separate from GUI card selection and writing.
+The [topology and helper ownership contract](docs/native-helper-contract.md) describes
+the following policy/file-proof stage and its remaining native safety gates.
 
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical
