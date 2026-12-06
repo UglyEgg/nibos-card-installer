@@ -204,6 +204,19 @@ mod tests {
         assert!(normalize(&vec![b' '; topology::MAX_BYTES + 1]).is_err());
     }
     #[test]
+    fn snapshot_suffix_inference_requires_an_observed_apfs_volume() {
+        let mut input = source("macos");
+        input["data"]["Mounts"][0]["Source"] = json!("/dev/disk0s99");
+        let graph = normalized(&input);
+        let mount = graph["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "mac-mount-0")
+            .unwrap();
+        assert_eq!(mount["parents"], json!(["mac-unmapped-mount-0"]));
+    }
+    #[test]
     fn old_schema_cannot_smuggle_unresolved_roots_as_physical_proof() {
         let mut graph = normalized(&source("windows"));
         graph["schema_version"] = json!(1);

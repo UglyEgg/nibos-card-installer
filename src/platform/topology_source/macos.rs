@@ -97,6 +97,7 @@ pub(super) fn normalize(data: Value) -> Result<Snapshot> {
     let mut nodes = Vec::new();
     let mut index = HashMap::new();
     let mut listed = HashSet::new();
+    let mut volume_names = HashSet::new();
     for disk in &source.list.all_disks_and_partitions {
         let id = bsd(&disk.device_identifier)?;
         ensure!(
@@ -166,6 +167,7 @@ pub(super) fn normalize(data: Value) -> Result<Snapshot> {
             parents,
         )?;
         for volume in &container.volumes {
+            volume_names.insert(volume.device_identifier.as_str());
             add(
                 &mut nodes,
                 &mut index,
@@ -188,10 +190,11 @@ pub(super) fn normalize(data: Value) -> Result<Snapshot> {
             let matches: Vec<_> = index
                 .iter()
                 .filter(|(name, _)| {
-                    device
-                        .strip_prefix(name.as_str())
-                        .and_then(|s| s.strip_prefix('s'))
-                        .is_some_and(|s| s.parse::<u32>().is_ok_and(|n| n.to_string() == s))
+                    volume_names.contains(name.as_str())
+                        && device
+                            .strip_prefix(name.as_str())
+                            .and_then(|s| s.strip_prefix('s'))
+                            .is_some_and(|s| s.parse::<u32>().is_ok_and(|n| n.to_string() == s))
                 })
                 .collect();
             ensure!(matches.len() <= 1, "ambiguous mounted snapshot backing");
