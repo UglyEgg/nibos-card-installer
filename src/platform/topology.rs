@@ -13,41 +13,42 @@ const MAX_EDGES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Platform {
+pub(crate) enum Platform {
     Macos,
     Windows,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     PhysicalMedia,
     Partition,
     Container,
     Volume,
     VirtualMedia,
+    UnresolvedMedia,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Node {
-    id: String,
-    kind: Kind,
-    parents: Vec<String>,
-    backing_complete: Option<bool>,
-    critical: Option<bool>,
-    mounted: Option<bool>,
-    busy: Option<bool>,
-    read_only: Option<bool>,
+pub(crate) struct Node {
+    pub id: String,
+    pub kind: Kind,
+    pub parents: Vec<String>,
+    pub backing_complete: Option<bool>,
+    pub critical: Option<bool>,
+    pub mounted: Option<bool>,
+    pub busy: Option<bool>,
+    pub read_only: Option<bool>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Snapshot {
-    schema_version: u32,
-    platform: Platform,
-    collection_complete: Option<bool>,
-    nodes: Vec<Node>,
+pub(crate) struct Snapshot {
+    pub schema_version: u32,
+    pub platform: Platform,
+    pub collection_complete: Option<bool>,
+    pub nodes: Vec<Node>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -71,6 +72,8 @@ pub struct Finding {
 #[derive(Debug, Serialize)]
 pub struct MediaAssessment {
     pub node: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) root_kind: Option<Kind>,
     pub findings: Vec<Finding>,
 }
 
@@ -98,19 +101,22 @@ fn id_valid(id: &str) -> bool {
 pub fn parse(bytes: &[u8]) -> Result<Report> {
     ensure!(bytes.len() <= MAX_BYTES, "topology snapshot exceeds 1 MiB");
     let snapshot: Snapshot = serde_json::from_slice(bytes).context("invalid topology snapshot")?;
-    ensure!(snapshot.schema_version == 1, "unsupported topology schema");
+    ensure!(
+        matches!(snapshot.schema_version, 1 | 2),
+        "unsupported topology schema"
+    );
     assess(snapshot)
 }
 
-fn assess(snapshot: Snapshot) -> Result<Report> {
+pub(crate) fn assess(snapshot: Snapshot) -> Result<Report> {
     let Snapshot {
         nodes,
         collection_complete,
         platform,
-        ..
+        schema_version,
     } = snapshot;
     ensure!(
-        !nodes.is_empty() && nodes.len() <= MAX_NODES,
+        (schema_version == 2 || !nodes.is_empty()) && nodes.len() <= MAX_NODES,
         "invalid topology node count"
     );
     let mut indices = HashMap::new();
@@ -122,7 +128,11 @@ fn assess(snapshot: Snapshot) -> Result<Report> {
             indices.insert(node.id.as_str(), i).is_none(),
             "duplicate topology node"
         );
-        if node.kind == Kind::PhysicalMedia {
+        ensure!(
+            schema_version == 2 || node.kind != Kind::UnresolvedMedia,
+            "unresolved roots require topology schema 2"
+        );
+        if matches!(node.kind, Kind::PhysicalMedia | Kind::UnresolvedMedia) {
             ensure!(
                 node.parents.is_empty(),
                 "physical media cannot have backing parents"
@@ -138,7 +148,7 @@ fn assess(snapshot: Snapshot) -> Result<Report> {
         ensure!(edges <= MAX_EDGES, "too many topology edges");
     }
     ensure!(
-        !physical.is_empty(),
+        schema_version == 2 || !physical.is_empty(),
         "topology has no physical backing media"
     );
     let mut children = vec![Vec::new(); nodes.len()];
@@ -182,6 +192,7 @@ fn assess(snapshot: Snapshot) -> Result<Report> {
     }
     ensure!(visited == nodes.len(), "cyclic topology graph");
     let incomplete = collection_complete != Some(true)
+        || nodes.iter().any(|node| node.kind == Kind::UnresolvedMedia)
         || nodes.iter().any(|node| node.backing_complete != Some(true));
     let mut media = Vec::with_capacity(physical.len());
     for (ordinal, &node) in physical.iter().enumerate() {
@@ -226,11 +237,12 @@ fn assess(snapshot: Snapshot) -> Result<Report> {
         }
         media.push(MediaAssessment {
             node: nodes[node].id.clone(),
+            root_kind: (schema_version == 2).then_some(nodes[node].kind),
             findings,
         });
     }
     Ok(Report {
-        schema_version: 1,
+        schema_version,
         platform,
         physical_operations_available: false,
         media,
@@ -333,7 +345,7 @@ mod tests {
     fn malformed_partial_and_cyclic_graphs_are_rejected_as_a_whole() {
         let mut cases = Vec::new();
         let mut value = fixture("macos");
-        value["schema_version"] = json!(2);
+        value["schema_version"] = json!(3);
         cases.push(value);
         let mut value = fixture("macos");
         value["platform"] = json!("linux");

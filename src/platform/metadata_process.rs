@@ -7,15 +7,19 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-pub(super) fn capture(
+pub(crate) fn capture(
     command: &mut Command,
     cancel: &crate::cancel::Token,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
     cancel.check()?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .context("invalid metadata query deadline")?;
+    let query_cancel = crate::cancel::Token::default();
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -25,20 +29,34 @@ pub(super) fn capture(
     let timed_out = AtomicBool::new(false);
     let result = std::thread::scope(|scope| {
         let (done_tx, done_rx) = mpsc::channel();
-        let timer_cancel = cancel.clone();
+        let timer_cancel = query_cancel.clone();
         let expired = &timed_out;
-        scope.spawn(move || {
-            if done_rx.recv_timeout(timeout) == Err(mpsc::RecvTimeoutError::Timeout) {
-                expired.store(true, Ordering::SeqCst);
-                timer_cancel.request();
-            }
-        });
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                loop {
+                    if cancel.is_requested() {
+                        timer_cancel.request();
+                        break;
+                    }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        expired.store(true, Ordering::SeqCst);
+                        timer_cancel.request();
+                        break;
+                    }
+                    match done_rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => (),
+                    }
+                }
+            })
+            .context("start metadata deadline watcher")?;
         let result = (|| {
             let stdout = child
                 .stdout
                 .take()
                 .context("missing metadata output pipe")?;
-            let mut reader = crate::cancel::Reader::new(stdout, cancel.clone());
+            let mut reader = crate::cancel::Reader::new(stdout, query_cancel.clone());
             let mut bytes = Vec::new();
             let mut buffer = [0; 8192];
             loop {
@@ -49,14 +67,14 @@ pub(super) fn capture(
                     break;
                 }
                 ensure!(
-                    bytes.len() + count <= super::MAX_SNAPSHOT_BYTES,
+                    bytes.len() + count <= 1024 * 1024,
                     "native metadata query exceeds 1 MiB"
                 );
                 bytes.extend_from_slice(&buffer[..count]);
             }
             // EOF does not mean the process exited. Keep this phase cancellable too.
             loop {
-                cancel.check()?;
+                query_cancel.check()?;
                 if let Some(status) = child.try_wait().context("inspect native metadata query")? {
                     ensure!(status.success(), "native metadata query failed: {status}");
                     break;
@@ -68,6 +86,9 @@ pub(super) fn capture(
         let _ = done_tx.send(());
         result
     });
+    if Instant::now() >= deadline {
+        timed_out.store(true, Ordering::SeqCst);
+    }
     if let Err(error) = result {
         let _ = child.kill();
         let error = match child.wait() {
@@ -148,5 +169,20 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("timed out"), "{error:#}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+    #[test]
+    fn query_deadline_is_independent_of_callers_commit_state() {
+        let caller = crate::cancel::Token::default();
+        caller.commit().unwrap();
+        let start = Instant::now();
+        let error = capture(
+            &mut python("import time; time.sleep(3)"),
+            &caller,
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error:#}");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(!caller.is_requested());
     }
 }

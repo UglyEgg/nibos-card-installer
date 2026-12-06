@@ -5,8 +5,8 @@ use std::{collections::HashSet, io::Read, path::Path};
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(windows, test))]
-mod process;
+#[cfg(windows)]
+use crate::platform::metadata_process as process;
 #[cfg(any(windows, test))]
 mod windows;
 

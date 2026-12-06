@@ -1,0 +1,69 @@
+{
+  "source_schema": 1,
+  "platform": "macos",
+  "data": {
+    "List": {
+      "AllDisksAndPartitions": [
+        {
+          "DeviceIdentifier": "disk0",
+          "Partitions": [
+            {
+              "DeviceIdentifier": "disk0s2"
+            }
+          ]
+        },
+        {
+          "DeviceIdentifier": "disk1",
+          "Partitions": [
+            {
+              "DeviceIdentifier": "disk1s2"
+            }
+          ]
+        },
+        {
+          "DeviceIdentifier": "disk3"
+        }
+      ]
+    },
+    "Apfs": {
+      "Containers": [
+        {
+          "ContainerReference": "disk3",
+          "PhysicalStores": [
+            {
+              "DeviceIdentifier": "disk0s2"
+            },
+            {
+              "DeviceIdentifier": "disk1s2"
+            }
+          ],
+          "Volumes": [
+            {
+              "DeviceIdentifier": "disk3s1"
+            },
+            {
+              "DeviceIdentifier": "disk3s2"
+            }
+          ]
+        }
+      ]
+    },
+    "Mounts": [
+      {
+        "Source": "/dev/disk3s1s1",
+        "MountPoint": "/",
+        "ReadOnly": true
+      },
+      {
+        "Source": "/dev/disk3s2",
+        "MountPoint": "/System/Volumes/Data",
+        "ReadOnly": false
+      },
+      {
+        "Source": "unmapped-fixture",
+        "MountPoint": "/Volumes/fixture",
+        "ReadOnly": null
+      }
+    ]
+  }
+}

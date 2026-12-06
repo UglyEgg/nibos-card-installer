@@ -76,7 +76,8 @@ must not be promoted into authority by adding an `eligible=true` flag.
 
 The [topology and ownership stage](native-helper-contract.md) implements the graph
 policy and a regular-file retention/locking proof. Its native helper contract remains
-a proposal; it does not collect live volume topology or claim physical exclusivity.
+a proposal. The later metadata-only source collector stage exports incomplete
+volume relationships for replay; live behavior and physical exclusivity remain unqualified.
 
 API references: Microsoft's [MSFT_Disk schema](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-disk),
 Apple's [IOMedia property definitions](https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMedia.h),

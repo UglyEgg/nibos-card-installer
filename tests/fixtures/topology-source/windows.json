@@ -1,0 +1,68 @@
+{
+  "source_schema": 1,
+  "platform": "windows",
+  "data": {
+    "Disks": [
+      {
+        "ObjectId": "disk-a",
+        "Number": 4,
+        "IsBoot": true,
+        "IsSystem": true,
+        "BootFromDisk": true,
+        "IsReadOnly": false
+      },
+      {
+        "ObjectId": "disk-b",
+        "Number": 5
+      }
+    ],
+    "Partitions": [
+      {
+        "ObjectId": "part-a",
+        "DiskNumber": 4,
+        "IsBoot": true,
+        "IsSystem": false,
+        "IsReadOnly": false,
+        "AccessPaths": [
+          "C:\\"
+        ]
+      },
+      {
+        "ObjectId": "part-b",
+        "DiskNumber": 5,
+        "AccessPaths": [
+          "\\\\?\\Volume{fixture}\\"
+        ]
+      }
+    ],
+    "Volumes": [
+      {
+        "ObjectId": "volume-system",
+        "DriveLetterCode": 67
+      },
+      {
+        "ObjectId": "volume-span",
+        "DriveLetterCode": 0
+      },
+      {
+        "ObjectId": "volume-unmapped",
+        "DriveLetterCode": null
+      }
+    ],
+    "Links": [
+      {
+        "Partition": "part-a",
+        "Volume": "volume-system"
+      },
+      {
+        "Partition": "part-a",
+        "Volume": "volume-span"
+      },
+      {
+        "Partition": "part-b",
+        "Volume": "volume-span"
+      }
+    ],
+    "SystemDrive": "C:"
+  }
+}

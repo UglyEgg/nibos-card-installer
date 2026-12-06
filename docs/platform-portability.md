@@ -14,6 +14,8 @@ That stage passed all four jobs at `1d5caf6` in
 [run 47569440806](https://github.com/UglyEgg/nibos-card-installer/actions/runs/47569440806).
 The [topology and resource-ownership stage](native-helper-contract.md) adds the next
 policy/regular-file proof on `native-topology-lease`, with native media operations disabled.
+The subsequent `native-topology-collectors` stage adds explicit metadata queries and
+fixture normalization with unresolved backing preserved; live collection is not qualified.
 
 ## Shared application and OS boundaries
 

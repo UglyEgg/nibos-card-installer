@@ -1,8 +1,8 @@
 # Native topology and resource ownership
 
-Status: topology assessment and a read-only regular-file ownership proof are
-implemented. Native topology collectors, authenticated helper IPC and native
-device leases are not implemented. macOS/Windows writing, backup and eject remain
+Status: topology assessment, metadata-only source collectors and a read-only
+regular-file ownership proof are implemented. Live native collector behavior is
+unqualified. Authenticated helper IPC and native device leases are not implemented. macOS/Windows writing, backup and eject remain
 disabled. Nothing in this stage changes the existing Linux helper protocol 1.
 
 ## Topology assessment
@@ -32,8 +32,12 @@ An incomplete collection or any unresolved backing-completeness flag marks all
 media incomplete. The first witness for each finding identifies a snapshot-local
 node so results remain bounded; the source graph contains the backing edges.
 
-Unknown versions/types, duplicate IDs/edges, missing references, unresolved nonphysical
-roots, cycles and oversized inputs reject the whole snapshot. Limits are 1 MiB,
+Schema 2 adds explicit `unresolved_media` roots and allows an empty observation.
+Every unresolved root forces an incomplete result even if the input claims completeness.
+Reports identify each root kind; schema 1 keeps its existing output and rejects the new kind.
+
+Unknown versions/types, duplicate IDs/edges, missing references, other unresolved
+nonphysical roots, cycles and oversized inputs reject the whole snapshot. Limits are 1 MiB,
 1,024 nodes, 4,096 edges and 96 ASCII characters per node ID. Traversal is iterative
 with bounded ancestor bitsets, rather than recursive traversal of caller data.
 Rejected input prints no report.
@@ -43,6 +47,59 @@ claims every flag is clear and complete. It also reports the missing exclusive
 insertion binding. Input is untrusted diagnostic data; a future privileged helper
 must obtain its own complete topology from native APIs, not accept this graph as
 authority from the GUI.
+
+## Metadata-only topology source collectors
+
+The `native-topology-collectors` stage adds an explicit diagnostic command on macOS
+and Windows. It is not invoked by the GUI or automatically during card discovery.
+This stage compiles collectors and tests synthetic source bundles; it does not run
+live storage queries in local checks or hosted CI.
+
+```sh
+# Native hosts only; this explicit command queries storage metadata.
+nibos-card-installer --native-topology-source > source.json
+# These two commands work on any supported host, using regular files only.
+nibos-card-installer --normalize-native-topology source.json > topology.json
+nibos-card-installer --inspect-native-topology topology.json
+```
+
+Source bundle schema 1 contains `source_schema`, `platform` and a platform-specific
+`data` projection. It is distinct from topology schemas 1/2 and inventory schema 1.
+The normalizer validates the entire bundle before emitting a schema-2 graph.
+Failed collection or normalization prints no partial JSON. Shell redirection can
+still create an empty output file. Source bundles can contain host object IDs and
+mount paths; inspect them before sharing.
+
+On macOS, fixed `diskutil list -plist` and `diskutil apfs list -plist` commands
+supply disk/partition/container/volume relationships. A bounded Core Foundation
+property-list conversion projects the required fields; cached `getfsstat` mount
+records add mount relationships and observed root/data/VM critical roles. APFS
+containers retain every listed store. A canonical mounted snapshot suffix can map
+to a listed volume; ambiguous mappings reject the observation. Unmapped mounts and
+stores remain explicit unknown roots.
+
+On Windows, the system WindowsPowerShell executable runs a fixed CIM query for
+`MSFT_Disk`, `MSFT_Partition`, `MSFT_Volume`, partition-to-volume associations and
+the running OS drive. Every observed association is retained, including multiple
+backing partitions. Missing disks or unmapped volumes become explicit unknown
+roots. Boot/system flags and the OS drive can establish a positive critical
+observation; their absence does not establish safety.
+
+Neither collector certifies physical backing, complete system roles, occupancy or
+an atomic snapshot. All collected disk roots are therefore `unresolved_media`,
+`collection_complete` is false, and unobserved flags remain unknown. VHD, Storage
+Spaces, CoreStorage, encrypted/offline backing, paging/crash-dump roles and media
+removal need further native mapping and qualification. No collected graph is a
+writable `Target` or an insertion identity.
+
+Command output is capped at 1 MiB. Query deadlines are 30 seconds per macOS command
+and 45 seconds for the Windows query, with cancellation and child kill/reap on
+failure. An independent query token enforces the deadline even if the caller has
+committed another operation; it does not alter the caller token. These are
+userspace command deadlines, not guarantees that an OS process-spawn, kill/reap
+or metadata syscall can never block. macOS property-list conversion and mount
+queries are not separately preemptible. Queries are sequential and their results
+may race; the graph always preserves that incomplete status.
 
 ## Implemented regular-file proof
 

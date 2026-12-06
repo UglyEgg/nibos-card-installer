@@ -13,8 +13,11 @@ pub mod eject;
 pub mod target_backend;
 
 pub mod inventory;
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) mod metadata_process;
 pub mod regular_lease;
 pub mod topology;
+pub mod topology_source;
 pub mod unavailable;
 #[cfg(not(target_os = "linux"))]
 pub use unavailable::{backend, block, eject, target_backend};

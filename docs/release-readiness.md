@@ -38,7 +38,9 @@ Foundation commit `5acc5a3` passed all four hosted jobs. The separate
 [native inventory stage](native-inventory.md) adds metadata-only diagnostics and
 synthetic replay checks; live collector behavior and native card operations are unqualified.
 The [topology/ownership stage](native-helper-contract.md) adds graph assessment and
-regular-file lease tests. It does not qualify a native service, IPC channel or device lease.
+regular-file lease tests. The following collector stage adds incomplete metadata-only
+source projections and synthetic replay; no live query or native device qualification is
+claimed. These stages do not qualify a native service, IPC channel or device lease.
 Existing local package artifacts and installed components retain their earlier source identity.
 
 ## Remaining release gates

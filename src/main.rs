@@ -911,6 +911,26 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Some("--native-topology-source") => {
+            ensure!(
+                args.next().is_none(),
+                "unexpected native topology arguments"
+            );
+            println!(
+                "{}",
+                nibos_card_installer::platform::topology_source::collect(&cancel::Token::default())?
+            );
+            Ok(())
+        }
+        Some("--normalize-native-topology") => {
+            let path = PathBuf::from(args.next().context("missing native source bundle path")?);
+            ensure!(args.next().is_none(), "unexpected normalization arguments");
+            println!(
+                "{}",
+                nibos_card_installer::platform::topology_source::normalize_file(&path)?
+            );
+            Ok(())
+        }
         Some("--broker-write-stdin") => {
             ensure!(args.next().is_none(), "unexpected broker arguments");
             nibos_card_installer::broker::client(true)

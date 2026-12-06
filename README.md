@@ -140,10 +140,10 @@ Lifecycle subprocess tests also need Python 3; they never authorize access to a 
 The [macOS/Windows portability plan](docs/platform-portability.md) tracks the platform boundary
 and native build gates. Physical card operations remain Linux-only; native runner jobs are
 not evidence of removable-card qualification.
-The [read-only native inventory diagnostic](docs/native-inventory.md) is the next
+The [read-only native inventory diagnostic](docs/native-inventory.md) is a separate
 development stage; it is separate from GUI card selection and writing.
-The [topology and helper ownership contract](docs/native-helper-contract.md) describes
-the following policy/file-proof stage and its remaining native safety gates.
+The [topology collectors and helper ownership contract](docs/native-helper-contract.md) describes
+the graph, metadata source projections, regular-file proof and remaining native safety gates.
 
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical
