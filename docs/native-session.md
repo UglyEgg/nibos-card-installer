@@ -15,7 +15,14 @@ No command launches an elevated application or accepts a card path.
 A four-byte version handshake precedes the session. Unix sockets live in an owned
 0700 temporary directory with a 0600 socket. Linux uses kernel `SO_PEERCRED`; macOS
 uses `getpeereid`. Peers must have the same effective user identity. Wire UID/PID
-fields never establish identity.
+fields never establish identity. Linux socket creation sets close-on-exec atomically;
+Darwin sets it before connecting. Accepted sockets use the standard library's
+close-on-exec behavior. Dropping a Unix connection shuts it down before closing,
+so an accidental duplicate cannot prolong a normal owner's connection lifetime.
+Darwin's separate create/fcntl calls are not an atomic fork barrier; a competing
+uncoordinated fork and abrupt owner death can still defer EOF to the absolute
+session deadline. This remains a bounded unprivileged proof, not a native-service
+lifetime guarantee.
 
 Windows uses a local named pipe with a random 256-bit name, one instance,
 `FILE_FLAG_FIRST_PIPE_INSTANCE`, remote-client rejection and a protected user-only

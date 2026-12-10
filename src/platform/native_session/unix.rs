@@ -121,9 +121,21 @@ impl Stream {
             address.sun_len = length as u8;
         }
         // SAFETY: create a new local stream socket, transferring its ownership immediately.
-        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+        #[cfg(target_os = "linux")]
+        let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK;
+        #[cfg(target_os = "macos")]
+        let kind = libc::SOCK_STREAM;
+        let raw = unsafe { libc::socket(libc::AF_UNIX, kind, 0) };
         ensure!(raw >= 0, "cannot create local socket");
         let socket = unsafe { UnixStream::from_raw_fd(raw) };
+        #[cfg(target_os = "macos")]
+        {
+            // Darwin has no SOCK_CLOEXEC; set the flag before connecting/publishing the socket.
+            ensure!(
+                unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == 0,
+                "cannot prevent local socket inheritance"
+            );
+        }
         socket.set_nonblocking(true)?;
         // SAFETY: initialized local address of the exact supplied length; socket is nonblocking.
         let result = unsafe {
@@ -190,5 +202,40 @@ impl Write for Stream {
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // Revoke the connection even if a fork temporarily retained another descriptor.
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dropping_owner_revokes_a_retained_socket_duplicate() {
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let owner = Stream(socket);
+        let _duplicate = owner.0.try_clone().unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_millis(500)))
+            .unwrap();
+        drop(owner);
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+    #[test]
+    fn client_and_accepted_socket_are_close_on_exec() {
+        let listener = Listener::bind().unwrap();
+        let endpoint = listener.endpoint().to_owned();
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        let worker = std::thread::spawn(move || listener.accept(until).unwrap());
+        let client = Stream::connect(&endpoint, until).unwrap();
+        let server = worker.join().unwrap();
+        for socket in [&client.0, &server.0] {
+            // SAFETY: inspect flags on live retained test sockets.
+            let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFD) };
+            assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        }
     }
 }

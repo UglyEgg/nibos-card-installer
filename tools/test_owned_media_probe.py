@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import subprocess
 import sys
+import os
 import unittest
 
 spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__).parent / 'native/owned_media_probe.py')
@@ -37,6 +38,16 @@ class OwnedMediaGuards(unittest.TestCase):
         result = subprocess.run([sys.executable, str(script), '--run-owned-media', '--confirm-disposable-media', '--target', '/dev/disk0'], capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 2)
         self.assertIn(b'unrecognized arguments', result.stderr)
+    def test_corruption_and_truncated_readback_do_not_report_success(self):
+        for short in [False, True]:
+            with tempfile.TemporaryFile() as f:
+                def corrupt(fd):
+                    if short: os.ftruncate(fd, 512)
+                    else:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        os.write(fd, b'corrupted')
+                with self.assertRaisesRegex(RuntimeError, 'readback mismatch|short native readback'):
+                    probe.transfer(f.fileno(), corrupt)
     def test_transfer_proves_full_file_readback_without_reopening_path(self):
         with tempfile.TemporaryFile() as f:
             f.truncate(probe.SIZE)

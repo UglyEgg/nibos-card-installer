@@ -278,3 +278,35 @@ fn changed_file_is_rejected_through_the_session_without_a_checked_acknowledgemen
         .try_lock()
         .unwrap();
 }
+
+#[test]
+#[ignore = "unrelated child kept alive by a parent IPC lifetime test"]
+fn unrelated_child_fixture() {
+    use std::io::Read;
+    let root = std::env::var_os("NIBOS_SESSION_FIXTURE").unwrap();
+    publish(Path::new(&root), "unrelated-ready", b"ready");
+    let _ = std::io::stdin().read(&mut [0]);
+}
+#[test]
+fn unrelated_exec_child_does_not_keep_a_closed_client_session_alive() {
+    let (dir, mut owner, channel, _offer) = fixture();
+    let mut unrelated = Worker(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "unrelated_child_fixture"])
+            .env("NIBOS_SESSION_FIXTURE", dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait(&mut unrelated, &dir.path().join("unrelated-ready"));
+    drop(channel);
+    let outcome = result(dir.path(), &mut owner);
+    assert!(outcome.contains("Abandoned"), "{outcome}");
+    assert!(unrelated.0.try_wait().unwrap().is_none());
+    Review::open(&dir.path().join("file"))
+        .unwrap()
+        .try_lock()
+        .unwrap();
+}
