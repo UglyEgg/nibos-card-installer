@@ -5,10 +5,13 @@ or USB qualification. The normal CI workflow performs only an ABI/compile check;
 it does not attach, open or write a device. No physical card or local computer disk
 is used by the proposed live test.
 
-The manual `native-owned-media.yml` workflow has no push/PR trigger. Its confirmation
-input defaults to false. Live execution requires explicit operator approval for
-owned virtual-block access and the macOS root probe. No live run is authorized
-or claimed by the source/ABI checks.
+The `native-owned-media.yml` workflow is activated only on the dedicated
+`native-owned-media-approved` branch after explicit operator approval. Normal
+development pushes and PRs cannot trigger native disk I/O. Manual dispatch, where
+available, also requires its confirmation input. The dedicated branch must advance
+only from a software-checked candidate; source changes are developed and checked
+on the normal development branch first. Source/ABI checks alone never authorize a
+live run or qualify raw I/O.
 
 ## Exact proposed operation
 

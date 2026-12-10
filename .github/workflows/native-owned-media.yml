@@ -1,7 +1,10 @@
-name: Owned virtual-media probe (manual)
+name: Owned virtual-media probe (authorized scratch media)
 
-# No push / pull_request trigger. Live execution requires explicit operator approval.
+# The dedicated branch is created only after explicit operator approval.
+# No normal development push or pull_request can trigger native media I/O.
 on:
+  push:
+    branches: [native-owned-media-approved]
   workflow_dispatch:
     inputs:
       confirm_disposable_media:
@@ -15,7 +18,7 @@ permissions:
 
 jobs:
   owned-media:
-    if: ${{ inputs.confirm_disposable_media }}
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-owned-media-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_media) }}
     strategy:
       fail-fast: false
       matrix:
