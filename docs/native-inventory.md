@@ -15,7 +15,8 @@ nibos-card-installer --native-inventory > inventory.json
 
 That command enumerates metadata. macOS uses IOKit registry properties without
 opening device nodes; Windows uses a fixed, noninteractive PowerShell CIM query
-without elevation. It is not run automatically, from the GUI, or in CI. Linux
+without elevation. It is not run automatically or from the GUI. The native hosted
+CI smoke step explicitly invokes it and replays its output. Linux
 rejects it before calling any device-discovery backend.
 
 Replay a snapshot on any platform:
@@ -64,8 +65,11 @@ actual device identity/exclusivity remain unqualified.
 ## Qualification boundary
 
 CI compiles the native collectors and runs synthetic snapshot, regular-file CLI,
-and disposable-process tests. It never invokes `--native-inventory`, opens a raw
-device, or manipulates a disk image attachment. Passing these tests does not
+and disposable-process tests. A separate read-only smoke step now invokes the native
+inventory and topology-source commands on disposable hosted VMs and replays their
+results. It publishes counts and disabled-operation flags, not raw host identifiers.
+It opens no raw device and does not attach an image. The separately authorized
+owned-media workflow is described in [native I/O](native-io.md). Passing these tests does not
 qualify a USB reader, physical card, host privilege dialog or handheld boot.
 
 The next implementation stage must resolve system/volume ancestry, model a reviewed
@@ -77,7 +81,8 @@ must not be promoted into authority by adding an `eligible=true` flag.
 The [topology and ownership stage](native-helper-contract.md) implements the graph
 policy and a regular-file retention/locking proof. Its native helper contract remains
 a proposal. The later metadata-only source collector stage exports incomplete
-volume relationships for replay; live behavior and physical exclusivity remain unqualified.
+volume relationships for replay. Hosted metadata smoke results must be tied to their
+exact candidate; physical exclusivity remains unqualified.
 
 API references: Microsoft's [MSFT_Disk schema](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-disk),
 Apple's [IOMedia property definitions](https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMedia.h),

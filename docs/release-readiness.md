@@ -43,6 +43,10 @@ source projections and synthetic replay; no live query or native device qualific
 claimed. The [local-session stage](native-session.md) adds bounded same-user IPC and
 read-only file-claim lifecycle checks. These stages do not qualify an installed native
 service, privileged authorization or device lease.
+The [native sector I/O stage](native-io.md) adds retained-descriptor byte adaptation
+and owned-image qualification. Native card operations remain disabled pending
+production admission, claims, authorization and packaging. Hosted read-only metadata
+smoke checks exercise collection and replay separately from raw disk I/O.
 Existing local package artifacts and installed components retain their earlier source identity.
 
 ## Remaining release gates

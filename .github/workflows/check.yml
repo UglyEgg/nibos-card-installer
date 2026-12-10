@@ -64,3 +64,5 @@ jobs:
         run: cargo run --locked --bin nibos-card-installer -- --build-info > build-info.json
       - name: Require an explicit disabled card backend
         run: python -c "import json; d=json.load(open('build-info.json')); assert d['physical_cards_available'] is False and d['dev_self_helper'] is False"
+      - name: Exercise read-only native metadata and diagnostic replay
+        run: python tools/native/read_only_smoke.py

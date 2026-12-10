@@ -1,7 +1,8 @@
 # Native topology and resource ownership
 
 Status: topology assessment, metadata-only source collectors and a read-only
-regular-file ownership proof are implemented. Live native collector behavior is
+regular-file ownership proof are implemented. A hosted read-only smoke step now exercises native collection and diagnostic replay;
+its results require an exact passing candidate. Physical collector coverage remains
 unqualified. Installed-helper authentication and native device leases are not implemented.
 The [local-session stage](native-session.md) adds same-user IPC and a read-only
 regular-file session, without installed-service authorization. macOS/Windows writing,
@@ -54,8 +55,10 @@ authority from the GUI.
 
 The `native-topology-collectors` stage adds an explicit diagnostic command on macOS
 and Windows. It is not invoked by the GUI or automatically during card discovery.
-This stage compiles collectors and tests synthetic source bundles; it does not run
-live storage queries in local checks or hosted CI.
+Local checks compile collectors and test synthetic source bundles without live
+storage queries. Native hosted CI now explicitly runs a read-only metadata smoke
+check through the application entry points. It retains only counts and conservative
+operation flags in public logs, without opening raw devices or attaching images.
 
 ```sh
 # Native hosts only; this explicit command queries storage metadata.

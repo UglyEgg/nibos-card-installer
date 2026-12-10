@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Hosted native metadata smoke check. No device opens, elevation or mutations."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+LIMIT = 4 * 1024 * 1024
+
+
+def document(data):
+    if len(data) > LIMIT:
+        raise RuntimeError('metadata output exceeds smoke-test bound')
+    result = json.loads(data)
+    if not isinstance(result, dict):
+        raise RuntimeError('metadata result is not an object')
+    return result
+
+
+def disabled_report(data, collection):
+    value = document(data)
+    if value.get('physical_operations_available') is not False:
+        raise RuntimeError('diagnostic unexpectedly claims physical operations')
+    if not isinstance(value.get(collection), list):
+        raise RuntimeError('diagnostic lacks its expected collection')
+    return len(value[collection])
+
+
+def main():
+    if (sys.platform not in ('darwin', 'win32')
+            or os.environ.get('GITHUB_ACTIONS') != 'true'
+            or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
+        raise RuntimeError('metadata smoke test requires a disposable hosted native runner')
+    name = 'nibos-card-installer.exe' if sys.platform == 'win32' else 'nibos-card-installer'
+    binary = Path(__file__).resolve().parents[2] / 'target/debug' / name
+
+    def run(*args):
+        # Invoke only the fixed built application and explicit read-only commands.
+        result = subprocess.run([str(binary), *map(str, args)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150)
+        if result.returncode:
+            # Raw exports and provider diagnostics may contain host identifiers.
+            raise RuntimeError(f'{args[0]} failed (status {result.returncode}, '
+                               f'{len(result.stderr)} diagnostic bytes withheld)')
+        document(result.stdout)
+        return result.stdout
+
+    with tempfile.TemporaryDirectory(prefix='nibos-native-metadata-') as directory:
+        directory = Path(directory)
+        inventory = run('--native-inventory')
+        (directory / 'inventory.json').write_bytes(inventory)
+        entries = disabled_report(run('--inspect-native-inventory', directory / 'inventory.json'), 'entries')
+        source = run('--native-topology-source')
+        (directory / 'source.json').write_bytes(source)
+        topology = run('--normalize-native-topology', directory / 'source.json')
+        if document(topology).get('collection_complete') is not False:
+            raise RuntimeError('metadata-only collector unexpectedly claims complete topology')
+        (directory / 'topology.json').write_bytes(topology)
+        media = disabled_report(run('--inspect-native-topology', directory / 'topology.json'), 'media')
+    print(json.dumps({'platform': sys.platform, 'inventory_entries': entries,
+                      'topology_roots': media, 'physical_operations_available': False,
+                      'raw_device_opened': False, 'host_identifiers_published': False}))
+
+
+if __name__ == '__main__':
+    main()

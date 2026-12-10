@@ -473,6 +473,119 @@ mod tests {
     }
 
     #[test]
+    fn shared_writer_and_provisioning_use_sector_io_without_false_completion() {
+        use crate::platform::sector_io::{Geometry, SectorDevice, SectorIo};
+        use std::io;
+        struct Disk {
+            file: File,
+            sector: usize,
+            fail_sync: bool,
+        }
+        impl Disk {
+            fn check(&self, offset: u64, bytes: &[u8]) {
+                assert!(offset.is_multiple_of(self.sector as u64));
+                assert!(bytes.len().is_multiple_of(self.sector));
+                assert!((bytes.as_ptr() as usize).is_multiple_of(65536));
+            }
+        }
+        impl SectorDevice for Disk {
+            fn geometry(&mut self) -> io::Result<Geometry> {
+                Ok(Geometry {
+                    capacity: self.file.metadata()?.len(),
+                    sector: self.sector,
+                    alignment: 65536,
+                })
+            }
+            fn read_aligned(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+                self.check(offset, bytes);
+                self.file.seek(SeekFrom::Start(offset))?;
+                self.file.read_exact(bytes)
+            }
+            fn write_aligned(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+                self.check(offset, bytes);
+                self.file.seek(SeekFrom::Start(offset))?;
+                self.file.write_all(bytes)
+            }
+            fn synchronize(&mut self) -> io::Result<()> {
+                if self.fail_sync {
+                    Err(io::Error::other("injected native synchronization failure"))
+                } else {
+                    self.file.sync_all()
+                }
+            }
+        }
+        let mut raw = vec![0_u8; 18 * MIB as usize];
+        raw[..MIB as usize].fill(0x5a);
+        fatfs::format_volume(
+            Cursor::new(&mut raw[MIB as usize..17 * MIB as usize]),
+            fatfs::FormatVolumeOptions::new(),
+        )
+        .unwrap();
+        let (_dir, mut image) = test_image(&raw, 20 * MIB);
+        image.system_partitions[1] = PartitionSpan {
+            start_lba: MIB / 512,
+            end_lba: 17 * MIB / 512 - 1,
+        };
+        let text = "[wifi]\nssid = \"Sector test\"\npassword = \"disposable-test\"\n";
+        for sector in [512, 4096] {
+            for failure in ["none", "sync", "cancel"] {
+                let mut witness = tempfile::tempfile().unwrap();
+                witness.write_all(&vec![0x33; 24 * MIB as usize]).unwrap();
+                let mut device = SectorIo::new(Disk {
+                    file: witness.try_clone().unwrap(),
+                    sector,
+                    fail_sync: failure == "sync",
+                })
+                .unwrap();
+                let cancel = AtomicBool::new(false);
+                let mut phases = Vec::new();
+                let result = write_to_mode_with_provision(
+                    &mut device,
+                    24 * MIB,
+                    &image,
+                    DataMode::Fresh,
+                    Some(text),
+                    &cancel,
+                    |p| {
+                        phases.push(p.phase);
+                        if failure == "cancel" && p.phase == Phase::Writing {
+                            cancel.store(true, Ordering::Relaxed);
+                        }
+                    },
+                );
+                drop(device);
+                assert_eq!(
+                    result.is_ok(),
+                    failure == "none",
+                    "{sector}/{failure}: {result:?}"
+                );
+                assert_eq!(phases.contains(&Phase::Complete), failure == "none");
+                if failure != "none" {
+                    continue;
+                }
+                witness.rewind().unwrap();
+                let mut observed = Vec::new();
+                witness.read_to_end(&mut observed).unwrap();
+                assert_eq!(&observed[..MIB as usize], &raw[..MIB as usize]);
+                assert!(
+                    observed[20 * MIB as usize..21 * MIB as usize]
+                        .iter()
+                        .all(|b| *b == 0)
+                );
+                let boot = Cursor::new(&mut observed[MIB as usize..17 * MIB as usize]);
+                let fs = fatfs::FileSystem::new(boot, fatfs::FsOptions::new()).unwrap();
+                let mut provision = String::new();
+                fs.root_dir()
+                    .open_file("provision.toml")
+                    .unwrap()
+                    .read_to_string(&mut provision)
+                    .unwrap();
+                assert_eq!(provision, text);
+            }
+        }
+    }
+
+    #[test]
     fn writer_completes_only_after_provision_readback() {
         let mut raw = vec![0_u8; 18 * MIB as usize];
         fatfs::format_volume(

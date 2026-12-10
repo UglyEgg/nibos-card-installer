@@ -61,7 +61,15 @@ between validation and these operations. Failures synchronize incomplete data wh
 possible and do not publish a completed result. The short worker/job deadlines are
 not guarantees about uninterruptible kernel I/O.
 
-The software branch runs normal CI without live media. Only the separately authorized
+A regular-file integration test also runs the shared compressed-image writer and FAT
+provisioning through the sector adapter at 512/4096-byte logical sizes. It inspects
+the backing bytes and provision file independently and rejects false completion
+on cancellation or synchronization failure. This tests byte adaptation, not firmware
+boot compatibility.
+
+The software branch runs normal CI without raw device I/O. Its separate read-only
+metadata smoke check queries hosted-native inventory and topology, replays the
+results, and requires physical operations to remain disabled. Only the separately authorized
 CI branch may run the owned-media workflow. Its purpose is to qualify the actual Rust
 I/O component on fresh scratch images; it does not bypass production admission,
 create an installed helper, establish caller/service trust or qualify USB hardware.
