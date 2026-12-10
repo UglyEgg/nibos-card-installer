@@ -1,0 +1,46 @@
+name: Owned virtual-media probe (manual)
+
+# No push / pull_request trigger. Live execution requires explicit operator approval.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_disposable_media:
+        description: 'Authorize writing only a newly created 64 MiB virtual disk on disposable hosted runners'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  owned-media:
+    if: ${{ inputs.confirm_disposable_media }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Validate source and native ABI without attaching media
+        run: python tools/native/owned_media_probe.py --compile-check
+      - name: Exercise only the new owned image on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          interpreter="$(python -c 'import sys; print(sys.executable)')"
+          sudo -n env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA="$GITHUB_SHA" "$interpreter" tools/native/owned_media_probe.py --run-owned-media --confirm-disposable-media > owned-media-result.json
+      - name: Exercise only the new owned VHD on Windows
+        if: runner.os == 'Windows'
+        run: python tools/native/owned_media_probe.py --run-owned-media --confirm-disposable-media > owned-media-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owned-media-result-${{ matrix.os }}
+          path: owned-media-result.json
+          if-no-files-found: warn

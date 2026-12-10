@@ -1,0 +1,59 @@
+# Disposable native virtual-media test
+
+Status: prepared, not executed. This is a native driver probe, not a product writer
+or USB qualification. The normal CI workflow performs only an ABI/compile check;
+it does not attach, open or write a device. No physical card or local computer disk
+is used by the proposed live test.
+
+The manual `native-owned-media.yml` workflow has no push/PR trigger. Its confirmation
+input defaults to false. Live execution requires explicit operator approval for
+owned virtual-block access and the macOS root probe. No live run is authorized
+or claimed by the source/ABI checks.
+
+## Exact proposed operation
+
+Three ephemeral GitHub-hosted jobs: Apple silicon macOS, Intel macOS and Windows x64.
+Each creates a new 64 MiB image under a fresh temporary directory. The script accepts
+no disk number, target pathname, existing image or source-image argument. The live
+mode additionally requires explicit confirmation and hosted-runner environment markers.
+Those environment markers are accident guards, not a security or authorization boundary.
+The script is not bundled into the installer and provides no production safety bypass.
+
+On macOS, attach only that blank raw image with `hdiutil -nomount`. Correlate the
+attachment with the exact created image in `hdiutil info`; require one unmounted
+whole virtual disk with the expected capacity. Open its derived raw node, verify
+capacity on the retained descriptor, write 64 MiB of deterministic data, flush and
+read it back. Detach without force and independently hash the backing file after
+detach. The job uses root only for this probe because macOS raw nodes need privilege.
+It installs no service or host dependency.
+
+On Windows, create a new VHD with `CreateVirtualDisk`, without a parent or source.
+Retain that returned handle, attach without a drive letter and obtain its native
+path directly from that handle. Do not enumerate disks or pick a numbered drive
+from inventory. On the opened raw handle require the expected capacity and device
+number. Write/flush/read back 64 MiB, close the raw handle, detach the owned VHD and
+close its owning virtual-disk handle. No filesystem is mounted or formatted.
+The preconfigured hosted account must already have the required privilege; failure
+is reported without installing dependencies, changing privileges or an elevation fallback.
+The VHD backing file is not a flat raw image, so Windows reports only native-handle
+readback, not an independent backing-file digest claim.
+
+Any unknown ownership or topology blocks writing. No existing target is accepted
+as a retry fallback. Cleanup failures fail the test; a backing file is not deleted
+while attachment is uncertain. The ephemeral VM teardown is the final containment
+for failed cleanup. Normal API calls can still block; command and job deadlines
+bound the test process, not an uninterruptible kernel I/O guarantee.
+
+The only artifact is a small result JSON with commit, platform, byte count, digest
+and cleanup/qualification status. No image, host inventory, credentials or disk
+serials are uploaded. Source/ABI guard tests and regular-file transfer tests are
+ordinary public regressions; private failure campaigns remain outside this repo.
+
+## What success would establish
+
+Native image attachment, owned-object correlation, raw I/O, flush/readback and
+cleanup worked on that exact hosted VM/software build. It would not qualify the
+installer's elevated helper, complete system ancestry, removable USB hardware,
+hot removal, native packaging, signing or an RG DS+ boot. GUI writing remains
+disabled until the product's own native helpers/adapters and their qualification
+are complete. This probe deliberately precedes that integration.

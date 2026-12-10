@@ -53,6 +53,8 @@ jobs:
         run: cargo test --locked --all-targets --no-run
       - name: Portable file, format, cancellation and disabled-backend tests
         run: cargo test --locked --all-targets
+      - name: Compile owned-media probe without attaching a disk
+        run: python tools/native/owned_media_probe.py --compile-check
       - name: Read-only frontend identity
         run: cargo run --locked --bin nibos-card-installer -- --build-info > build-info.json
       - name: Require an explicit disabled card backend

@@ -1,0 +1,47 @@
+import ctypes
+import importlib.util
+from pathlib import Path
+import tempfile
+import subprocess
+import sys
+import unittest
+
+spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__).parent / 'native/owned_media_probe.py')
+probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
+
+class OwnedMediaGuards(unittest.TestCase):
+    def test_no_live_probe_without_both_hosted_runner_markers(self):
+        for env in [{}, {'GITHUB_ACTIONS':'true'}, {'RUNNER_ENVIRONMENT':'github-hosted'}, {'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'self-hosted'}]:
+            with self.assertRaises(RuntimeError): probe.require_hosted_runner(env)
+        probe.require_hosted_runner({'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'})
+    def test_owned_image_mapping_rejects_foreign_mounted_or_ambiguous_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'owned.img'
+            entity = {'dev-entry':'/dev/disk7'}
+            attached = {'system-entities':[entity]}
+            info = {'images':[{'image-path':str(image.resolve()),'system-entities':[entity]}]}
+            self.assertEqual(probe.mac_device(attached, info, image), '/dev/disk7')
+            for bad in [{}, {'system-entities':[{'dev-entry':'/dev/disk0s1'}]}, {'system-entities':[entity,entity]}, {'system-entities':[entity | {'mount-point':'/'}]}]:
+                with self.assertRaises(RuntimeError): probe.mac_device(bad,info,image)
+            with self.assertRaises(RuntimeError): probe.mac_device(attached, {'images':[]}, image)
+    def test_vhd_path_and_native_abi_are_explicit(self):
+        self.assertEqual(probe.windows_number(r'\\.\PhysicalDrive7'),7)
+        for bad in [r'\\server\disk',r'\\.\C:',r'\\.\PhysicalDrive7\partition',r'\\.\PhysicalDrive4294967296']:
+            with self.assertRaises(RuntimeError): probe.windows_number(bad)
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(probe.CreateV1),56)
+            self.assertEqual(probe.CreateV1.identifier.offset,8)
+            self.assertEqual(ctypes.sizeof(probe.StorageType),20)
+    def test_cli_rejects_an_existing_target_before_any_live_operation(self):
+        script = Path(__file__).parent / 'native/owned_media_probe.py'
+        result = subprocess.run([sys.executable, str(script), '--run-owned-media', '--confirm-disposable-media', '--target', '/dev/disk0'], capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b'unrecognized arguments', result.stderr)
+    def test_transfer_proves_full_file_readback_without_reopening_path(self):
+        with tempfile.TemporaryFile() as f:
+            f.truncate(probe.SIZE)
+            digest = probe.transfer(f.fileno(), lambda fd:None)
+            self.assertEqual(len(digest),64)
+            self.assertEqual(f.tell(),probe.SIZE)
+
+if __name__ == '__main__': unittest.main()

@@ -73,6 +73,10 @@ The GUI stays unprivileged. Native helper installation, authenticated local IPC,
 request limits, source snapshots, failure cleanup and helper lifetime need independent review.
 No fallback may elevate the whole GUI or broaden access because authorization failed.
 
+The [owned virtual-media probe](native-owned-media.md) is prepared as a separate,
+manual-only step. Normal CI checks its source/ABI without attaching a disk. Its live
+run requires separate operator authorization for owned virtual-block access.
+
 ## Implementation sequence
 
 1. Obtain native build/test results for the foundation; correct compile and fixture failures.
