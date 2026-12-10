@@ -48,6 +48,18 @@ def mac_device(attached, info, image):
     return nodes[0]
 
 
+def validate_mac_metadata(metadata, device):
+    # diskutil's plist key is WholeDisk; the human-readable label "Whole" is not a key.
+    observed = {'node_matches': metadata.get('DeviceNode') == device,
+                'whole_disk': metadata.get('WholeDisk'),
+                'virtual_or_physical': metadata.get('VirtualOrPhysical'),
+                'total_size': metadata.get('TotalSize')}
+    if (not observed['node_matches'] or observed['whole_disk'] is not True
+            or observed['virtual_or_physical'] != 'Virtual' or observed['total_size'] != SIZE):
+        raise RuntimeError('owned image metadata is inconsistent: ' + json.dumps(observed))
+    return observed
+
+
 def windows_number(path):
     match = re.fullmatch(r'\\\\\.\\PhysicalDrive([0-9]+)', path, re.IGNORECASE)
     if not match or int(match[1]) > 0xffffffff:
@@ -102,9 +114,7 @@ def mac_probe(directory):
     result = None
     try:
         metadata = plistlib.loads(command('/usr/sbin/diskutil', 'info', '-plist', device))
-        if (metadata.get('DeviceNode') != device or metadata.get('Whole') is not True
-                or metadata.get('VirtualOrPhysical') != 'Virtual' or metadata.get('TotalSize') != SIZE):
-            raise RuntimeError('owned image metadata is inconsistent: ' + json.dumps({'node_matches':metadata.get('DeviceNode') == device, 'whole':metadata.get('Whole'), 'virtual_or_physical':metadata.get('VirtualOrPhysical'), 'total_size':metadata.get('TotalSize'), 'size':metadata.get('Size')}))
+        observation = validate_mac_metadata(metadata, device)
         raw = '/dev/r' + device.removeprefix('/dev/')
         fd = os.open(raw, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
@@ -116,7 +126,7 @@ def mac_probe(directory):
             digest = transfer(fd, os.fsync)
         finally:
             os.close(fd)
-        result = {'bytes': SIZE, 'sha256': digest, 'owned_virtual_media': True}
+        result = {'bytes': SIZE, 'sha256': digest, 'owned_virtual_media': True, 'metadata': observation}
     except Exception as error:
         failures.append(error)
     try:

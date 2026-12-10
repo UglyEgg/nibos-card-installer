@@ -25,6 +25,15 @@ class OwnedMediaGuards(unittest.TestCase):
             for bad in [{}, {'system-entities':[{'dev-entry':'/dev/disk0s1'}]}, {'system-entities':[entity,entity]}, {'system-entities':[entity | {'mount-point':'/'}]}]:
                 with self.assertRaises(RuntimeError): probe.mac_device(bad,info,image)
             with self.assertRaises(RuntimeError): probe.mac_device(attached, {'images':[]}, image)
+    def test_diskutil_whole_disk_key_is_exact_and_unknown_values_reject(self):
+        good = {'DeviceNode':'/dev/disk7', 'WholeDisk':True, 'VirtualOrPhysical':'Virtual', 'TotalSize':probe.SIZE}
+        self.assertTrue(probe.validate_mac_metadata(good, '/dev/disk7')['whole_disk'])
+        invalid = [good | {'WholeDisk':False}, good | {'WholeDisk':'true'},
+                   good | {'DeviceNode':'/dev/disk0'}, good | {'VirtualOrPhysical':'Physical'},
+                   good | {'TotalSize':probe.SIZE+512},
+                   {k:v for k,v in good.items() if k!='WholeDisk'} | {'Whole':True}]
+        for metadata in invalid:
+            with self.assertRaises(RuntimeError): probe.validate_mac_metadata(metadata, '/dev/disk7')
     def test_vhd_path_and_native_abi_are_explicit(self):
         self.assertEqual(probe.windows_number(r'\\.\PhysicalDrive7'),7)
         for bad in [r'\\server\disk',r'\\.\C:',r'\\.\PhysicalDrive7\partition',r'\\.\PhysicalDrive4294967296']:
