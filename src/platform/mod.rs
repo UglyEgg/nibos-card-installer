@@ -23,6 +23,8 @@ pub mod sector_io;
 pub mod topology;
 pub mod topology_source;
 pub mod unavailable;
+#[cfg(windows)]
+pub mod windows_helper_trust;
 #[cfg(not(target_os = "linux"))]
 pub use unavailable::{backend, block, eject, target_backend};
 

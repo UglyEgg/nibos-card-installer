@@ -1,0 +1,21 @@
+name: Windows helper trust (read-only)
+on:
+  push:
+    branches: [native-windows-helper-trust]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  components:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: clippy
+      - name: Test real native descriptors and read-only security metadata
+        run: cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Lint the actual component implementations
+        run: cargo clippy --locked --manifest-path tools/native-worker/Cargo.toml --all-targets -- -D warnings

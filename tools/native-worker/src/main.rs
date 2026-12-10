@@ -4,6 +4,9 @@
 pub mod native_io;
 #[path = "../../../src/platform/sector_io.rs"]
 pub mod sector_io;
+#[cfg(windows)]
+#[path = "../../../src/platform/windows_helper_trust.rs"]
+pub mod windows_helper_trust;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,

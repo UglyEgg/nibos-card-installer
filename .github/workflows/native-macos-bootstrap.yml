@@ -1,7 +1,7 @@
 name: macOS helper bridge (no registration)
 on:
   push:
-    branches: [native-macos-helper-bootstrap, native-macos-bootstrap-diagnostic, native-macos-bootstrap-cold-state]
+    branches: [native-macos-helper-bootstrap, native-macos-bootstrap-diagnostic, native-macos-bootstrap-cold-state, native-windows-helper-trust]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,3 +29,4 @@ jobs:
           cp bootstrap-smoke target/debug/nibos-card-helper
           python tools/build_macos_bootstrap.py --output out/macos-provider-fixture/nibos-card-installer.app
           out/macos-provider-fixture/nibos-card-installer.app/Contents/MacOS/nibos-card-installer
+          python tools/native/test_macos_bundle_status.py

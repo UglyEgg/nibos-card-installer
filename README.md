@@ -149,6 +149,7 @@ file claims; installed-service authorization and native card writing remain unav
 The [native sector-I/O stage](docs/native-io.md) tests aligned native handles against
 The [macOS helper bootstrap](docs/native-helper-bootstrap.md) is a separate, non-writing
 managed-service stage; registration and installed lifecycle are not yet qualified.
+[Windows helper trust](docs/windows-helper-trust.md) is checked separately before elevation.
 the shared byte-I/O contract before those operations can be exposed by the installer.
 
 The repository is public for development and review, not a claim that the first release is
