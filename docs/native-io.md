@@ -1,10 +1,13 @@
 # Native sector I/O
 
-Status: sector-aware byte I/O and native opened-descriptor adapters are implemented
-on `native-sector-io`. Qualification of the Rust adapter is pending. The preceding
-Python probe passed 64 MiB native write/flush/readback and detach on Windows and
-both macOS architectures. The Macs also matched the detached backing-file digest.
-That baseline is not a product installer or a native physical-card qualification.
+Status: the Rust retained-descriptor adapter passed the [owned-image workflow](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48659590409)
+at `23f2d0d7c50aa9e2e6e92836fc22b14dc698f3d2` on Windows, Intel macOS and
+Apple silicon macOS. Each verified 64 MiB plus four cross-sector byte edits and
+successful detach. Both Macs independently matched the detached backing-file hash;
+Windows independently read the retained raw handle. The [normal build/test matrix](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48659568819)
+also passed all four jobs, including hosted read-only collection and replay.
+These are component and virtual-image results. Native GUI card writing, admission,
+exclusivity, installed authorization and physical USB behavior remain unqualified.
 
 ## Boundary and invariants
 

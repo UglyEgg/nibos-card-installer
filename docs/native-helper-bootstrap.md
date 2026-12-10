@@ -1,0 +1,55 @@
+# macOS helper bootstrap
+
+Status: development implementation; native compilation and bundle checks are pending.
+Requires macOS 13 or later. Windows elevation is a separate implementation stage.
+Card operations remain disabled on both platforms.
+
+The GUI remains unprivileged. On macOS, Apple's `SMAppService` manages the fixed
+app-associated launch daemon. Registration is an explicit setup action subject to
+system approval; application startup, inventory and status never register a job.
+The daemon's only method is a fixed-size, read-only challenge/response. It accepts
+four integers, not paths, files, commands, image data or device identifiers.
+
+The client uses the privileged system Mach-service namespace and verifies the
+kernel-reported peer UID is root, alongside its fresh 256-bit challenge. A returned
+UID alone is not authentication. The daemon refuses to run unprivileged, bounds
+active connections to eight, expires each connection after five seconds and exits
+after ten idle seconds. Its connection set closes atomically before idle exit.
+RPC callbacks own their state and retain no caller buffer pointer after a timeout.
+
+This proves neither per-operation authorization nor device ownership. Those must
+be added before any write/backup/eject method. Registration or a successful root
+probe cannot convert inventory observations into card authority. The existing
+same-user file session and Linux helper protocol retain their prior meanings.
+
+## Development bundle
+
+On a native Mac, build the two binaries and assemble a new bundle:
+
+```sh
+cargo build --locked --bin nibos-card-installer --bin nibos-card-helper
+python3 tools/build_macos_bootstrap.py --output out/macos-bootstrap/nibos-card-installer.app
+out/macos-bootstrap/nibos-card-installer.app/Contents/MacOS/nibos-card-installer --native-helper-status
+```
+
+The builder validates native architecture, embeds the fixed daemon plist, ad-hoc
+signs and verifies its own staging bundle, and refuses to replace existing output.
+It performs no service activation or administrator action. This development fixture
+still relies on the build machine's dynamic libraries. It is not a distributable
+Mac package, Developer ID signature, notarization or release qualification.
+
+Explicit CLI setup commands are `--register-native-helper` and
+`--unregister-native-helper`; `--probe-native-helper` checks an already available
+root service. These require the matching app bundle and an unprivileged caller.
+Neither registration nor a probe is invoked by ordinary CI. Do not run setup on an
+owner's machine as part of a build or a status check.
+
+CI first compiles the actual Objective-C framework bridge and tests rejection of
+unbundled/invalid probe access, with no registration. The full native build then
+assembles the real app/helper binaries and checks unregistered status and the
+separate bootstrap version. Installed lifecycle, system approval, root peer probes,
+idle exit and hostile-client behavior require separate VM qualification. The current
+VM approval covers owned disk images; it does not authorize installing this service.
+
+Apple references: [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)
+and [registration approval](https://developer.apple.com/documentation/servicemanagement/smappservice/register()).

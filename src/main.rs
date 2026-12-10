@@ -869,7 +869,8 @@ fn run_ui() -> Result<()> {
 fn main() -> Result<()> {
     let mut args = std::env::args();
     let _program = args.next();
-    match args.next().as_deref() {
+    let action = args.next();
+    match action.as_deref() {
         None => run_ui(),
         Some("--build-info") => {
             ensure!(args.next().is_none(), "unexpected build-info arguments");
@@ -892,6 +893,44 @@ fn main() -> Result<()> {
             let report =
                 nibos_card_installer::platform::inventory::collect(&cancel::Token::default())?;
             println!("{}", report.snapshot_json()?);
+            Ok(())
+        }
+        Some(
+            "--native-helper-status"
+            | "--register-native-helper"
+            | "--unregister-native-helper"
+            | "--probe-native-helper",
+        ) => {
+            ensure!(
+                args.next().is_none(),
+                "unexpected native bootstrap arguments"
+            );
+            match action.as_deref() {
+                Some("--native-helper-status") => println!(
+                    "{}",
+                    serde_json::to_string(
+                        &nibos_card_installer::platform::native_bootstrap::status()?
+                    )?
+                ),
+                Some("--register-native-helper") => println!(
+                    "{}",
+                    serde_json::to_string(
+                        &nibos_card_installer::platform::native_bootstrap::register()?
+                    )?
+                ),
+                Some("--unregister-native-helper") => println!(
+                    "{}",
+                    serde_json::to_string(
+                        &nibos_card_installer::platform::native_bootstrap::unregister()?
+                    )?
+                ),
+                _ => println!(
+                    "{}",
+                    serde_json::to_string(
+                        &nibos_card_installer::platform::native_bootstrap::probe()?
+                    )?
+                ),
+            }
             Ok(())
         }
         Some("--inspect-native-inventory") => {

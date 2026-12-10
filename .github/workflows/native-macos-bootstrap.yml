@@ -1,0 +1,21 @@
+name: macOS helper bridge (no registration)
+on:
+  push:
+    branches: [native-macos-helper-bootstrap]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the actual framework bridge and reject unbundled access
+        run: |
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m tools/native/test_macos_service.m -framework Foundation -framework ServiceManagement -o bootstrap-smoke
+          ./bootstrap-smoke

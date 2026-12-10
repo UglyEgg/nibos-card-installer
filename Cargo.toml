@@ -38,6 +38,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 i-slint-backend-testing = { version = "=1.19.1", default-features = false }
 
 [build-dependencies]
+cc = "1"
 slint-build = "=1.19.1"
 
 # Keep multi-gigabyte verification usable in development previews too.

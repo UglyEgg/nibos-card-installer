@@ -2689,6 +2689,7 @@ name = "nibos-card-installer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cc",
  "core-foundation",
  "crc32fast",
  "fatfs",

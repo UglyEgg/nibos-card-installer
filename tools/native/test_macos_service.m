@@ -1,0 +1,19 @@
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+
+extern int nibos_macos_service_status(void);
+extern int nibos_macos_service_probe(const uint64_t *, uint32_t *);
+
+int main(void) {
+    // A loose executable is not an application bundle. Neither check registers
+    // or starts a service, changes authorization or opens a device.
+    assert(nibos_macos_service_status() < 0);
+    uint64_t nonce[4] = {1, 2, 3, 4};
+    uint32_t uid = UINT32_MAX;
+    assert(nibos_macos_service_probe(nonce, &uid) == EINVAL);
+    assert(uid == UINT32_MAX);
+    assert(nibos_macos_service_probe(0, &uid) == EINVAL);
+    assert(nibos_macos_service_probe(nonce, 0) == EINVAL);
+    return 0;
+}

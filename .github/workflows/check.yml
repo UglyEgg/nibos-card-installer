@@ -48,7 +48,9 @@ jobs:
         run: python -c "import os,sys; open(os.environ['GITHUB_ENV'],'a',encoding='utf-8').write('NIBOS_TEST_PYTHON='+sys.executable+'\n')"
       - name: macOS build libraries
         if: runner.os == 'macOS'
-        run: brew install pkg-config xz
+        run: |
+          brew install pkg-config xz
+          echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.96.0
@@ -66,3 +68,11 @@ jobs:
         run: python -c "import json; d=json.load(open('build-info.json')); assert d['physical_cards_available'] is False and d['dev_self_helper'] is False"
       - name: Exercise read-only native metadata and diagnostic replay
         run: python tools/native/read_only_smoke.py
+      - name: Assemble macOS development bundle without activating a service
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked --bin nibos-card-helper
+          python tools/build_macos_bootstrap.py --output out/macos-ci/nibos-card-installer.app
+          out/macos-ci/nibos-card-installer.app/Contents/MacOS/nibos-card-installer --native-helper-status > helper-status.json
+          out/macos-ci/nibos-card-installer.app/Contents/MacOS/nibos-card-helper --native-bootstrap-version > helper-version.json
+          python -c "import json; s=json.load(open('helper-status.json')); v=json.load(open('helper-version.json')); assert s['state']=='not_registered' and s['physical_operations_available'] is False; assert v['native_bootstrap_protocol']==1 and v['physical_operations_available'] is False"

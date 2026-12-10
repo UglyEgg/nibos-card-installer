@@ -122,3 +122,7 @@ architectures [here](https://docs.github.com/en/actions/reference/runners/github
 No additional host dependencies or native Rust targets were installed during this stage.
 Earlier local Linux packages and installed host components remain pinned to their previous
 checkpoint; this refactor has not rebuilt/requalified those distributed artifacts.
+
+The [macOS managed-helper bootstrap](native-helper-bootstrap.md) adds an explicit
+macOS 13+ service-registration interface and a read-only root-peer probe. It is not
+an authorization or device-claim implementation, and normal CI never registers it.
