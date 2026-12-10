@@ -25,6 +25,12 @@ file-object metadata. Windows requires native whole-disk control responses and
 records the returned device binding. Both query fresh geometry/binding on I/O.
 Short aligned transfers fail; they are not retried at an unaligned byte offset.
 Native synchronization uses the retained object's OS flush operation.
+On macOS raw devices this is `DKIOCSYNCHRONIZE` with a fully zeroed whole-medium
+request; filesystem `F_FULLFSYNC` is unsuitable for that descriptor. The compile-only
+C probe checks the Rust request numbers and layout against the runner's installed
+Darwin SDK. Unsupported/failed synchronization is fatal; no success fallback exists.
+See Apple's [disk interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/disk.h)
+and Rust 1.96's [Apple file synchronization](https://github.com/rust-lang/rust/blob/1.96.0/library/std/src/sys/fs/unix.rs).
 
 These are I/O checks, not media admission or exclusive claims. An unchanged capacity,
 disk number or device-node identity is not proof of an unchanged physical insertion.

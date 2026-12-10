@@ -278,6 +278,9 @@ def main():
     args = parser.parse_args()
     if args.compile_check and not args.run_owned_media and not args.confirm_disposable_media and not args.rust_worker:
         if sys.platform == 'win32': windows_api()
+        if sys.platform == 'darwin':
+            abi = Path(__file__).with_name('darwin_disk_abi.c')
+            subprocess.run(['/usr/bin/clang', '-std=c11', '-Werror', '-fsyntax-only', str(abi)], check=True, timeout=30)
         print(json.dumps({'compile_check': True, 'raw_device_opened': False})); return
     if not args.run_owned_media or not args.confirm_disposable_media or args.compile_check:
         parser.error('explicit owned-media run and confirmation are required; no target argument is supported')

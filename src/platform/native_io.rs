@@ -104,8 +104,40 @@ impl SectorDevice for NativeFile {
         Ok(())
     }
     fn synchronize(&mut self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            // Raw IOMedia descriptors use the disk synchronization ioctl. Rust's
+            // Apple File::sync_all uses F_FULLFSYNC, a filesystem fcntl operation.
+            // Zero offset/length/options requests the whole medium, without a barrier-only shortcut.
+            let request = DiskSynchronize {
+                offset: 0,
+                length: 0,
+                options: 0,
+                reserved: [0; 4],
+            };
+            // SAFETY: retained disk descriptor, initialized repr(C) disk.h input.
+            // The SDK ABI is also checked by tools/native/darwin_disk_abi.c.
+            if unsafe { libc::ioctl(self.file.as_raw_fd(), 0x80186416, &request) } != 0 {
+                let error = io::Error::last_os_error();
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("native raw-cache synchronization failed: {error}"),
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
         self.file.sync_all()
     }
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct DiskSynchronize {
+    offset: u64,
+    length: u64,
+    options: u32,
+    reserved: [u8; 4],
 }
 #[cfg(target_os = "macos")]
 fn query(file: &File) -> io::Result<(Geometry, Binding)> {
@@ -217,6 +249,14 @@ fn query(file: &File) -> io::Result<(Geometry, Binding)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn disk_synchronize_layout_matches_darwin_disk_header() {
+        assert_eq!(std::mem::size_of::<DiskSynchronize>(), 24);
+        assert_eq!(std::mem::align_of::<DiskSynchronize>(), 8);
+        assert_eq!(std::mem::offset_of!(DiskSynchronize, options), 16);
+        assert_eq!(std::mem::offset_of!(DiskSynchronize, reserved), 20);
+    }
     #[test]
     fn ordinary_file_is_not_a_native_disk_capability() {
         let f = tempfile::tempfile().unwrap();
