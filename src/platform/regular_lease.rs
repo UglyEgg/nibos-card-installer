@@ -130,6 +130,14 @@ impl fmt::Debug for Lease {
     }
 }
 impl Lease {
+    /// A successful release acknowledgement requires an explicit successful unlock.
+    /// Drop remains the fallback on abandonment or errors, without acknowledging success.
+    pub fn release(self) -> Result<()> {
+        self.review
+            .file
+            .unlock()
+            .context("release held regular-file claim")
+    }
     pub fn verify(&mut self) -> Result<()> {
         if !self.valid {
             return Err(Changed.into());

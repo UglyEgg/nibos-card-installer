@@ -240,7 +240,7 @@ pub fn serve_review(mut channel: Channel, review: Review) -> Result<End> {
                 channel.send(&Response::Checked { sequence })?;
             }
             Request::Release { .. } => {
-                drop(held); // Cleanup precedes acknowledgement; failed acknowledgement is not success.
+                held.release()?; // Failed cleanup never receives a successful acknowledgement.
                 channel.send(&Response::Released { sequence })?;
                 return Ok(End::Released);
             }

@@ -40,7 +40,8 @@ constructor. Its offer contains version 2, a fresh random lease token and capaci
 The only requests are `check` (identity/capacity) and `release`. A request must have
 the exact connection's token and the next sequence number, starting at 1. Unknown
 operations/fields, stale sequences, foreign tokens and invalid frames terminate
-the session. Release drops the claim before sending its acknowledgement.
+the session. Release explicitly unlocks the claim and drops its file before sending
+its acknowledgement; an unlock failure is an error and receives no successful receipt.
 
 Frames contain a four-byte big-endian length and JSON, capped at 4,096 bytes.
 EOF before a frame means abandonment; truncated frames are errors. Read/write and
