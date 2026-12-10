@@ -15,8 +15,10 @@ pub mod target_backend;
 pub mod inventory;
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod metadata_process;
+pub mod native_io;
 pub mod native_session;
 pub mod regular_lease;
+pub mod sector_io;
 pub mod topology;
 pub mod topology_source;
 pub mod unavailable;

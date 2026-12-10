@@ -95,11 +95,59 @@ def transfer(fd, flush):
     return observed.hexdigest()
 
 
+BYTE_EDITS = [(1, b'nibos-byte-io'), (511, b'cross-sector-write'),
+              (4093, b'provision-byte-write'), (SIZE - 37, b'last-sector-marker')]
+
+def expected_worker_digest():
+    result = hashlib.sha256()
+    for index in range(SIZE // BLOCK):
+        seed = hashlib.sha256(b'nibos-owned-media-v1' + index.to_bytes(4, 'big')).digest()
+        data = bytearray(seed * (BLOCK // len(seed)))
+        start = index * BLOCK
+        for offset, patch in BYTE_EDITS:
+            lo, hi = max(start, offset), min(start + BLOCK, offset + len(patch))
+            if lo < hi: data[lo-start:hi-start] = patch[lo-offset:hi-offset]
+        result.update(data)
+    return result.hexdigest()
+
+
+def rust_transfer(fd):
+    name = 'nibos-native-io-worker.exe' if sys.platform == 'win32' else 'nibos-native-io-worker'
+    worker = Path(__file__).resolve().parents[2] / 'tools/native-worker/target/release' / name
+    if not worker.is_file(): raise RuntimeError('reviewed native Rust worker has not been built')
+    run = subprocess.run([str(worker), '--owned-stdin-capability'], stdin=fd,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+    if run.returncode != 0:
+        raise RuntimeError('native Rust I/O worker failed: ' + run.stderr.decode('utf-8', errors='replace')[:8192])
+    if len(run.stdout) > 16384: raise RuntimeError('oversized Rust worker result')
+    result = json.loads(run.stdout)
+    if (result.get('backend') != 'rust-sector-io' or result.get('bytes') != SIZE
+            or result.get('unaligned_edits') != len(BYTE_EDITS)
+            or result.get('sha256') != expected_worker_digest()):
+        raise RuntimeError('Rust worker differs from independent byte-edit model')
+    return result
+
+
+def windows_readback(api, fd):
+    import msvcrt
+    os.lseek(fd, 0, os.SEEK_SET)
+    # Independently read the same retained object through a separately aligned native buffer.
+    storage = C.create_string_buffer(BLOCK + 65535)
+    address = C.addressof(storage); aligned = address + (-address % 65536)
+    result = hashlib.sha256()
+    for _ in range(SIZE // BLOCK):
+        count = U32()
+        if not api['read'](msvcrt.get_osfhandle(fd), aligned, BLOCK, C.byref(count), None) or count.value != BLOCK:
+            raise RuntimeError('independent native readback failed')
+        result.update(C.string_at(aligned, BLOCK))
+    return result.hexdigest()
+
+
 def command(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90).stdout
 
 
-def mac_probe(directory):
+def mac_probe(directory, use_rust=False):
     import fcntl
     import struct
     image = directory / 'owned.img'
@@ -123,10 +171,12 @@ def mac_probe(directory):
             count = struct.unpack('=Q', fcntl.ioctl(fd, 0x40086419, bytes(8)))[0]
             if sector not in (512, 4096) or sector * count != SIZE:
                 raise RuntimeError('opened owned image capacity mismatch')
-            digest = transfer(fd, os.fsync)
+            rust_result = rust_transfer(fd) if use_rust else None
+            digest = rust_result["sha256"] if use_rust else transfer(fd, os.fsync)
         finally:
             os.close(fd)
         result = {'bytes': SIZE, 'sha256': digest, 'owned_virtual_media': True, 'metadata': observation}
+        if use_rust: result['rust_io'] = rust_result
     except Exception as error:
         failures.append(error)
     try:
@@ -156,11 +206,12 @@ def windows_api():
         'open': bind(kernel, 'CreateFileW', [C.c_wchar_p, U32, U32, PTR, U32, U32, PTR], PTR),
         'ioctl': bind(kernel, 'DeviceIoControl', [PTR, U32, PTR, U32, PTR, U32, C.POINTER(U32), PTR], C.c_int),
         'flush': bind(kernel, 'FlushFileBuffers', [PTR], C.c_int),
+        'read': bind(kernel, 'ReadFile', [PTR, PTR, U32, C.POINTER(U32), PTR], C.c_int),
     }
     return api
 
 
-def windows_probe(directory):
+def windows_probe(directory, use_rust=False):
     import msvcrt
     api = windows_api()
     def checked(status, phase):
@@ -181,7 +232,8 @@ def windows_probe(directory):
         path = C.create_unicode_buffer(1024); length = U32(C.sizeof(path))
         checked(api['path'](handle, C.byref(length), path), 'GetVirtualDiskPhysicalPath')
         expected_number = windows_number(path.value)
-        raw = api['open'](path.value, 0xc0000000, 3, None, 3, 0x80, None)
+        flags = 0xa0000080 if use_rust else 0x80  # NO_BUFFERING | WRITE_THROUGH for Rust adapter qualification.
+        raw = api['open'](path.value, 0xc0000000, 3, None, 3, flags, None)
         if raw == PTR(-1).value:
             raise RuntimeError(f'open owned virtual disk failed: {C.get_last_error()}')
         fd = None
@@ -196,7 +248,13 @@ def windows_probe(directory):
             def flush(descriptor):
                 if not api['flush'](msvcrt.get_osfhandle(descriptor)):
                     raise RuntimeError(f'native flush failed: {C.get_last_error()}')
-            result = {'bytes': SIZE, 'sha256': transfer(fd, flush), 'owned_virtual_media': True}
+            if use_rust:
+                worker_result = rust_transfer(fd)
+                digest = windows_readback(api, fd)
+                if digest != worker_result['sha256']: raise RuntimeError('independent raw readback differs from Rust result')
+                result = {'bytes': SIZE, 'sha256': digest, 'owned_virtual_media': True, 'rust_io': worker_result, 'independent_raw_readback': True}
+            else:
+                result = {'bytes': SIZE, 'sha256': transfer(fd, flush), 'owned_virtual_media': True}
         finally:
             if fd is not None: os.close(fd)
             elif raw is not None: api['close'](raw)
@@ -214,10 +272,11 @@ def windows_probe(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compile-check', action='store_true')
+    parser.add_argument('--rust-worker', action='store_true', help='use the fixed, source-built CI worker with only the already-opened capability')
     parser.add_argument('--run-owned-media', action='store_true')
     parser.add_argument('--confirm-disposable-media', action='store_true')
     args = parser.parse_args()
-    if args.compile_check and not args.run_owned_media and not args.confirm_disposable_media:
+    if args.compile_check and not args.run_owned_media and not args.confirm_disposable_media and not args.rust_worker:
         if sys.platform == 'win32': windows_api()
         print(json.dumps({'compile_check': True, 'raw_device_opened': False})); return
     if not args.run_owned_media or not args.confirm_disposable_media or args.compile_check:
@@ -228,7 +287,7 @@ def main():
     directory = Path(tempfile.mkdtemp(prefix='nibos-owned-media-')).resolve()
     # On any ambiguous failure leave the backing file for ephemeral runner teardown.
     # Never delete an image that might still be attached.
-    result = mac_probe(directory) if sys.platform == 'darwin' else windows_probe(directory)
+    result = mac_probe(directory, args.rust_worker) if sys.platform == 'darwin' else windows_probe(directory, args.rust_worker)
     shutil.rmtree(directory)
     print(json.dumps(result | {'platform': sys.platform, 'commit': os.environ.get('GITHUB_SHA'), 'physical_usb_qualified': False}))
 

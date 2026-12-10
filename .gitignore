@@ -7,3 +7,5 @@
 *.log
 __pycache__/
 /.flatpak-builder/
+
+/tools/native-worker/target/

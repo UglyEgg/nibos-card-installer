@@ -146,6 +146,8 @@ The [topology collectors and helper ownership contract](docs/native-helper-contr
 the graph, metadata source projections, regular-file proof and remaining native safety gates.
 The [local-session stage](docs/native-session.md) adds same-user IPC and connection-bound
 file claims; installed-service authorization and native card writing remain unavailable.
+The [native sector-I/O stage](docs/native-io.md) tests aligned native handles against
+the shared byte-I/O contract before those operations can be exposed by the installer.
 
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical

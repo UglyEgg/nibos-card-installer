@@ -57,6 +57,21 @@ class OwnedMediaGuards(unittest.TestCase):
                         os.write(fd, b'corrupted')
                 with self.assertRaisesRegex(RuntimeError, 'readback mismatch|short native readback'):
                     probe.transfer(f.fileno(), corrupt)
+    def test_rust_worker_digest_model_matches_independent_file_edits(self):
+        import hashlib
+        with tempfile.TemporaryFile() as f:
+            f.truncate(probe.SIZE)
+            probe.transfer(f.fileno(), lambda fd:None)
+            for offset, data in probe.BYTE_EDITS:
+                os.lseek(f.fileno(), offset, os.SEEK_SET)
+                os.write(f.fileno(), data)
+            os.lseek(f.fileno(), 0, os.SEEK_SET)
+            digest = hashlib.sha256()
+            while True:
+                data = os.read(f.fileno(), probe.BLOCK)
+                if not data: break
+                digest.update(data)
+            self.assertEqual(digest.hexdigest(), probe.expected_worker_digest())
     def test_transfer_proves_full_file_readback_without_reopening_path(self):
         with tempfile.TemporaryFile() as f:
             f.truncate(probe.SIZE)

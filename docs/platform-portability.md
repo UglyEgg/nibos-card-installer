@@ -77,6 +77,10 @@ The [owned virtual-media probe](native-owned-media.md) is prepared as a separate
 manual-only step. Normal CI checks its source/ABI without attaching a disk. Its live
 run requires separate operator authorization for owned virtual-block access.
 
+The [native sector-I/O stage](native-io.md) adapts the shared writer's byte-level
+operations to aligned native handles. Its capability-only worker is a separate CI
+crate using the actual app modules; it is not a packaged or privileged installer helper.
+
 ## Implementation sequence
 
 1. Obtain native build/test results for the foundation; correct compile and fixture failures.
