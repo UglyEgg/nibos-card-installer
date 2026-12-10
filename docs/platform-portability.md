@@ -16,6 +16,9 @@ The [topology and resource-ownership stage](native-helper-contract.md) adds the 
 policy/regular-file proof on `native-topology-lease`, with native media operations disabled.
 The subsequent `native-topology-collectors` stage adds explicit metadata queries and
 fixture normalization with unresolved backing preserved; live collection is not qualified.
+The [local-session stage](native-session.md) on `native-helper-session` adds same-user
+kernel/pipe credentials, bounded framing and a held regular-file session. It does not
+implement installed-service authentication or enable native media operations.
 
 ## Shared application and OS boundaries
 

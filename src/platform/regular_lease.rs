@@ -96,6 +96,9 @@ impl Review {
             size,
         })
     }
+    pub fn capacity(&self) -> u64 {
+        self.size
+    }
     pub fn try_lock(self) -> Result<Lease> {
         match self.file.try_lock() {
             Ok(()) => (),

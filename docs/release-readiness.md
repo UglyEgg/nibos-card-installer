@@ -40,7 +40,9 @@ synthetic replay checks; live collector behavior and native card operations are 
 The [topology/ownership stage](native-helper-contract.md) adds graph assessment and
 regular-file lease tests. The following collector stage adds incomplete metadata-only
 source projections and synthetic replay; no live query or native device qualification is
-claimed. These stages do not qualify a native service, IPC channel or device lease.
+claimed. The [local-session stage](native-session.md) adds bounded same-user IPC and
+read-only file-claim lifecycle checks. These stages do not qualify an installed native
+service, privileged authorization or device lease.
 Existing local package artifacts and installed components retain their earlier source identity.
 
 ## Remaining release gates

@@ -144,6 +144,8 @@ The [read-only native inventory diagnostic](docs/native-inventory.md) is a separ
 development stage; it is separate from GUI card selection and writing.
 The [topology collectors and helper ownership contract](docs/native-helper-contract.md) describes
 the graph, metadata source projections, regular-file proof and remaining native safety gates.
+The [local-session stage](docs/native-session.md) adds same-user IPC and connection-bound
+file claims; installed-service authorization and native card writing remain unavailable.
 
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical

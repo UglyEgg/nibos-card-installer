@@ -2,8 +2,10 @@
 
 Status: topology assessment, metadata-only source collectors and a read-only
 regular-file ownership proof are implemented. Live native collector behavior is
-unqualified. Authenticated helper IPC and native device leases are not implemented. macOS/Windows writing, backup and eject remain
-disabled. Nothing in this stage changes the existing Linux helper protocol 1.
+unqualified. Installed-helper authentication and native device leases are not implemented.
+The [local-session stage](native-session.md) adds same-user IPC and a read-only
+regular-file session, without installed-service authorization. macOS/Windows writing,
+backup and eject remain disabled. Nothing in this stage changes the existing Linux helper protocol 1.
 
 ## Topology assessment
 
