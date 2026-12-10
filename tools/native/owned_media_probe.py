@@ -104,7 +104,7 @@ def mac_probe(directory):
         metadata = plistlib.loads(command('/usr/sbin/diskutil', 'info', '-plist', device))
         if (metadata.get('DeviceNode') != device or metadata.get('Whole') is not True
                 or metadata.get('VirtualOrPhysical') != 'Virtual' or metadata.get('TotalSize') != SIZE):
-            raise RuntimeError('owned image metadata is inconsistent')
+            raise RuntimeError('owned image metadata is inconsistent: ' + json.dumps({'node_matches':metadata.get('DeviceNode') == device, 'whole':metadata.get('Whole'), 'virtual_or_physical':metadata.get('VirtualOrPhysical'), 'total_size':metadata.get('TotalSize'), 'size':metadata.get('Size')}))
         raw = '/dev/r' + device.removeprefix('/dev/')
         fd = os.open(raw, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
