@@ -75,4 +75,4 @@ jobs:
           python tools/build_macos_bootstrap.py --output out/macos-ci/nibos-card-installer.app
           out/macos-ci/nibos-card-installer.app/Contents/MacOS/nibos-card-installer --native-helper-status > helper-status.json
           out/macos-ci/nibos-card-installer.app/Contents/MacOS/nibos-card-helper --native-bootstrap-version > helper-version.json
-          python -c "import json; s=json.load(open('helper-status.json')); v=json.load(open('helper-version.json')); assert s['state']=='not_registered' and s['physical_operations_available'] is False; assert v['native_bootstrap_protocol']==1 and v['physical_operations_available'] is False"
+          python -c "import json; s=json.load(open('helper-status.json')); v=json.load(open('helper-version.json')); print(json.dumps({'status':s,'version':v})); assert s['state'] in ('not_registered','not_found') and s['physical_operations_available'] is False; assert v['native_bootstrap_protocol']==1 and v['physical_operations_available'] is False"

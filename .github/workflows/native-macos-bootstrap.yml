@@ -1,7 +1,7 @@
 name: macOS helper bridge (no registration)
 on:
   push:
-    branches: [native-macos-helper-bootstrap, native-macos-bootstrap-diagnostic]
+    branches: [native-macos-helper-bootstrap, native-macos-bootstrap-diagnostic, native-macos-bootstrap-cold-state]
   workflow_dispatch:
 permissions:
   contents: read

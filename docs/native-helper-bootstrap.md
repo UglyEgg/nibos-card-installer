@@ -1,6 +1,9 @@
 # macOS helper bootstrap
 
-Status: development implementation; native compilation and bundle checks are pending.
+Status: the actual framework bridge compiled on both Mac architectures. A cold,
+unregistered development bundle reports `not_found` on the tested macOS 15 VMs;
+this is retained distinctly from `not_registered`, rather than inferred as activation.
+The full bundle check requires a non-active state and disabled card operations.
 Requires macOS 13 or later. Windows elevation is a separate implementation stage.
 Card operations remain disabled on both platforms.
 
@@ -16,6 +19,11 @@ UID alone is not authentication. The daemon refuses to run unprivileged, bounds
 active connections to eight, expires each connection after five seconds and exits
 after ten idle seconds. Its connection set closes atomically before idle exit.
 RPC callbacks own their state and retain no caller buffer pointer after a timeout.
+Status and setup first validate the bounded, fixed daemon plist and embedded helper
+independently of the system's registration state. A missing or altered resource
+rejects before an `SMAppService` query or registration attempt. The first registration
+may return an error while recording pending approval; the report preserves that
+code alongside `approval_required`. That state does not mean the helper is active.
 
 This proves neither per-operation authorization nor device ownership. Those must
 be added before any write/backup/eject method. Registration or a successful root
@@ -41,7 +49,7 @@ Mac package, Developer ID signature, notarization or release qualification.
 Explicit CLI setup commands are `--register-native-helper` and
 `--unregister-native-helper`; `--probe-native-helper` checks an already available
 root service. These require the matching app bundle and an unprivileged caller.
-Neither registration nor a probe is invoked by ordinary CI. Do not run setup on an
+Ordinary CI makes no registration request or root-service connection. Do not run setup on an
 owner's machine as part of a build or a status check.
 
 CI first compiles the actual Objective-C framework bridge and tests rejection of

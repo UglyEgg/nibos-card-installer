@@ -111,8 +111,29 @@ _Static_assert(SMAppServiceStatusNotFound == 3, "Rust missing state");
 
 static BOOL has_app_bundle(void) {
     NSBundle *bundle = NSBundle.mainBundle;
-    return [bundle.bundleIdentifier isEqualToString:@"io.github.uglyegg.nibos-card-installer"]
-        && [bundle.bundleURL.pathExtension isEqualToString:@"app"];
+    if (![bundle.bundleIdentifier isEqualToString:@"io.github.uglyegg.nibos-card-installer"]
+        || [bundle.bundleURL.pathExtension caseInsensitiveCompare:@"app"] != NSOrderedSame) return NO;
+    NSURL *plistURL = [bundle.bundleURL URLByAppendingPathComponent:
+        [@"Contents/Library/LaunchDaemons/" stringByAppendingString:ServicePlist]];
+    NSFileHandle *file = [NSFileHandle fileHandleForReadingFromURL:plistURL error:nil];
+    if (!file) return NO;
+    NSData *data = [file readDataUpToLength:4097 error:nil];
+    BOOL closed = [file closeAndReturnError:nil];
+    if (!closed || !data || data.length > 4096) return NO;
+    id parsed = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nil error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *plist = parsed;
+    NSSet *keys = [NSSet setWithArray:@[@"Label", @"BundleProgram", @"ProgramArguments", @"MachServices", @"ProcessType"]];
+    if (![[NSSet setWithArray:plist.allKeys] isEqualToSet:keys]) return NO;
+    if (![plist[@"Label"] isEqual:ServiceName]
+        || ![plist[@"BundleProgram"] isEqual:@"Contents/MacOS/nibos-card-helper"]
+        || ![plist[@"ProgramArguments"] isEqual:@[@"nibos-card-helper", @"--native-service"]]
+        || ![plist[@"MachServices"] isEqual:@{ServiceName: @YES}]
+        || ![plist[@"ProcessType"] isEqual:@"Background"]) return NO;
+    NSURL *helper = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/MacOS/nibos-card-helper"];
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:helper.path error:nil];
+    return [attributes[NSFileType] isEqual:NSFileTypeRegular]
+        && [NSFileManager.defaultManager isExecutableFileAtPath:helper.path];
 }
 
 static int registration_error(NSError *error) {

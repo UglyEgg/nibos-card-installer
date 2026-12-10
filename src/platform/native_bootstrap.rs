@@ -2,7 +2,7 @@
 use anyhow::{Result, bail};
 use serde::Serialize;
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     NotRegistered,
@@ -15,6 +15,8 @@ pub struct Report {
     native_bootstrap_protocol: u32,
     state: State,
     physical_operations_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registration_code: Option<i32>,
 }
 #[cfg(any(target_os = "macos", test))]
 fn state(code: i32) -> Result<State> {
@@ -45,6 +47,7 @@ pub fn status() -> Result<Report> {
             native_bootstrap_protocol: 1,
             state,
             physical_operations_available: false,
+            registration_code: None,
         })
     }
     #[cfg(not(target_os = "macos"))]
@@ -58,11 +61,13 @@ pub fn register() -> Result<Report> {
         super::ensure_unprivileged_gui()?;
         // SAFETY: fixed service and plist; no caller pathname, command or environment input.
         let code = unsafe { nibos_macos_service_register() };
+        let mut report = status()?;
         anyhow::ensure!(
-            code == 0,
-            "managed helper registration failed ({code}); check app installation and System Settings approval"
+            code == 0 || matches!(report.state, State::Enabled | State::ApprovalRequired),
+            "managed helper registration did not complete ({code}); check app installation and System Settings approval"
         );
-        status()
+        report.registration_code = Some(code);
+        Ok(report)
     }
     #[cfg(not(target_os = "macos"))]
     bail!("managed helper registration requires macOS 13 or later")
@@ -131,6 +136,7 @@ mod tests {
                 native_bootstrap_protocol: 1,
                 state: state(code).unwrap(),
                 physical_operations_available: false,
+                registration_code: None,
             };
             let value = serde_json::to_value(report).unwrap();
             assert_eq!(value["physical_operations_available"], false);
