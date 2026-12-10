@@ -2,7 +2,7 @@ name: check
 
 on:
   push:
-    branches-ignore: [native-owned-media-approved]
+    branches-ignore: [native-owned-media-approved, native-macos-bootstrap-diagnostic]
   pull_request:
   workflow_dispatch:
 
