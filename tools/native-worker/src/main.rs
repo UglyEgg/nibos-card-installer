@@ -123,3 +123,7 @@ fn exercise(
         serde_json::json!({"backend":"rust-sector-io","bytes":SIZE,"sha256":format!("{:x}",hash.finalize()),"sector":g.sector,"alignment":g.alignment,"unaligned_edits":4,"physical_usb_qualified":false}),
     )
 }
+
+#[cfg(windows)]
+#[path = "../../../src/platform/windows_bootstrap_gate.rs"]
+pub mod windows_bootstrap_gate;

@@ -9,3 +9,5 @@ pub use crate::windows_helper_trust;
 
 #[path = "../../../src/platform/windows_launcher.rs"]
 pub mod windows_launcher;
+
+pub use crate::windows_bootstrap_gate;

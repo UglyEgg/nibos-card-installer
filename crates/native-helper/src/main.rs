@@ -17,3 +17,7 @@ fn main() -> std::io::Result<()> {
         "this native helper requires macOS or Windows; Linux uses its existing host component",
     ))
 }
+
+#[cfg(windows)]
+#[path = "../../../src/platform/windows_bootstrap_gate.rs"]
+pub mod windows_bootstrap_gate;

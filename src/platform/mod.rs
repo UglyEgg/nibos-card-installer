@@ -178,3 +178,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(windows)]
+pub mod windows_bootstrap_gate;

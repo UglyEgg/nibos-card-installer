@@ -433,7 +433,7 @@ mod tests {
     fn protected_native_executable_is_readable_but_user_owned_paths_are_rejected() {
         use windows_sys::Win32::UI::Shell::FOLDERID_System;
         let system = known_folder(&FOLDERID_System).unwrap();
-        let path = system.join("whoami.exe");
+        let path = system.join("WindowsPowerShell/v1.0/powershell.exe");
         check_path(&path).unwrap();
         let file = File::open(&path).unwrap();
         let mut held = InstalledHelper {
@@ -444,10 +444,20 @@ mod tests {
         };
         held.revalidate().unwrap();
         let mut process = std::process::Command::new(held.checked_path().unwrap())
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::ReadLine() | Out-Null",
+            ])
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        use std::os::windows::io::AsHandle;
+        let verified = held.verify_process_image(process.as_handle());
+        drop(process.stdin.take()); // Release the live fixture even if verification failed.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             if process.try_wait().unwrap().is_some() {
@@ -460,14 +470,13 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        use std::os::windows::io::AsHandle;
-        held.verify_process_image(process.as_handle()).unwrap();
+        verified.unwrap();
         held.path = system.join("where.exe");
         assert!(
             held.revalidate().is_err(),
             "another protected executable is still a different object"
         );
-        held.path = system.join("whoami.exe");
+        held.path = system.join("WindowsPowerShell/v1.0/powershell.exe");
         assert!(
             held.checked_path().is_err(),
             "restoring a path cannot revive an invalid claim"

@@ -51,8 +51,16 @@ References: [known folders](https://learn.microsoft.com/en-us/windows/win32/api/
 installed helper's bounded version report before UAC, requires its isolated static
 CRT build, then invokes `ShellExecuteExW` with `runas`, a fixed argument and a
 retained process handle. It does not construct shell commands or accept helper
-paths. Cancellation reported by Windows remains cancellation. The child only checks
-its elevated token and exits; it cannot open a file or device on request.
+paths. Cancellation reported by Windows remains cancellation. The child checks its elevated token and waits on a fresh, protected Windows event
+while its controller verifies the live process image. The controller then releases
+it to exit. The event name is a system-random 256-bit nonce; it carries no file,
+device or operation request. Existing events are refused, event handles are not
+inherited, and the child's wait expires after 15 seconds. The event gives the owner
+control and SYSTEM/administrators wait access. It cannot authorize card access.
+
+This live gate addresses a native test finding: querying an already exited Windows
+process image can fail even with its process handle retained. A sleep would leave
+the verification race. The controller verifies before signaling the gate instead.
 
 The launcher retains both executable and process handles through the bounded wait,
 including an identity rejection. It reports a timeout as an unknown outcome and

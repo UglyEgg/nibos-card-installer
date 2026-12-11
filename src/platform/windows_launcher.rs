@@ -71,6 +71,7 @@ struct Launched {
     process: OwnedHandle,
     // Retain the executable's no-write/delete-sharing claim through the entire child lifetime.
     executable: InstalledHelper,
+    gate: super::windows_bootstrap_gate::Controller,
 }
 impl Launched {
     fn start(mut executable: InstalledHelper) -> Result<Self> {
@@ -101,7 +102,10 @@ impl Launched {
                 .context("helper installation has no directory")?,
         )?;
         let verb: Vec<_> = "runas\0".encode_utf16().collect();
-        let arguments: Vec<_> = "--native-elevation-check\0".encode_utf16().collect();
+        let gate = super::windows_bootstrap_gate::Controller::new()?;
+        let arguments: Vec<_> = format!("--native-elevation-check {}\0", gate.nonce())
+            .encode_utf16()
+            .collect();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
@@ -129,6 +133,7 @@ impl Launched {
         Ok(Self {
             process,
             executable,
+            gate,
         })
     }
     fn wait(mut self) -> Result<()> {
@@ -142,7 +147,10 @@ impl Launched {
             self.executable
                 .verify_process_image(self.process.as_handle())
         })();
+        let release = self.gate.release();
         let completion = self.wait_for_exit();
+        // Still reap/observe the child if release failed; a failure is never success.
+        release?;
         match (identity, completion) {
             (Ok(()), Ok(())) => self.executable.revalidate(),
             (Err(identity), Err(completion)) => {

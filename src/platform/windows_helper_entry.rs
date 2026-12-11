@@ -43,15 +43,21 @@ pub fn is_elevated() -> io::Result<bool> {
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Version,
-    ElevationCheck,
+    ElevationCheck(String),
 }
 fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
-    if args.len() == 1 {
-        match args[0].to_str() {
-            Some("--native-bootstrap-version") => return Ok(Mode::Version),
-            Some("--native-elevation-check") => return Ok(Mode::ElevationCheck),
-            _ => (),
-        }
+    if args.len() == 1 && args[0] == "--native-bootstrap-version" {
+        return Ok(Mode::Version);
+    }
+    if args.len() == 2
+        && args[0] == "--native-elevation-check"
+        && let Some(nonce) = args[1].to_str()
+        && nonce.len() == 64
+        && nonce
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Ok(Mode::ElevationCheck(nonce.into()));
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -67,7 +73,7 @@ pub fn run() -> io::Result<()> {
             );
             Ok(())
         }
-        Mode::ElevationCheck => {
+        Mode::ElevationCheck(nonce) => {
             if !cfg!(target_feature = "crt-static") {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -80,7 +86,9 @@ pub fn run() -> io::Result<()> {
                     "native helper is not elevated",
                 ));
             }
-            Ok(()) // No paths, requests, device opens or administrative mutations.
+            // Hold the process image live until its controller verifies and releases it.
+            // This gate is not an operation request or authorization capability.
+            super::windows_bootstrap_gate::wait(&nonce)
         }
     }
 }
@@ -94,8 +102,8 @@ mod tests {
             Mode::Version
         );
         assert_eq!(
-            mode(&["--native-elevation-check".into()]).unwrap(),
-            Mode::ElevationCheck
+            mode(&["--native-elevation-check".into(), "a".repeat(64).into()]).unwrap(),
+            Mode::ElevationCheck("a".repeat(64))
         );
         for args in [
             vec![],
