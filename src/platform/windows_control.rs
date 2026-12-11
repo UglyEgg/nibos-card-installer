@@ -8,6 +8,10 @@ use std::{
     mem,
     os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     ptr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -38,9 +42,10 @@ use windows_sys::Win32::{
     },
 };
 const MAX_FRAME: usize = 4096;
-fn deadline(timeout: Duration) -> Result<Instant> {
+const OPERATION_FRAME: usize = 128 * 1024;
+fn deadline(timeout: Duration, maximum: u64) -> Result<Instant> {
     ensure!(
-        !timeout.is_zero() && timeout <= Duration::from_secs(60),
+        !timeout.is_zero() && timeout <= Duration::from_secs(maximum),
         "invalid control session lifetime"
     );
     Instant::now()
@@ -175,7 +180,18 @@ impl Listener {
     }
     /// `child` must be the retained OS-returned launch handle, never an IPC PID.
     pub fn accept(self, child: BorrowedHandle<'_>, timeout: Duration) -> Result<Endpoint> {
-        let until = deadline(timeout)?;
+        self.accept_inner(child, timeout, false)
+    }
+    pub fn accept_operation(self, child: BorrowedHandle<'_>) -> Result<Endpoint> {
+        self.accept_inner(child, Duration::from_secs(7200), true)
+    }
+    fn accept_inner(
+        self,
+        child: BorrowedHandle<'_>,
+        timeout: Duration,
+        operation: bool,
+    ) -> Result<Endpoint> {
+        let until = deadline(timeout, if operation { 7200 } else { 60 })?;
         let peer = child.try_clone_to_owned()?;
         live(&peer)?;
         loop {
@@ -204,6 +220,12 @@ impl Listener {
             peer,
             until,
             valid: true,
+            max_frame: if operation {
+                OPERATION_FRAME
+            } else {
+                MAX_FRAME
+            },
+            stop: None,
         })
     }
 }
@@ -215,6 +237,8 @@ pub struct Endpoint {
     peer: OwnedHandle,
     until: Instant,
     valid: bool,
+    max_frame: usize,
+    stop: Option<Arc<AtomicBool>>,
 }
 impl Endpoint {
     pub fn connect(
@@ -223,8 +247,30 @@ impl Endpoint {
         controller_created: u64,
         timeout: Duration,
     ) -> Result<Self> {
+        Self::connect_inner(nonce, controller_pid, controller_created, timeout, false)
+    }
+    pub fn connect_operation(
+        nonce: &str,
+        controller_pid: u32,
+        controller_created: u64,
+    ) -> Result<Self> {
+        Self::connect_inner(
+            nonce,
+            controller_pid,
+            controller_created,
+            Duration::from_secs(7200),
+            true,
+        )
+    }
+    fn connect_inner(
+        nonce: &str,
+        controller_pid: u32,
+        controller_created: u64,
+        timeout: Duration,
+        operation: bool,
+    ) -> Result<Self> {
         let name = pipe_name(nonce)?;
-        let until = deadline(timeout)?;
+        let until = deadline(timeout, if operation { 7200 } else { 60 })?;
         ensure!(controller_pid != 0, "invalid controller process");
         let raw = unsafe {
             OpenProcess(
@@ -288,9 +334,35 @@ impl Endpoint {
             peer,
             until,
             valid: true,
+            max_frame: if operation {
+                OPERATION_FRAME
+            } else {
+                MAX_FRAME
+            },
+            stop: None,
+        })
+    }
+    /// Split one authenticated operation channel into one reader and one writer.
+    /// Both retain the same kernel process object; no handle number is exported.
+    pub fn operation_reader(&self, stop: Arc<AtomicBool>) -> Result<Self> {
+        ensure!(
+            self.max_frame == OPERATION_FRAME,
+            "not an operation channel"
+        );
+        self.check()?;
+        Ok(Self {
+            file: self.file.try_clone()?,
+            peer: self.peer.try_clone()?,
+            until: self.until,
+            valid: self.valid,
+            max_frame: self.max_frame,
+            stop: Some(stop),
         })
     }
     fn check(&self) -> Result<()> {
+        if self.stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst)) {
+            return Err(crate::cancel::Cancelled.into());
+        }
         ensure!(self.valid, "control channel invalidated");
         ensure!(
             Instant::now() < self.until,
@@ -337,7 +409,7 @@ impl Endpoint {
         }
         Ok(())
     }
-    fn await_controller_close(&self) -> Result<()> {
+    pub(crate) fn await_controller_close(&self) -> Result<()> {
         loop {
             self.check()?;
             let mut available = 0;
@@ -366,7 +438,7 @@ impl Endpoint {
         let result = (|| {
             let bytes = serde_json::to_vec(frame)?;
             ensure!(
-                !bytes.is_empty() && bytes.len() <= MAX_FRAME,
+                !bytes.is_empty() && bytes.len() <= self.max_frame,
                 "control frame exceeds bound"
             );
             self.write_all(&(bytes.len() as u32).to_be_bytes())?;
@@ -383,7 +455,7 @@ impl Endpoint {
             self.read_exact(&mut header)?;
             let count = u32::from_be_bytes(header) as usize;
             ensure!(
-                count > 0 && count <= MAX_FRAME,
+                count > 0 && count <= self.max_frame,
                 "invalid control frame length"
             );
             let mut bytes = vec![0u8; count];
@@ -459,6 +531,31 @@ mod tests {
     use super::*;
     use std::os::windows::io::BorrowedHandle;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+    #[test]
+    fn operation_channel_has_separate_bounds_and_its_reader_can_be_stopped() {
+        let listener = Listener::bind().unwrap();
+        let nonce = listener.nonce().to_owned();
+        let pid = unsafe { GetCurrentProcessId() };
+        let process = unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess()) };
+        let created = creation_time(process).unwrap();
+        let client = std::thread::spawn(move || -> Result<()> {
+            let mut channel = Endpoint::connect_operation(&nonce, pid, created)?;
+            let data: Vec<u8> = channel.receive()?;
+            ensure!(data == vec![5; 16384], "operation bytes changed");
+            channel.send(&true)?;
+            channel.await_controller_close()
+        });
+        let mut endpoint = listener.accept_operation(process).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut reader = endpoint.operation_reader(stop.clone()).unwrap();
+        endpoint.send(&vec![5u8; 16384]).unwrap();
+        assert!(reader.receive::<bool>().unwrap());
+        stop.store(true, Ordering::SeqCst);
+        assert!(reader.receive::<bool>().is_err());
+        drop(reader);
+        drop(endpoint);
+        client.join().unwrap().unwrap();
+    }
     #[test]
     fn native_pipe_binds_both_kernel_peers_and_completes_the_bounded_exchange() {
         let listener = Listener::bind().unwrap();

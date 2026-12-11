@@ -1,14 +1,15 @@
 //! Shared native installation preparation. No device discovery, path opener or elevation.
 use crate::{cancel, image, provision, write};
 use anyhow::{Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Seek, Write},
     sync::atomic::AtomicBool,
 };
 
 /// Read-only review information. No path or handle can be promoted to device authority.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImageReview {
     pub edition: String,
     pub version: String,
@@ -90,7 +91,7 @@ impl PreparedInstall {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::{
@@ -173,7 +174,7 @@ mod tests {
             );
         }
     }
-    fn source() -> (tempfile::TempDir, PreparedInstall, Vec<u8>) {
+    pub(crate) fn source() -> (tempfile::TempDir, PreparedInstall, Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dslot-test-rg-ds-plus.img.xz");
         let raw = vec![0x5a; 4096];

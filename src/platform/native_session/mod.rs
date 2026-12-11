@@ -15,6 +15,10 @@ use unix as os;
 #[cfg(windows)]
 use windows as os;
 
+pub(crate) fn fresh_nonce() -> Result<String> {
+    Ok(os::random()?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub const VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 4096;
 const HELLO: &[u8; 4] = b"NIS2";

@@ -143,18 +143,14 @@ fn removable_bus(file: &File) -> Result<u32> {
     );
     Ok(bus)
 }
-fn wide(value: &str) -> Result<Vec<u16>> {
-    ensure!(!value.contains('\0'), "invalid native volume name");
-    Ok(value.encode_utf16().chain(Some(0)).collect())
-}
 fn text(buffer: &[u16]) -> Result<String> {
     let n = buffer
         .iter()
         .position(|c| *c == 0)
         .context("unterminated native volume name")?;
-    Ok(OsString::from_wide(&buffer[..n])
+    OsString::from_wide(&buffer[..n])
         .into_string()
-        .map_err(|_| anyhow::anyhow!("invalid native volume Unicode"))?)
+        .map_err(|_| anyhow::anyhow!("invalid native volume Unicode"))
 }
 fn volume_path(name: &str) -> Result<String> {
     ensure!(
@@ -363,10 +359,10 @@ impl VolumeLock {
 }
 impl Drop for VolumeLock {
     fn drop(&mut self) {
-        if self.locked {
-            if let Some(file) = &self.file {
-                let _ = control(file, FSCTL_UNLOCK_VOLUME, &[], &mut []);
-            }
+        if self.locked
+            && let Some(file) = &self.file
+        {
+            let _ = control(file, FSCTL_UNLOCK_VOLUME, &[], &mut []);
         }
     }
 }
@@ -549,10 +545,10 @@ impl Lease {
         drop(self.io.take());
         let mut failure = None;
         for lock in self.locks.drain(..) {
-            if let Err(error) = lock.release() {
-                if failure.is_none() {
-                    failure = Some(error);
-                }
+            if let Err(error) = lock.release()
+                && failure.is_none()
+            {
+                failure = Some(error);
             }
         }
         if let Some(error) = failure {
