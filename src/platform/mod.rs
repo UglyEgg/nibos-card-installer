@@ -187,3 +187,6 @@ pub mod windows_control;
 
 #[cfg(windows)]
 pub mod windows_storage;
+
+#[cfg(windows)]
+pub mod windows_media;

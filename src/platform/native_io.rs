@@ -21,6 +21,9 @@ pub struct NativeFile {
 }
 impl NativeFile {
     pub fn from_opened(file: File, expected_capacity: u64) -> io::Result<SectorIo<Self>> {
+        SectorIo::new(Self::from_owned(file, expected_capacity)?)
+    }
+    pub(crate) fn from_owned(file: File, expected_capacity: u64) -> io::Result<Self> {
         #[cfg(not(any(target_os = "macos", windows)))]
         {
             drop(file);
@@ -38,7 +41,7 @@ impl NativeFile {
                     "opened native capacity differs from prepared capacity",
                 ));
             }
-            SectorIo::new(Self { file, binding })
+            Ok(Self { file, binding })
         }
     }
 

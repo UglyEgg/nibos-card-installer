@@ -17,3 +17,6 @@ pub mod windows_control;
 
 #[path = "../../../src/platform/windows_storage.rs"]
 pub mod windows_storage;
+
+#[path = "../../../src/platform/windows_media.rs"]
+pub mod windows_media;

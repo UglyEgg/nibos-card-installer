@@ -73,6 +73,10 @@ impl<D: SectorDevice> SectorIo<D> {
     pub fn geometry(&self) -> Geometry {
         self.geometry
     }
+    /// Recheck the retained device without reading or mutating its contents.
+    pub fn revalidate(&mut self) -> io::Result<()> {
+        self.verify()
+    }
     pub fn capacity(&self) -> u64 {
         self.geometry.capacity
     }

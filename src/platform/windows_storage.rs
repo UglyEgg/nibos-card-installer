@@ -317,6 +317,11 @@ pub fn collect(cancel: &crate::cancel::Token) -> Result<Snapshot> {
 }
 
 #[cfg(test)]
+pub(crate) fn snapshot_for_test(disks: Vec<Disk>, partitions: Vec<Partition>) -> Snapshot {
+    Snapshot { disks, partitions }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

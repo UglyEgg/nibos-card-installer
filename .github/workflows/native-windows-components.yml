@@ -1,7 +1,7 @@
 name: Windows helper trust (read-only)
 on:
   push:
-    branches: [native-windows-helper-trust, native-helper-launch, native-install-pipeline, native-operation-session, native-device-admission]
+    branches: [native-windows-helper-trust, native-helper-launch, native-install-pipeline, native-operation-session, native-device-admission, native-media-claims]
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,3 +31,5 @@ jobs:
           python -c "import json,subprocess; p=subprocess.run(['crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe','--native-bootstrap-version'],check=True,capture_output=True,timeout=15); v=json.loads(p.stdout); assert v['kind']=='nibos-native-helper' and v['crt_static'] is True and v['physical_operations_available'] is False and v['native_bootstrap_protocol']==1; print(json.dumps(v))"
       - name: Query native storage metadata without opening a device
         run: cargo run --locked --manifest-path tools/native-worker/Cargo.toml -- --storage-metadata-smoke
+      - name: Query system volume backing with metadata-only handles
+        run: cargo run --locked --manifest-path tools/native-worker/Cargo.toml -- --volume-metadata-smoke

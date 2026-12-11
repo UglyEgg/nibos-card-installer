@@ -33,6 +33,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--volume-metadata-smoke" {
+        let (volumes, system_extents) = platform::windows_media::metadata_smoke()?;
+        println!(
+            "{}",
+            serde_json::json!({"volumes":volumes,"system_extents":system_extents,"raw_device_opened":false,"volume_metadata_only":true,"physical_operations_available":false})
+        );
+        return Ok(());
+    }
+    #[cfg(windows)]
     if args.len() == 1 && args[0] == "--storage-metadata-smoke" {
         let snapshot = platform::windows_storage::collect(&cancel::Token::default())?;
         println!(
