@@ -150,8 +150,8 @@ The [native sector-I/O stage](docs/native-io.md) tests aligned native handles ag
 the shared byte-I/O contract before those operations can be exposed by the installer.
 The [macOS helper bootstrap](docs/native-helper-bootstrap.md) and
 [Windows helper trust and launcher](docs/windows-helper-trust.md) are separate,
-non-writing stages. Installed lifecycle, system approval and standard-user elevation
-remain qualification gates. Native helpers have a separate minimal build without
+non-writing stages. Their owned-VM lifecycle checks are separate from system
+approval, standard-user elevation and physical-card qualification. Native helpers have a separate minimal build without
 the UI dependencies.
 
 The repository is public for development and review, not a claim that the first release is

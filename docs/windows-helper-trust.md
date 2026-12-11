@@ -1,8 +1,9 @@
 # Windows installed-helper trust
 
-Status: read-only trust checks passed on a hosted Windows runner. The explicit
-one-shot launcher is implemented but its installed lifecycle is not yet qualified.
-Card operations remain disabled.
+Status: read-only trust checks and the installed one-shot launcher passed on a
+disposable Windows runner. This covers an administrator-hosted test account, not
+standard-user UAC consent or alternate administrator credentials. Card operations
+remain disabled.
 
 `platform::windows_helper_trust::InstalledHelper` resolves the configured native
 Program Files folder through the Windows known-folder API and selects the fixed
@@ -67,3 +68,20 @@ including an identity rejection. It reports a timeout as an unknown outcome and
 never kills an unverified elevated process. The consent dialog itself is controlled
 by Windows and cannot be interrupted by the application's cancellation token.
 An administrative hosted-account test cannot qualify the standard-user UAC flow.
+
+## Recorded installed-helper check
+
+[Owned VM lifecycle run 48698620062](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48698620062)
+tests candidate `6fee0ba70fdd748a8442598c3b0283dd1458284f`. The Windows job
+created a new protected installation at the fixed native Program Files location,
+used the actual launcher core to verify the version/static CRT and OS-returned
+child image, required a successful child exit, then removed the owned installation.
+Its success report confirms cleanup and disabled physical operations. The desktop
+GUI was not elevated or used to write a card.
+
+The focused native suite also checks the live process-image identity, protected
+ACLs, environment-independent known folders, incompatible versions, event release,
+timeout, collision and namespace rejection. The full-suite fixture explicitly
+releases a fixed `cmd` builtin with input; it does not depend on PowerShell startup
+or EOF delivery under parallel process load. The fixture is ordinary test code,
+not a launcher or command-dispatch fallback.

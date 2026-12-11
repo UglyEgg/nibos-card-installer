@@ -3,7 +3,9 @@
 Status: the actual framework bridge compiled on both Mac architectures. A cold,
 unregistered development bundle reports `not_found` on the tested macOS 15 VMs;
 this is retained distinctly from `not_registered`, rather than inferred as activation.
-The full bundle check requires a non-active state and disabled card operations.
+The cold bundle check requires a non-active state and disabled card operations.
+A separately approved owned-VM check exercises privileged startup without enabling
+card operations; its precise scope is recorded below.
 Requires macOS 13 or later. The Windows one-shot elevation prototype is described
 in [Windows helper trust](windows-helper-trust.md).
 Card operations remain disabled on both platforms.
@@ -57,9 +59,11 @@ owner's machine as part of a build or a status check.
 CI first compiles the actual Objective-C framework bridge and tests rejection of
 unbundled/invalid probe access, with no registration. The full native build then
 assembles the real app/helper binaries and checks unregistered status and the
-separate bootstrap version. Installed lifecycle, system approval, root peer probes,
-idle exit and hostile-client behavior require separate VM qualification. The current
-VM approval covers owned disk images; it does not authorize installing this service.
+separate bootstrap version. A separately approved VM job now covers temporary installation, root peer probes,
+idle exit, restart and cleanup. Managed registration, system approval and hostile-client
+behavior remain separate qualification gates. An
+owned-media approval does not itself authorize installing this service. The
+opt-in helper lifecycle job requires its own operator approval.
 
 Apple references: [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)
 and [registration approval](https://developer.apple.com/documentation/servicemanagement/smappservice/register()).
@@ -74,7 +78,7 @@ before the launcher can request elevation. This is a bootstrap prototype, with n
 card-operation dispatcher.
 
 `tools/native/helper_install_probe.py` and the opt-in
-`native-helper-install-approved` workflow prepare the next disposable-VM check.
+`native-helper-install-approved` workflow implement the separately approved disposable-VM check.
 They are not activated by ordinary development pushes. Separate approval is
 required before temporarily installing an owned helper and exercising privileged
 startup. The Mac check uses a temporary launchd job to test root-peer IPC, idle
@@ -83,3 +87,20 @@ approval UI. The Windows check verifies the retained launched process and exit
 from the hosted administrator account; it does not qualify standard-user consent,
 alternate administrator credentials or cancellation of the UAC dialog. Neither
 check opens any device. A success report requires cleanup to finish.
+
+## Recorded owned-VM lifecycle check
+
+[Run 48698620062](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48698620062)
+passed on Apple silicon macOS, Intel macOS and Windows at candidate
+`6fee0ba70fdd748a8442598c3b0283dd1458284f`. Both Mac jobs built the actual
+app and isolated helper, verified their ad-hoc development bundle, installed an
+owned temporary system launchd job and ran the actual app's root-peer probe as
+the ordinary runner user. They observed a clean idle exit, successfully probed a
+fresh launch and removed their owned job/files before publishing success.
+Physical operations stayed disabled; no physical device was opened.
+
+This tests direct launchd installation in a disposable VM. The production
+SMAppService registration/approval UI, durable app installation and ordinary-user
+setup still need qualification. The development bundle is not a standalone
+signed/notarized distribution. Physical card admission, operations and USB behavior
+remain unimplemented or unqualified as described in the portability plan.

@@ -126,3 +126,29 @@ checkpoint; this refactor has not rebuilt/requalified those distributed artifact
 The [macOS managed-helper bootstrap](native-helper-bootstrap.md) adds an explicit
 macOS 13+ service-registration interface and a read-only root-peer probe. It is not
 an authorization or device-claim implementation, and normal CI never registers it.
+
+## Native helper milestone and remaining implementation
+
+The `native-helper-launch` stage isolates the shipped native helper from the UI
+build and implements the explicit Windows one-shot launcher. The separately
+approved [owned-helper VM run](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48698620062)
+uses candidate `6fee0ba70fdd748a8442598c3b0283dd1458284f`; it installs only its
+own temporary helper and requires cleanup before publishing a successful result.
+See [macOS bootstrap](native-helper-bootstrap.md) and
+[Windows launcher](windows-helper-trust.md) for the exact tested scope.
+
+The next implementation boundary is the actual native operation session:
+
+1. Bind authenticated operation IPC to the approved helper and live caller, with
+   bounded messages, source capabilities, replay rejection and controller-loss cleanup.
+2. Obtain fresh boot/system ancestry and retain native exclusive device/volume
+   claims. Bind review and confirmation to those claims; reject unknown topology,
+   busy targets, changed media and stale confirmation.
+3. Connect the shared image/provision/write/readback and backup contracts to those
+   retained claims, then integrate native selection, authorization, cancellation,
+   completion and ejection into the GUI. Keep Linux protocol 1 unchanged.
+
+The current root-peer/bootstrap methods carry no card operation. The native GUI
+still uses the disabled backend. Passing a helper startup check cannot enable it.
+Packaging, signing/notarization, ordinary-user consent and physical removable-media
+qualification remain additional release gates.
