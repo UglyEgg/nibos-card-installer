@@ -33,6 +33,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--storage-metadata-smoke" {
+        let snapshot = platform::windows_storage::collect(&cancel::Token::default())?;
+        println!(
+            "{}",
+            serde_json::json!({"disks":snapshot.disks().len(),"partitions":snapshot.partitions().len(),"critical_disks":snapshot.disks().iter().filter(|d|d.is_boot==Some(true)||d.is_system==Some(true)||d.boot_from_disk==Some(true)).count(),"physical_operations_available":false})
+        );
+        return Ok(());
+    }
+    #[cfg(windows)]
     if args.len() == 1
         && (args[0] == "--ci-helper-elevation-proof" || args[0] == "--ci-helper-control-proof")
     {

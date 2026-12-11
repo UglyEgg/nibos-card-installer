@@ -14,3 +14,6 @@ pub use crate::windows_bootstrap_gate;
 
 #[path = "../../../src/platform/windows_control.rs"]
 pub mod windows_control;
+
+#[path = "../../../src/platform/windows_storage.rs"]
+pub mod windows_storage;

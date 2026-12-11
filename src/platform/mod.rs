@@ -184,3 +184,6 @@ pub mod windows_bootstrap_gate;
 
 #[cfg(windows)]
 pub mod windows_control;
+
+#[cfg(windows)]
+pub mod windows_storage;
