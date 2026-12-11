@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Installed native helper: no window or arbitrary command dispatcher.
 #[cfg(target_os = "linux")]
 use anyhow::{Result, bail, ensure};
@@ -21,19 +22,17 @@ fn main() -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn main() -> anyhow::Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    anyhow::ensure!(args.len() == 1, "unexpected native helper arguments");
-    match args[0].to_str() {
-        Some("--native-bootstrap-version") => {
-            println!("{{\"native_bootstrap_protocol\":1,\"physical_operations_available\":false}}");
-            Ok(())
-        }
-        Some("--native-service") => nibos_card_installer::platform::native_bootstrap::serve(),
-        _ => anyhow::bail!("unsupported native helper operation; card operations remain disabled"),
-    }
+    nibos_card_installer::platform::macos_helper_entry::run()?;
+    Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn main() -> anyhow::Result<()> {
+    nibos_card_installer::platform::windows_helper_entry::run()?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn main() -> anyhow::Result<()> {
     anyhow::bail!("This Linux host component is unavailable on this platform")
 }

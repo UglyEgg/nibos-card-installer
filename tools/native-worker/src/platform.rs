@@ -1,0 +1,11 @@
+//! Windows test glue: compile the actual GUI-side primitives without Slint.
+#[path = "../../../src/platform/windows.rs"]
+pub mod windows;
+pub use crate::windows_helper_entry;
+pub use windows::{PipeRead, ensure_unprivileged_gui};
+#[path = "../../../src/platform/metadata_process.rs"]
+pub(crate) mod metadata_process;
+pub use crate::windows_helper_trust;
+
+#[path = "../../../src/platform/windows_launcher.rs"]
+pub mod windows_launcher;

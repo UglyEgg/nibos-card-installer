@@ -2,19 +2,15 @@
 use anyhow::{Result, ensure};
 use std::{
     fs::{File, OpenOptions},
-    io, mem,
+    io,
     os::windows::{ffi::OsStrExt, io::AsRawHandle},
     path::{Component, Path, Prefix},
     ptr,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED},
-    Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+    Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED},
     Storage::FileSystem::{FILE_TYPE_DISK, GetDiskFreeSpaceExW, GetFileType},
-    System::{
-        Pipes::PeekNamedPipe,
-        Threading::{GetCurrentProcess, OpenProcessToken},
-    },
+    System::Pipes::PeekNamedPipe,
 };
 
 pub fn open_regular(path: &Path) -> Result<File> {
@@ -48,36 +44,8 @@ pub fn available_space(path: &Path) -> Result<u64> {
     Ok(bytes)
 }
 pub fn ensure_unprivileged_gui() -> Result<()> {
-    let mut token = ptr::null_mut();
-    // SAFETY: current-process pseudo handle is valid; output receives an owned token handle.
     ensure!(
-        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } != 0,
-        "cannot inspect GUI process token: {}",
-        io::Error::last_os_error()
-    );
-    let mut elevation = TOKEN_ELEVATION::default();
-    let mut size = 0;
-    // SAFETY: correctly sized initialized TOKEN_ELEVATION and output length.
-    let result = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            &mut elevation as *mut _ as *mut _,
-            mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut size,
-        )
-    };
-    let error = io::Error::last_os_error();
-    // SAFETY: token is the owned non-null handle returned above.
-    unsafe {
-        CloseHandle(token);
-    }
-    ensure!(
-        result != 0 && size as usize == mem::size_of::<TOKEN_ELEVATION>(),
-        "cannot inspect GUI elevation: {error}"
-    );
-    ensure!(
-        elevation.TokenIsElevated == 0,
+        !super::windows_helper_entry::is_elevated()?,
         "run the desktop app as your normal user; only the card helper may be elevated"
     );
     Ok(())

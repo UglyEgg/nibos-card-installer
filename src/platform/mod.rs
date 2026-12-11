@@ -13,6 +13,8 @@ pub mod eject;
 pub mod target_backend;
 
 pub mod inventory;
+#[cfg(target_os = "macos")]
+pub mod macos_helper_entry;
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod metadata_process;
 pub mod native_bootstrap;
@@ -24,7 +26,11 @@ pub mod topology;
 pub mod topology_source;
 pub mod unavailable;
 #[cfg(windows)]
+pub mod windows_helper_entry;
+#[cfg(windows)]
 pub mod windows_helper_trust;
+#[cfg(windows)]
+pub mod windows_launcher;
 #[cfg(not(target_os = "linux"))]
 pub use unavailable::{backend, block, eject, target_backend};
 

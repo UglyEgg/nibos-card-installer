@@ -1,7 +1,8 @@
 # Windows installed-helper trust
 
-Status: implemented read-only checks; native qualification is pending. This stage
-does not launch a helper, request UAC, install software or enable card operations.
+Status: read-only trust checks passed on a hosted Windows runner. The explicit
+one-shot launcher is implemented but its installed lifecycle is not yet qualified.
+Card operations remain disabled.
 
 `platform::windows_helper_trust::InstalledHelper` resolves the configured native
 Program Files folder through the Windows known-folder API and selects the fixed
@@ -26,9 +27,11 @@ the object has no clone, serialization, arbitrary-path constructor or handle exp
 
 This establishes filesystem control and object binding, not publisher identity,
 runtime dependency safety, successful elevation or permission to access a card.
-The future launcher must retain this object through native process launch and use
-the returned process handle to authenticate its IPC peer, including when UAC uses
-another administrator account. Installation, standard-user UAC behavior and device
+The launcher retains this object through native process launch, compares the
+OS-returned process image with its native file identity, and requires that child
+to exit successfully. There is no privileged IPC or card dispatcher in this
+Windows bootstrap. Future IPC must authenticate the returned process handle,
+including when UAC uses another administrator account. Installation, standard-user UAC behavior and device
 admission remain separate qualification steps.
 
 The isolated native-worker test crate compiles this actual app module. Tests read
@@ -41,3 +44,18 @@ Hosted-account metadata results do not establish a standard-user elevation flow.
 References: [known folders](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shgetknownfolderpath),
 [file and directory rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants),
 [UAC launch](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-shellexecuteinfow).
+
+## Explicit no-op launch
+
+`--probe-native-helper` requires an unprivileged GUI caller. It checks the fixed
+installed helper's bounded version report before UAC, requires its isolated static
+CRT build, then invokes `ShellExecuteExW` with `runas`, a fixed argument and a
+retained process handle. It does not construct shell commands or accept helper
+paths. Cancellation reported by Windows remains cancellation. The child only checks
+its elevated token and exits; it cannot open a file or device on request.
+
+The launcher retains both executable and process handles through the bounded wait,
+including an identity rejection. It reports a timeout as an unknown outcome and
+never kills an unverified elevated process. The consent dialog itself is controlled
+by Windows and cannot be interrupted by the application's cancellation token.
+An administrative hosted-account test cannot qualify the standard-user UAC flow.

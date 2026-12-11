@@ -34,7 +34,7 @@ def build(profile, output):
     if sys.platform != 'darwin':
         raise RuntimeError('macOS bootstrap assembly requires native macOS tools')
     binary = ROOT / 'target' / profile / 'nibos-card-installer'
-    helper = ROOT / 'target' / profile / 'nibos-card-helper'
+    helper = ROOT / 'crates/native-helper/target' / profile / 'nibos-card-helper'
     if macho_arch(binary) != macho_arch(helper):
         raise RuntimeError('application and helper architectures differ')
     output = output.absolute()

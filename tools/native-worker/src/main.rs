@@ -1,9 +1,18 @@
 //! CI-only worker. Receives one already-opened scratch-device capability on stdin.
-//! Not an installer helper, path opener, elevated launcher or packaged application.
+//! Not an installer helper or packaged application. Explicit CI helper-startup mode
+//! exercises only a fixed installed no-op helper; ordinary checks never invoke it.
+#[cfg(windows)]
+#[path = "../../../src/cancel.rs"]
+pub mod cancel;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
+#[cfg(windows)]
+pub mod platform;
 #[path = "../../../src/platform/sector_io.rs"]
 pub mod sector_io;
+#[cfg(windows)]
+#[path = "../../../src/platform/windows_helper_entry.rs"]
+pub mod windows_helper_entry;
 #[cfg(windows)]
 #[path = "../../../src/platform/windows_helper_trust.rs"]
 pub mod windows_helper_trust;
@@ -21,6 +30,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "{}",
             serde_json::json!({"kind":"ci-only-opened-capability-worker","platform":std::env::consts::OS,"production_helper":false})
         );
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--ci-helper-elevation-proof" {
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+            || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "helper startup proof requires a separately authorized hosted job",
+            )
+            .into());
+        }
+        let result = platform::windows_launcher::installed_probe(&cancel::Token::default())?;
+        println!("{}", serde_json::to_string(&result)?);
         return Ok(());
     }
     if args.len() != 1

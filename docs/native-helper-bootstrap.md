@@ -4,7 +4,8 @@ Status: the actual framework bridge compiled on both Mac architectures. A cold,
 unregistered development bundle reports `not_found` on the tested macOS 15 VMs;
 this is retained distinctly from `not_registered`, rather than inferred as activation.
 The full bundle check requires a non-active state and disabled card operations.
-Requires macOS 13 or later. Windows elevation is a separate implementation stage.
+Requires macOS 13 or later. The Windows one-shot elevation prototype is described
+in [Windows helper trust](windows-helper-trust.md).
 Card operations remain disabled on both platforms.
 
 The GUI remains unprivileged. On macOS, Apple's `SMAppService` manages the fixed
@@ -35,7 +36,8 @@ same-user file session and Linux helper protocol retain their prior meanings.
 On a native Mac, build the two binaries and assemble a new bundle:
 
 ```sh
-cargo build --locked --bin nibos-card-installer --bin nibos-card-helper
+cargo build --locked --bin nibos-card-installer
+cargo build --locked --manifest-path crates/native-helper/Cargo.toml
 python3 tools/build_macos_bootstrap.py --output out/macos-bootstrap/nibos-card-installer.app
 out/macos-bootstrap/nibos-card-installer.app/Contents/MacOS/nibos-card-installer --native-helper-status
 ```
@@ -61,3 +63,23 @@ VM approval covers owned disk images; it does not authorize installing this serv
 
 Apple references: [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)
 and [registration approval](https://developer.apple.com/documentation/servicemanagement/smappservice/register()).
+
+## Separate helper build and pending VM lifecycle check
+
+The shipped native helper has its own minimal crate, `crates/native-helper`.
+It shares the actual platform entry points with the app but links no Slint UI.
+On Windows, build it with `RUSTFLAGS="-C target-feature=+crt-static"` and
+`--target x86_64-pc-windows-msvc`. Its version report must confirm the static CRT
+before the launcher can request elevation. This is a bootstrap prototype, with no
+card-operation dispatcher.
+
+`tools/native/helper_install_probe.py` and the opt-in
+`native-helper-install-approved` workflow prepare the next disposable-VM check.
+They are not activated by ordinary development pushes. Separate approval is
+required before temporarily installing an owned helper and exercising privileged
+startup. The Mac check uses a temporary launchd job to test root-peer IPC, idle
+exit, restart and cleanup; it does not qualify SMAppService registration or its
+approval UI. The Windows check verifies the retained launched process and exit
+from the hosted administrator account; it does not qualify standard-user consent,
+alternate administrator credentials or cancellation of the UAC dialog. Neither
+check opens any device. A success report requires cleanup to finish.

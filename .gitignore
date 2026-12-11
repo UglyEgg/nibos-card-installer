@@ -9,3 +9,4 @@ __pycache__/
 /.flatpak-builder/
 
 /tools/native-worker/target/
+/crates/native-helper/target/

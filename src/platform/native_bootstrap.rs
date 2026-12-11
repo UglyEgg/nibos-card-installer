@@ -34,7 +34,6 @@ unsafe extern "C" {
     fn nibos_macos_service_register() -> i32;
     fn nibos_macos_service_unregister() -> i32;
     fn nibos_macos_service_probe(nonce: *const u64, uid: *mut u32) -> i32;
-    fn nibos_macos_service_main() -> i32;
 }
 
 pub fn status() -> Result<Report> {
@@ -116,14 +115,6 @@ pub fn probe() -> Result<Probe> {
     }
     #[cfg(not(target_os = "macos"))]
     bail!("managed helper probe requires macOS 13 or later")
-}
-
-#[cfg(target_os = "macos")]
-pub fn serve() -> Result<()> {
-    // SAFETY: fixed read-only XPC listener; bridge refuses to start without root privileges.
-    let code = unsafe { nibos_macos_service_main() };
-    anyhow::ensure!(code == 0, "managed helper stopped ({code})");
-    Ok(())
 }
 
 #[cfg(test)]

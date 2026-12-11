@@ -1,0 +1,58 @@
+name: Owned helper lifecycle (separate approval required)
+on:
+  push:
+    branches: [native-helper-install-approved]
+  workflow_dispatch:
+    inputs:
+      confirm_helper_lifecycle:
+        description: 'Authorize temporary helper installation, no-op elevation/root IPC and cleanup on disposable VMs; no physical devices'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  helpers:
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+      - name: macOS build libraries
+        if: runner.os == 'macOS'
+        run: |
+          brew install pkg-config xz
+          echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+      - name: Build the actual macOS client and isolated helper
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked --bin nibos-card-installer
+          cargo build --locked --manifest-path crates/native-helper/Cargo.toml
+          python tools/build_macos_bootstrap.py --output out/macos-helper-test/nibos-card-installer.app
+      - name: Build Windows component driver
+        if: runner.os == 'Windows'
+        run: cargo build --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Build the static-CRT Windows helper
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked --manifest-path crates/native-helper/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Exercise only the owned helper installation and clean up
+        run: python tools/native/helper_install_probe.py --run-owned-helper-test --confirm-disposable-host > helper-result.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: helper-result-${{ matrix.os }}
+          path: helper-result.json

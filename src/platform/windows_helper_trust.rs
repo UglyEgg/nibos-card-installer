@@ -7,7 +7,7 @@ use std::{
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
+        io::{AsRawHandle, BorrowedHandle},
     },
     path::{Component, Path, PathBuf, Prefix},
     ptr,
@@ -386,6 +386,44 @@ impl InstalledHelper {
         }
         result
     }
+    pub fn verify_process_image(&mut self, process: BorrowedHandle<'_>) -> Result<()> {
+        use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+        self.revalidate()?;
+        let result = (|| {
+            let mut name = vec![0; 32768];
+            let mut size = name.len() as u32;
+            // SAFETY: borrowed OS-returned process handle and bounded writable path buffer.
+            ensure!(
+                unsafe {
+                    QueryFullProcessImageNameW(
+                        process.as_raw_handle(),
+                        0,
+                        name.as_mut_ptr(),
+                        &mut size,
+                    )
+                } != 0
+                    && size > 0
+                    && (size as usize) < name.len(),
+                "cannot verify launched helper image: {}",
+                io::Error::last_os_error()
+            );
+            let path = PathBuf::from(OsString::from_wide(&name[..size as usize]));
+            let file = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)?;
+            ensure!(
+                identity(&file)? == self.identity,
+                "launched process image differs from the retained helper"
+            );
+            Ok(())
+        })();
+        if result.is_err() {
+            self.valid = false;
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -405,6 +443,25 @@ mod tests {
             valid: true,
         };
         held.revalidate().unwrap();
+        let mut process = std::process::Command::new(held.checked_path().unwrap())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if process.try_wait().unwrap().is_some() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = process.kill();
+                let _ = process.wait();
+                panic!("native identity fixture timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        use std::os::windows::io::AsHandle;
+        held.verify_process_image(process.as_handle()).unwrap();
         held.path = system.join("where.exe");
         assert!(
             held.revalidate().is_err(),

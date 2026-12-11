@@ -1,7 +1,7 @@
 name: Windows helper trust (read-only)
 on:
   push:
-    branches: [native-windows-helper-trust]
+    branches: [native-windows-helper-trust, native-helper-launch]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,3 +19,11 @@ jobs:
         run: cargo test --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Lint the actual component implementations
         run: cargo clippy --locked --manifest-path tools/native-worker/Cargo.toml --all-targets -- -D warnings
+      - name: Build the isolated static-CRT helper without launching an elevated process
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo test --locked --manifest-path crates/native-helper/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo build --release --locked --manifest-path crates/native-helper/Cargo.toml --target x86_64-pc-windows-msvc
+          crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe --native-bootstrap-version > native-helper-version.json
+          python -c "import json; v=json.load(open('native-helper-version.json')); assert v['kind']=='nibos-native-helper' and v['crt_static'] is True and v['physical_operations_available'] is False and v['native_bootstrap_protocol']==1"

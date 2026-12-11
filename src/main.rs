@@ -924,12 +924,24 @@ fn main() -> Result<()> {
                         &nibos_card_installer::platform::native_bootstrap::unregister()?
                     )?
                 ),
-                _ => println!(
-                    "{}",
-                    serde_json::to_string(
-                        &nibos_card_installer::platform::native_bootstrap::probe()?
-                    )?
-                ),
+                _ => {
+                    #[cfg(windows)]
+                    println!(
+                        "{}",
+                        serde_json::to_string(
+                            &nibos_card_installer::platform::windows_launcher::probe(
+                                &cancel::Token::default()
+                            )?
+                        )?
+                    );
+                    #[cfg(not(windows))]
+                    println!(
+                        "{}",
+                        serde_json::to_string(
+                            &nibos_card_installer::platform::native_bootstrap::probe()?
+                        )?
+                    );
+                }
             }
             Ok(())
         }
