@@ -12,7 +12,7 @@ use std::{
 
 pub(crate) fn capture(
     command: &mut Command,
-    cancel: &crate::cancel::Token,
+    cancel: &(impl crate::cancel::Check + Sync),
     timeout: Duration,
 ) -> Result<Vec<u8>> {
     cancel.check()?;
@@ -34,7 +34,7 @@ pub(crate) fn capture(
         std::thread::Builder::new()
             .spawn_scoped(scope, move || {
                 loop {
-                    if cancel.is_requested() {
+                    if cancel.check().is_err() {
                         timer_cancel.request();
                         break;
                     }
@@ -158,6 +158,39 @@ mod tests {
         .unwrap_err();
         assert!(crate::cancel::is_cancelled(&error));
     }
+    #[test]
+    fn operation_signal_cancels_metadata_before_and_after_child_start() {
+        let caller = AtomicBool::new(true);
+        let error = capture(
+            &mut Command::new("nibos-nonexistent-fixture-program"),
+            &caller,
+            Duration::from_secs(30),
+        )
+        .unwrap_err();
+        assert!(crate::cancel::is_cancelled(&error));
+
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        caller.store(false, Ordering::SeqCst);
+        let mut command = python("import sys,time; open(sys.argv[1], 'w').close(); time.sleep(60)");
+        command.arg(&marker);
+        let error = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| capture(&mut command, &caller, Duration::from_secs(30)));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !marker.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Always release the worker before assertions, even if startup failed.
+            caller.store(true, Ordering::SeqCst);
+            let stopped = Instant::now();
+            let error = worker.join().unwrap().unwrap_err();
+            assert!(marker.exists(), "metadata fixture never started");
+            assert!(stopped.elapsed() < Duration::from_secs(3));
+            error
+        });
+        assert!(crate::cancel::is_cancelled(&error), "{error:#}");
+    }
+
     #[test]
     fn query_deadline_reaps_a_quiet_child() {
         let started = Instant::now();

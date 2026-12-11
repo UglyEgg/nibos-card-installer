@@ -147,7 +147,7 @@ pub fn install(
         .and_then(|n| n.to_str())
         .context("source filename is invalid")?
         .to_owned();
-    let mut owner = super::windows_launcher::installation(&crate::cancel::Token::default())?;
+    let mut owner = super::windows_launcher::installation(cancel.as_ref())?;
     let channel = owner.channel()?;
     let stop = Arc::new(AtomicBool::new(false));
     let mut reader = Wire::new(channel.operation_reader(stop.clone())?);

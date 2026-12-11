@@ -82,3 +82,16 @@ selection has been exercised manually; see the [comparison](imager-comparison.md
 the Linux GUI privilege trade-off. Hosted-feed maintenance, storage/write/boot and usability
 qualification remain pending. Signed image
 digest metadata belongs in a separately agreed upstream release-format change.
+
+## Latest native checkpoint
+
+The `native-install-stream` checkpoint `8fc46a5` passed the four-platform
+[software run 48718985320](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48718985320)
+and the separately approved
+[owned-media run 48718999366](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48718999366).
+The Windows claim proof adds real busy-volume rejection, exclusive disk/volume
+claims, extent revalidation and release on a newly created 64 MiB VHD. This is
+component evidence, not an end-to-end native installation or physical-card claim.
+The native GUI write actions stay disabled. Next integration gates are an
+installed operation session through full image validation/write/readback,
+macOS production card admission, and native desktop packaging/integration.

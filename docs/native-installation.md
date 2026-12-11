@@ -23,8 +23,12 @@ Intent metadata is never a device capability. Windows admission currently checks
 direct native storage metadata, all system-volume extents, exclusive disk access,
 volume locks and the native media-change counter. Missing or unsupported evidence
 fails closed. Card volumes require explicit non-forced dismount consent; a busy
-volume is rejected. This adapter still needs an owned-volume positive test and
-external physical-card testing.
+volume is rejected. The shared claim primitives passed the owned 64 MiB VHD proof at `8fc46a5`
+([run 48718999366](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48718999366)):
+busy-volume rejection, successful non-forced locking after the busy file closes,
+exclusive-disk and volume-lock contender rejection, locked extent revalidation,
+and release. This does not qualify the complete production admission/installation
+session, native GUI or a physical reader.
 
 `Ready` retains that claim and the validated source. It returns a fresh random
 confirmation tied to this transaction, with a two-minute review lifetime. A
@@ -60,7 +64,11 @@ The Windows controller validates the held helper image before transferring an
 intent. It accepts a helper review only when the complete image identity and
 held capacity match the already approved erase action. Cancellation closes no
 writer prematurely: the operation worker waits for the same child to finish
-cleanup and validates its exit before returning.
+cleanup and validates its exit before returning. The same operation cancellation
+signal now reaches helper startup and its metadata query; startup does not create
+an unrelated token. Cancellation during the Windows consent dialog still waits
+for that owned launch to return before cleanup, rather than claiming the dialog
+can be dismissed programmatically.
 
 Remaining gates include installed operation integration tests, macOS
 card claims, desktop integration, native packaging and full official-image

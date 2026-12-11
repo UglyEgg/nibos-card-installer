@@ -1,9 +1,15 @@
 # macOS and Windows portability
 
-Status: foundation passes the native build/software gates; Linux remains the only implemented physical-card backend.
-No macOS or Windows binary or card-support claim is made. The owner has neither native
-machine; native hosted-runner checks now run on the `portability-foundation` branch.
-[Actions results](https://github.com/UglyEgg/nibos-card-installer/actions/workflows/check.yml?query=branch%3Aportability-foundation)
+Status: Linux remains the only enabled GUI physical-card backend. The
+`native-install-stream` checkpoint `8fc46a5` passed all four software build jobs,
+the macOS helper bridge checks, the Windows helper checks, and explicitly
+approved disposable-media probes. The Windows install transport/admission
+components exist; macOS production claims and both native desktop integrations
+remain incomplete. See [native installation](native-installation.md) for the
+current boundary. Earlier stages below are retained as qualified history.
+No macOS or Windows release or physical-card-support claim is made. The owner has
+neither native machine; hosted-runner checks run on `native-install-stream`.
+[Actions results](https://github.com/UglyEgg/nibos-card-installer/actions/workflows/check.yml?query=branch%3Anative-install-stream)
 are the source of truth for each exact commit.
 
 Foundation commit `5acc5a3` passed Linux, Apple silicon macOS, Intel macOS and Windows

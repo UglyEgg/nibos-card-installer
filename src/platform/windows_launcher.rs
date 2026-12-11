@@ -381,7 +381,7 @@ impl Drop for Installation {
         }
     }
 }
-pub fn installation(cancel: &crate::cancel::Token) -> Result<Installation> {
+pub fn installation(cancel: &(impl crate::cancel::Check + Sync)) -> Result<Installation> {
     use std::sync::atomic::Ordering;
     super::ensure_unprivileged_gui()?;
     cancel.check()?;
