@@ -20,3 +20,5 @@ pub mod windows_storage;
 
 #[path = "../../../src/platform/windows_media.rs"]
 pub mod windows_media;
+
+pub use crate::{native_io, sector_io};

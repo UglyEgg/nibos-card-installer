@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const LARGE_TARGET_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+pub use crate::media_policy::LARGE_TARGET_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {

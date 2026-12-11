@@ -154,3 +154,6 @@ pub mod windows_bootstrap_gate;
 
 #[cfg(windows)]
 pub use platform::windows_control;
+
+#[path = "../../../src/media_policy.rs"]
+pub mod media_policy;

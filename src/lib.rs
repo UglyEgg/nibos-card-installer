@@ -22,3 +22,5 @@ pub mod target;
 pub mod write;
 
 pub mod native_install;
+
+pub mod media_policy;

@@ -425,7 +425,7 @@ impl Lease {
             "native card preparation requires the helper"
         );
         ensure!(
-            choice.capacity <= crate::target::LARGE_TARGET_BYTES || large_ack,
+            choice.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_ack,
             "large target confirmation is required"
         );
         cancel.check()?;
