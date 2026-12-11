@@ -102,6 +102,22 @@ pub fn run() -> io::Result<()> {
         }
     }
 }
+fn require_elevated_build() -> io::Result<()> {
+    if !cfg!(target_feature = "crt-static") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "elevated helper requires the static CRT build",
+        ));
+    }
+    if !is_elevated()? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "native helper is not elevated",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,20 +143,4 @@ mod tests {
     fn current_process_elevation_is_observed_without_a_dialog_or_mutation() {
         assert!(is_elevated().is_ok());
     }
-}
-
-fn require_elevated_build() -> io::Result<()> {
-    if !cfg!(target_feature = "crt-static") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "elevated helper requires the static CRT build",
-        ));
-    }
-    if !is_elevated()? {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "native helper is not elevated",
-        ));
-    }
-    Ok(())
 }
