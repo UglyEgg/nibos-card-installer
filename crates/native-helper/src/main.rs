@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
-    nibos_card_installer::platform::windows_helper_entry::run()
+    nibos_card_installer::platform::windows_install::run()
 }
 #[cfg(target_os = "macos")]
 fn main() -> std::io::Result<()> {

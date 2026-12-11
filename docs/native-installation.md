@@ -44,10 +44,25 @@ The Windows operation pipe has a separate two-hour absolute budget and 128 KiB
 frame bound; the small bootstrap probe retains its original 60-second maximum
 and 4 KiB frames. Both endpoints are checked against retained kernel process
 objects, and the controller is also bound to its original creation time. There
-is no source/device command-line path or generic privileged dispatcher. This
-transport is not yet exposed through a card-writing helper entry point.
+is no source/device command-line path or generic privileged dispatcher. The isolated Windows helper now exposes `--native-install` with only the
+channel nonce and original controller process identity as arguments. Source and
+card intents travel over that authenticated stream. It advertises installation
+protocol 2 only in a static-CRT build. The desktop card-writing actions remain
+disabled until the native integration gates are complete.
 
-Remaining gates include the native operation launch/authorization flow, macOS
+Elevated Windows source staging uses an anonymous, non-shared file under the
+verified protected helper directory, with a source-size-plus-1-GiB free-space
+check. Caller `TEMP` and `TMP` do not select an elevated staging directory.
+Selection also records the native media-change counter before authorization; the
+helper must observe the same counter after opening the card.
+
+The Windows controller validates the held helper image before transferring an
+intent. It accepts a helper review only when the complete image identity and
+held capacity match the already approved erase action. Cancellation closes no
+writer prematurely: the operation worker waits for the same child to finish
+cleanup and validates its exit before returning.
+
+Remaining gates include installed operation integration tests, macOS
 card claims, desktop integration, native packaging and full official-image
 installation/readback on disposable virtual media. Native consent dialogs,
 removable readers, card removal and booting an actual handheld require external

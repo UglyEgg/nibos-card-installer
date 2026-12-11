@@ -183,7 +183,9 @@ impl Listener {
         self.accept_inner(child, timeout, false)
     }
     pub fn accept_operation(self, child: BorrowedHandle<'_>) -> Result<Endpoint> {
-        self.accept_inner(child, Duration::from_secs(7200), true)
+        let mut endpoint = self.accept_inner(child, Duration::from_secs(10), true)?;
+        endpoint.until = deadline(Duration::from_secs(7200), 7200)?;
+        Ok(endpoint)
     }
     fn accept_inner(
         self,

@@ -46,6 +46,25 @@ impl PreparedInstall {
         )?;
         Ok(Self { image, source })
     }
+    #[cfg(windows)]
+    pub(crate) fn receive_using(
+        source: &crate::native_stream::Source,
+        input: impl Read,
+        cancel: &impl cancel::Check,
+        progress: impl FnMut(image::InspectionProgress),
+        create_snapshot: impl FnOnce() -> Result<std::fs::File>,
+    ) -> Result<Self> {
+        let (image, source) = image::PreparedSource::receive_using(
+            &source.name,
+            &source.compressed_sha256,
+            source.compressed_bytes,
+            input,
+            cancel,
+            progress,
+            create_snapshot,
+        )?;
+        Ok(Self { image, source })
+    }
     pub fn review(&self) -> ImageReview {
         ImageReview {
             edition: self.image.edition.label().into(),

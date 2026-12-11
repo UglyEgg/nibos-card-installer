@@ -120,6 +120,7 @@ impl<T: Channel> Wire<T> {
 }
 struct State {
     cancel: AtomicBool,
+    protocol_failed: AtomicBool,
     token: cancel::Token,
     stop: Arc<AtomicBool>,
     phase: AtomicU8,
@@ -136,7 +137,7 @@ impl State {
 enum Upload {
     Chunk(Vec<u8>),
 }
-struct Input {
+pub(crate) struct Input {
     receive: mpsc::Receiver<Upload>,
     state: Arc<State>,
     current: io::Cursor<Vec<u8>>,
@@ -277,7 +278,7 @@ pub fn serve<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
     channel: T,
     factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
 ) -> Result<()> {
-    serve_with(channel, factory, |source, input, cancel, progress| {
+    serve_using(channel, factory, |source, input, cancel, progress| {
         PreparedInstall::receive(
             &source.name,
             &source.compressed_sha256,
@@ -288,7 +289,7 @@ pub fn serve<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
         )
     })
 }
-fn serve_with<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
+pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
     channel: T,
     factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
     prepare: impl FnOnce(
@@ -304,6 +305,7 @@ fn serve_with<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
     };
     let state = Arc::new(State {
         cancel: AtomicBool::new(false),
+        protocol_failed: AtomicBool::new(false),
         token: cancel::Token::default(),
         stop: Arc::new(AtomicBool::new(false)),
         phase: AtomicU8::new(0),
@@ -330,6 +332,7 @@ fn serve_with<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
             reader_state.clone(),
         );
         if result.is_err() {
+            reader_state.protocol_failed.store(true, Ordering::SeqCst);
             reader_state.cancel();
         }
         result
@@ -340,6 +343,9 @@ fn serve_with<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
     };
     let mut cleanup_known = true;
     let attempt = (|| -> Result<Receipt> {
+        if let Some(settings) = &intent.settings {
+            settings.render()?;
+        }
         let mut last = Instant::now() - Duration::from_secs(1);
         let source = prepare(
             &intent.source,
@@ -434,7 +440,7 @@ fn serve_with<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
             }
         }
     })();
-    let receipt = attempt.unwrap_or_else(|error| Receipt {
+    let mut receipt = attempt.unwrap_or_else(|error| Receipt {
         outcome: if state.token.is_requested() {
             Outcome::Cancelled
         } else {
@@ -444,6 +450,14 @@ fn serve_with<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
         cleanup_completed: cleanup_known,
         error: Some(format!("{error:#}")),
     });
+    if state.protocol_failed.load(Ordering::SeqCst) {
+        receipt.outcome = Outcome::Failed;
+        let detail = "native controller protocol or connection failed";
+        receipt.error = Some(match receipt.error {
+            Some(error) => format!("{detail}; {error}"),
+            None => detail.into(),
+        });
+    }
     state.phase.store(4, Ordering::SeqCst);
     output.send(Event::Result { receipt })?;
     let until = Instant::now() + Duration::from_secs(15);
@@ -636,7 +650,7 @@ mod tests {
         let writes = Arc::new(AtomicBool::new(false));
         let observed = writes.clone();
         let worker = thread::spawn(move || {
-            serve_with(
+            serve_using(
                 server,
                 move |card: &u32, minimum, _, _, _| {
                     ensure!(*card == 1 && minimum < 3 * 1024 * 1024, "bad selection");
@@ -684,7 +698,7 @@ mod tests {
             let writes = Arc::new(AtomicBool::new(false));
             let observed = writes.clone();
             let worker = thread::spawn(move || {
-                serve_with(
+                serve_using(
                     server,
                     move |_: &u32, _, _, _, _| {
                         Ok(Device {
@@ -740,7 +754,7 @@ mod tests {
         assert!(wire.receive::<bool>().is_err());
         let (client, server) = Memory::pair();
         let worker = thread::spawn(move || {
-            serve_with(
+            serve_using(
                 server,
                 |_: &u32, _, _, _, _| -> Result<Device> {
                     panic!("bad source reached a device factory")

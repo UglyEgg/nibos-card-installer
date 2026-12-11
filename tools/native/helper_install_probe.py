@@ -156,7 +156,8 @@ def windows_test():
     helper = ROOT / 'crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe'
     worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
     version = json.loads(command(helper, '--native-bootstrap-version').stdout)
-    if version.get('crt_static') is not True or version.get('physical_operations_available') is not False:
+    if (version.get('crt_static') is not True or version.get('physical_operations_available') is not True
+            or version.get('native_install_protocol') != 2):
         raise RuntimeError('the test requires the isolated static-CRT helper')
     if os.path.lexists(directory): raise RuntimeError('preserve the existing helper installation')
     expected = digest(helper)

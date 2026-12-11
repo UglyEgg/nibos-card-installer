@@ -41,12 +41,13 @@ pub fn is_elevated() -> io::Result<bool> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Mode {
+pub(crate) enum Mode {
     Version,
     ElevationCheck(String),
     Control(String, u32, u64),
+    Install(String, u32, u64),
 }
-fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
+pub(crate) fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
     if args.len() == 1 && args[0] == "--native-bootstrap-version" {
         return Ok(Mode::Version);
     }
@@ -61,7 +62,10 @@ fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
         return Ok(Mode::ElevationCheck(nonce.into()));
     }
     if args.len() == 4
-        && args[0] == "--native-control"
+        && matches!(
+            args[0].to_str(),
+            Some("--native-control" | "--native-install")
+        )
         && let (Some(nonce), Some(pid)) = (args[1].to_str(), args[2].to_str())
         && nonce.len() == 64
         && nonce
@@ -73,21 +77,37 @@ fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
         && let Ok(created) = created.parse::<u64>()
         && created != 0
     {
-        return Ok(Mode::Control(nonce.into(), pid, created));
+        return Ok(if args[0] == "--native-install" {
+            Mode::Install(nonce.into(), pid, created)
+        } else {
+            Mode::Control(nonce.into(), pid, created)
+        });
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         "unsupported native helper operation; card operations remain disabled",
     ))
 }
+pub(crate) fn version(install: bool) {
+    println!(
+        "{}",
+        serde_json::json!({"kind":"nibos-native-helper","native_bootstrap_protocol":1,
+        "physical_operations_available":install,"crt_static":cfg!(target_feature="crt-static"),
+        "native_control_protocol":1,"native_install_protocol":install.then_some(2)})
+    );
+}
 pub fn run() -> io::Result<()> {
     match mode(&std::env::args_os().skip(1).collect::<Vec<_>>())? {
         Mode::Version => {
-            println!(
-                "{{\"kind\":\"nibos-native-helper\",\"native_bootstrap_protocol\":1,\"physical_operations_available\":false,\"crt_static\":{},\"native_control_protocol\":1}}",
-                cfg!(target_feature = "crt-static")
-            );
+            version(false);
             Ok(())
+        }
+        Mode::Install(nonce, pid, created) => {
+            drop((nonce, pid, created));
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "card installation requires the isolated native helper",
+            ))
         }
         Mode::Control(nonce, pid, created) => {
             require_elevated_build()?;
@@ -102,7 +122,7 @@ pub fn run() -> io::Result<()> {
         }
     }
 }
-fn require_elevated_build() -> io::Result<()> {
+pub(crate) fn require_elevated_build() -> io::Result<()> {
     if !cfg!(target_feature = "crt-static") {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,

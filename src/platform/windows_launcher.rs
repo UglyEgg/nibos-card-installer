@@ -54,6 +54,8 @@ struct HelperVersion {
     crt_static: bool,
     #[serde(default)]
     native_control_protocol: Option<u32>,
+    #[serde(default)]
+    native_install_protocol: Option<u32>,
 }
 fn check_version(data: &[u8]) -> Result<()> {
     ensure!(data.len() <= 4096, "helper version output exceeds bound");
@@ -62,7 +64,9 @@ fn check_version(data: &[u8]) -> Result<()> {
     ensure!(
         version.kind == "nibos-native-helper"
             && version.native_bootstrap_protocol == 1
-            && !version.physical_operations_available
+            && version.physical_operations_available
+                == (version.native_install_protocol == Some(2))
+            && matches!(version.native_install_protocol, None | Some(2))
             && version.crt_static,
         "install the matching static-CRT native bootstrap helper"
     );
@@ -81,6 +85,7 @@ impl Launched {
     fn start(
         mut executable: InstalledHelper,
         control: Option<super::windows_control::Listener>,
+        installation: bool,
     ) -> Result<Self> {
         // This function runs on a fresh dedicated STA thread; it inherits no caller COM state.
         let status = unsafe {
@@ -109,6 +114,10 @@ impl Launched {
                 .context("helper installation has no directory")?,
         )?;
         let verb: Vec<_> = "runas\0".encode_utf16().collect();
+        ensure!(
+            !installation || control.is_some(),
+            "installation requires a private control listener"
+        );
         let gate = if control.is_none() {
             Some(super::windows_bootstrap_gate::Controller::new()?)
         } else {
@@ -121,7 +130,12 @@ impl Launched {
                 )
             };
             format!(
-                "--native-control {} {} {}\0",
+                "{} {} {} {}\0",
+                if installation {
+                    "--native-install"
+                } else {
+                    "--native-control"
+                },
                 listener.nonce(),
                 unsafe { GetCurrentProcessId() },
                 super::windows_control::creation_time(controller)?
@@ -280,7 +294,7 @@ fn installed_probe_impl(cancel: &crate::cancel::Token, control: bool) -> Result<
     };
     let mut launched = std::thread::Builder::new()
         .name("nibos-uac".into())
-        .spawn(move || Launched::start(executable, listener))?
+        .spawn(move || Launched::start(executable, listener, false))?
         .join()
         .map_err(|_| anyhow::anyhow!("helper authorization thread failed"))??;
     let proof = if control {
@@ -304,6 +318,122 @@ fn installed_probe_impl(cancel: &crate::cancel::Token, control: bool) -> Result<
         kernel_peer_bound: control.then_some(true),
     })
 }
+
+static INSTALLATION_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+struct InstallationTicket;
+impl Drop for InstallationTicket {
+    fn drop(&mut self) {
+        INSTALLATION_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+/// Own on an operation worker, never on the GUI thread. Dropping this closes the
+/// controller endpoint and waits for the exact launched process to finish cleanup.
+/// It never kills a writer or permits a replacement operation while it still runs.
+pub struct Installation {
+    endpoint: Option<super::windows_control::Endpoint>,
+    child: Option<Launched>,
+    ticket: Option<InstallationTicket>,
+}
+impl Installation {
+    pub fn channel(&mut self) -> Result<super::windows_control::Endpoint> {
+        self.endpoint
+            .take()
+            .context("installation channel already transferred")
+    }
+    /// Call only after every controller pipe handle has closed. A receipt alone
+    /// is insufficient: the retained child must also exit successfully.
+    pub fn finish(mut self) -> Result<()> {
+        ensure!(
+            self.endpoint.is_none(),
+            "close the operation channel before finishing"
+        );
+        let child = self.child.as_mut().context("installation child missing")?;
+        child.wait_for_exit()?;
+        child.executable.revalidate()?;
+        drop(self.child.take());
+        Ok(())
+    }
+}
+impl Drop for Installation {
+    fn drop(&mut self) {
+        drop(self.endpoint.take());
+        if let Some(mut child) = self.child.take() {
+            drop(child.control.take());
+            drop(child.gate.take());
+            loop {
+                let mut code = 0;
+                if unsafe { GetExitCodeProcess(child.process.as_raw_handle(), &mut code) } == 0 {
+                    // An unobservable writer has an unknown outcome. Keep its
+                    // executable claim and admission ticket for this process's
+                    // remaining lifetime rather than silently enabling a retry.
+                    std::mem::forget(child);
+                    if let Some(ticket) = self.ticket.take() {
+                        std::mem::forget(ticket);
+                    }
+                    return;
+                }
+                if code != STILL_ACTIVE as u32 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+pub fn installation(cancel: &crate::cancel::Token) -> Result<Installation> {
+    use std::sync::atomic::Ordering;
+    super::ensure_unprivileged_gui()?;
+    cancel.check()?;
+    ensure!(
+        INSTALLATION_ACTIVE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok(),
+        "another native installation is still running or has an unknown outcome"
+    );
+    let ticket = InstallationTicket;
+    let mut executable = InstalledHelper::open()?;
+    let path = executable.checked_path()?.to_owned();
+    let mut query = Command::new(&path);
+    query
+        .arg("--native-bootstrap-version")
+        .current_dir(path.parent().context("missing helper directory")?)
+        .env_clear()
+        .env("SystemRoot", system_windows_directory()?)
+        .creation_flags(CREATE_NO_WINDOW);
+    let bytes = super::metadata_process::capture(&mut query, cancel, Duration::from_secs(5))?;
+    check_version(&bytes)?;
+    let version: HelperVersion = serde_json::from_slice(&bytes)?;
+    ensure!(
+        version.native_install_protocol == Some(2),
+        "install the matching native card helper first"
+    );
+    executable.revalidate()?;
+    cancel.check()?;
+    let listener = super::windows_control::Listener::bind()?;
+    let launched = std::thread::Builder::new()
+        .name("nibos-install-uac".into())
+        .spawn(move || Launched::start(executable, Some(listener), true))?
+        .join()
+        .map_err(|_| anyhow::anyhow!("installation authorization thread failed"))??;
+    let mut owner = Installation {
+        endpoint: None,
+        child: Some(launched),
+        ticket: Some(ticket),
+    };
+    let child = owner
+        .child
+        .as_mut()
+        .context("missing installation process")?;
+    child.verify_image()?;
+    let listener = child
+        .control
+        .take()
+        .context("missing installation listener")?;
+    owner.endpoint = Some(listener.accept_operation(child.process.as_handle())?);
+    cancel.check()?;
+    Ok(owner)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +441,7 @@ mod tests {
     fn incompatible_dynamic_or_authority_claiming_helpers_never_reach_elevation() {
         let valid = br#"{"kind":"nibos-native-helper","native_bootstrap_protocol":1,"physical_operations_available":false,"crt_static":true}"#;
         check_version(valid).unwrap();
+        check_version(br#"{"kind":"nibos-native-helper","native_bootstrap_protocol":1,"physical_operations_available":true,"crt_static":true,"native_control_protocol":1,"native_install_protocol":2}"#).unwrap();
         for (from, to) in [
             ("\"crt_static\":true", "\"crt_static\":false"),
             (

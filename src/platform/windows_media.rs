@@ -42,20 +42,107 @@ pub struct Choice {
     pub unique_id: Option<String>,
     pub serial: Option<String>,
     pub capacity: u64,
+    pub media_counter: u32,
 }
 impl Choice {
-    pub fn observed(disk: &Disk) -> Self {
+    pub fn observed(disk: &Disk, media_counter: u32) -> Self {
         Self {
             number: disk.number,
             interface_path: disk.path.clone(),
             unique_id: disk.unique_id.clone(),
             serial: disk.serial.clone(),
             capacity: disk.size,
+            media_counter,
         }
     }
     fn matches(&self, disk: &Disk) -> bool {
-        self == &Self::observed(disk)
+        self == &Self::observed(disk, self.media_counter)
     }
+}
+
+#[derive(Clone)]
+pub struct InventoryEntry {
+    pub choice: Option<Choice>,
+    pub size: u64,
+    pub label: String,
+    pub unavailable_reason: String,
+}
+impl InventoryEntry {
+    pub fn display(&self) -> String {
+        if self.choice.is_some() {
+            self.label.clone()
+        } else {
+            format!("{} [Unavailable: {}]", self.label, self.unavailable_reason)
+        }
+    }
+}
+/// Unprivileged selection evidence. Candidate disk handles request zero data
+/// access and are immediately closed. No raw reads, writes, locks or dismounts.
+pub fn inventory(cancel: &crate::cancel::Token) -> Result<Vec<InventoryEntry>> {
+    let snapshot = super::windows_storage::collect(cancel)?;
+    let protection =
+        (|| -> Result<HashSet<u32>> { protected(&snapshot, &volumes()?, &system_volume()?) })();
+    snapshot
+        .disks()
+        .iter()
+        .map(|disk| {
+            cancel.check()?;
+            let observed = (|| -> Result<Choice> {
+                ensure!(
+                    matches!(disk.bus_type, Some(7 | 12 | 13)),
+                    "only USB/SD/MMC cards are supported"
+                );
+                ensure!(
+                    [
+                        disk.is_boot,
+                        disk.is_system,
+                        disk.boot_from_disk,
+                        disk.is_clustered,
+                        disk.is_offline,
+                        disk.is_read_only
+                    ]
+                    .iter()
+                    .all(|v| *v == Some(false)),
+                    "critical, offline, read-only, clustered or unknown disk"
+                );
+                let protected = protection
+                    .as_ref()
+                    .map_err(|_| anyhow::anyhow!("running-system backing cannot be established"))?;
+                ensure!(!protected.contains(&disk.number), "running-system disk");
+                let file = OpenOptions::new()
+                    .access_mode(0)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                    .open(&disk.path)
+                    .context("reader does not permit unprivileged card identity checks")?;
+                let (kind, number, partition) = number(&file)?;
+                ensure!(
+                    kind == 7 && number == disk.number && matches!(partition, 0 | u32::MAX),
+                    "whole-card identity changed"
+                );
+                ensure!(
+                    Some(removable_bus(&file)? as u16) == disk.bus_type,
+                    "reader is not supported removable media"
+                );
+                Ok(Choice::observed(disk, counter(&file)?))
+            })();
+            let label = format!(
+                "Disk {} — {:.1} GiB — {}",
+                disk.number,
+                disk.size as f64 / 1024_f64.powi(3),
+                disk.serial.as_deref().unwrap_or("no serial reported")
+            );
+            let (choice, unavailable_reason) = match observed {
+                Ok(choice) => (Some(choice), String::new()),
+                Err(error) => (None, format!("{error:#}")),
+            };
+            Ok(InventoryEntry {
+                choice,
+                size: disk.size,
+                label,
+                unavailable_reason,
+            })
+        })
+        .collect()
 }
 fn u32_at(bytes: &[u8], offset: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(
@@ -494,6 +581,10 @@ impl Lease {
         );
         control(&file, IOCTL_DISK_IS_WRITABLE, &[], &mut []).context("card is not writable")?;
         let media_counter = counter(&file)?;
+        ensure!(
+            media_counter == choice.media_counter,
+            "card media changed after selection; refresh and review it"
+        );
         let identity = file.try_clone()?;
         let native = NativeFile::from_owned(file, selected.size)?;
         let io = SectorIo::new(ClaimedDevice {
@@ -702,7 +793,7 @@ mod tests {
     #[test]
     fn selection_identity_cannot_be_replaced_by_just_a_disk_number() {
         let original = disk(2, 7, false);
-        let choice = Choice::observed(&original);
+        let choice = Choice::observed(&original, 7);
         assert!(choice.matches(&original));
         for field in [0, 1, 2, 3] {
             let mut changed = original.clone();

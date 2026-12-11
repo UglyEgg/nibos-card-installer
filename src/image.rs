@@ -295,9 +295,28 @@ impl PreparedSource {
         name: &str,
         expected_hash: &str,
         expected_bytes: u64,
+        input: impl Read,
+        cancel: &impl crate::cancel::Check,
+        progress: impl FnMut(InspectionProgress),
+    ) -> Result<(CheckedImage, Self)> {
+        Self::receive_using(
+            name,
+            expected_hash,
+            expected_bytes,
+            input,
+            cancel,
+            progress,
+            || tempfile::tempfile().context("create private received image"),
+        )
+    }
+    pub(crate) fn receive_using(
+        name: &str,
+        expected_hash: &str,
+        expected_bytes: u64,
         mut input: impl Read,
         cancel: &impl crate::cancel::Check,
         mut progress: impl FnMut(InspectionProgress),
+        create_snapshot: impl FnOnce() -> Result<File>,
     ) -> Result<(CheckedImage, Self)> {
         cancel.check()?;
         ensure!(
@@ -315,7 +334,15 @@ impl PreparedSource {
         );
         // Unix unlinks this file; Windows holds it with no sharing and delete-on-close.
         // No input pathname or file capability is exposed to the sender.
-        let mut snapshot = tempfile::tempfile().context("create private received image")?;
+        let mut snapshot = create_snapshot()?;
+        ensure!(
+            snapshot.metadata()?.is_file(),
+            "source snapshot must be a regular file"
+        );
+        ensure!(
+            snapshot.metadata()?.len() == 0,
+            "source snapshot must be empty"
+        );
         let mut bytes = vec![0_u8; 1024 * 1024];
         let mut remaining = expected_bytes;
         while remaining > 0 {
