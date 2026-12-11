@@ -201,7 +201,7 @@ fn number(file: &File) -> Result<(u32, u32, u32)> {
     );
     Ok((u32_at(&out, 0)?, u32_at(&out, 4)?, u32_at(&out, 8)?))
 }
-fn removable_bus(file: &File) -> Result<u32> {
+fn storage_descriptor(file: &File) -> Result<(bool, u32)> {
     let query = [0u8; 12];
     let mut header = [0u8; 8];
     ensure!(
@@ -219,11 +219,15 @@ fn removable_bus(file: &File) -> Result<u32> {
         used >= 36 && u32_at(&bytes, 4)? as usize <= used,
         "storage descriptor is incomplete"
     );
+    ensure!(bytes[10] <= 1, "invalid removable-media descriptor");
+    Ok((bytes[10] == 1, u32_at(&bytes, 28)?))
+}
+fn removable_bus(file: &File) -> Result<u32> {
+    let (removable, bus) = storage_descriptor(file)?;
     ensure!(
-        bytes[10] == 1,
+        removable,
         "only removable media are supported by this adapter"
     );
-    let bus = u32_at(&bytes, 28)?;
     ensure!(
         matches!(bus, 7 | 12 | 13),
         "unsupported native media transport"
@@ -715,6 +719,105 @@ pub fn metadata_smoke() -> Result<(usize, usize)> {
 mod tests {
     use super::super::windows_storage::{Partition, snapshot_for_test};
     use super::*;
+    #[test]
+    #[ignore = "requires an already-opened, newly created hosted-runner 64 MiB virtual disk"]
+    fn owned_volume_claim_proof() {
+        use std::{
+            os::windows::io::AsHandle,
+            time::{Duration, Instant},
+        };
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(std::io::stdin().as_handle().try_clone_to_owned().unwrap());
+        let mut native =
+            NativeFile::from_owned(file.try_clone().unwrap(), 64 * 1024 * 1024).unwrap();
+        assert_eq!(native.geometry().unwrap().capacity, 64 * 1024 * 1024);
+        let (_, bus) = storage_descriptor(&file).unwrap();
+        assert!(
+            matches!(bus, 14 | 15),
+            "owned claim proof accepts virtual media only"
+        );
+        let (kind, disk, partition) = number(&file).unwrap();
+        assert_eq!(kind, 7);
+        assert!(matches!(partition, 0 | u32::MAX));
+        let snapshot =
+            super::super::windows_storage::collect(&crate::cancel::Token::default()).unwrap();
+        let observed = snapshot.disks().iter().find(|d| d.number == disk).unwrap();
+        assert_eq!(observed.size, 64 * 1024 * 1024);
+        assert_eq!(observed.is_boot, Some(false));
+        assert_eq!(observed.is_system, Some(false));
+        assert_eq!(observed.boot_from_disk, Some(false));
+        assert!(matches!(observed.bus_type, Some(14 | 15)));
+        // The only derived raw path is independently tied to the supervisor's
+        // retained virtual-disk capability. No target argument is accepted.
+        assert!(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(format!(r"\\.\PhysicalDrive{disk}"))
+                .is_err(),
+            "whole-disk exclusivity was not retained"
+        );
+        let found = volumes().unwrap();
+        let owned: Vec<_> = found
+            .into_iter()
+            .filter(|v| v.disks.contains(&disk))
+            .collect();
+        assert_eq!(
+            owned.len(),
+            1,
+            "supervisor must create exactly one owned FAT volume"
+        );
+        assert_eq!(owned[0].disks, vec![disk]);
+        assert!(
+            VolumeLock::acquire(&owned[0], disk).is_err(),
+            "supervisor's open file did not prevent locking"
+        );
+        println!("NIBOS_CLAIM_BUSY_REJECTED");
+        std::io::stdout().flush().unwrap();
+        // The supervisor closes its busy-file fixture only after observing that
+        // rejection. Retry solely this owned virtual volume, with a hard bound.
+        let until = Instant::now() + Duration::from_secs(10);
+        let lock = loop {
+            match VolumeLock::acquire(&owned[0], disk) {
+                Ok(lock) => break lock,
+                Err(error) => {
+                    assert!(
+                        Instant::now() < until,
+                        "owned volume remained busy: {error:#}"
+                    );
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        let locks = vec![lock];
+        let retained = volumes_with_locks(&locks).unwrap();
+        assert!(
+            retained
+                .iter()
+                .any(|v| v.name.eq_ignore_ascii_case(&owned[0].name) && v.disks == vec![disk])
+        );
+        let competing = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(volume_path(&owned[0].name).unwrap());
+        if let Ok(competing) = competing {
+            assert!(control(&competing, FSCTL_LOCK_VOLUME, &[], &mut []).is_err());
+        }
+        for lock in locks {
+            lock.release().unwrap();
+        }
+        println!(
+            "NIBOS_CLAIM_RESULT:{}",
+            serde_json::json!({"owned_virtual_bytes":64*1024*1024,"busy_rejected":true,"exclusive_disk_contender_rejected":true,"volume_lock_contender_rejected":true,"locked_extents_revalidated":true,"released":true,"rust_raw_bytes_written":0})
+        );
+        std::io::stdout().flush().unwrap();
+    }
     fn disk(number: u32, bus: u16, boot: bool) -> Disk {
         Disk {
             number,

@@ -48,6 +48,15 @@ jobs:
       - name: Exercise only the new owned VHD on Windows
         if: runner.os == 'Windows'
         run: python tools/native/owned_media_probe.py --run-owned-media --confirm-disposable-media --rust-worker > owned-media-result.json
+      - name: Prove Windows disk exclusivity and busy-volume handling on another new 64 MiB VHD
+        if: runner.os == 'Windows'
+        run: python tools/native/windows_claim_probe.py --run-owned-media --confirm-disposable-media > owned-claim-result.json
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: owned-claim-result-windows
+          path: owned-claim-result.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
