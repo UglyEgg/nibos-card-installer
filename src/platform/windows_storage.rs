@@ -327,12 +327,12 @@ mod tests {
         };
         assert_eq!(value.boolean().unwrap(), None);
         unsafe {
-            value.data.Anonymous.Anonymous.vt = VT_BOOL;
-            value.data.Anonymous.Anonymous.Anonymous.boolVal.0 = 1;
+            (*value.data.Anonymous.Anonymous).vt = VT_BOOL;
+            (*value.data.Anonymous.Anonymous).Anonymous.boolVal.0 = 1;
         }
         assert!(value.boolean().is_err());
         unsafe {
-            value.data.Anonymous.Anonymous.Anonymous.boolVal.0 = -1;
+            (*value.data.Anonymous.Anonymous).Anonymous.boolVal.0 = -1;
         }
         assert_eq!(value.boolean().unwrap(), Some(true));
         value.kind = 19;
