@@ -885,6 +885,22 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Some("--probe-native-control") => {
+            ensure!(args.next().is_none(), "unexpected control probe arguments");
+            #[cfg(windows)]
+            println!(
+                "{}",
+                serde_json::to_string(
+                    &nibos_card_installer::platform::windows_launcher::control_probe(
+                        &cancel::Token::default()
+                    )?
+                )?
+            );
+            #[cfg(not(windows))]
+            anyhow::bail!("Windows control probe requires Windows");
+            #[cfg(windows)]
+            Ok(())
+        }
         Some("--native-inventory") => {
             ensure!(
                 args.next().is_none(),

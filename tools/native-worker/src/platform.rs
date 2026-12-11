@@ -11,3 +11,6 @@ pub use crate::windows_helper_trust;
 pub mod windows_launcher;
 
 pub use crate::windows_bootstrap_gate;
+
+#[path = "../../../src/platform/windows_control.rs"]
+pub mod windows_control;

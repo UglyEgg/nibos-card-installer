@@ -20,7 +20,7 @@ use windows_sys::Win32::{
     System::{
         Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
         SystemInformation::GetSystemWindowsDirectoryW,
-        Threading::{CREATE_NO_WINDOW, GetExitCodeProcess, GetProcessId},
+        Threading::{CREATE_NO_WINDOW, GetCurrentProcessId, GetExitCodeProcess, GetProcessId},
     },
     UI::Shell::{
         SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
@@ -52,6 +52,8 @@ struct HelperVersion {
     native_bootstrap_protocol: u32,
     physical_operations_available: bool,
     crt_static: bool,
+    #[serde(default)]
+    native_control_protocol: Option<u32>,
 }
 fn check_version(data: &[u8]) -> Result<()> {
     ensure!(data.len() <= 4096, "helper version output exceeds bound");
@@ -71,10 +73,15 @@ struct Launched {
     process: OwnedHandle,
     // Retain the executable's no-write/delete-sharing claim through the entire child lifetime.
     executable: InstalledHelper,
-    gate: super::windows_bootstrap_gate::Controller,
+    gate: Option<super::windows_bootstrap_gate::Controller>,
+    control: Option<super::windows_control::Listener>,
+    image_verified: bool,
 }
 impl Launched {
-    fn start(mut executable: InstalledHelper) -> Result<Self> {
+    fn start(
+        mut executable: InstalledHelper,
+        control: Option<super::windows_control::Listener>,
+    ) -> Result<Self> {
         // This function runs on a fresh dedicated STA thread; it inherits no caller COM state.
         let status = unsafe {
             CoInitializeEx(
@@ -102,10 +109,30 @@ impl Launched {
                 .context("helper installation has no directory")?,
         )?;
         let verb: Vec<_> = "runas\0".encode_utf16().collect();
-        let gate = super::windows_bootstrap_gate::Controller::new()?;
-        let arguments: Vec<_> = format!("--native-elevation-check {}\0", gate.nonce())
-            .encode_utf16()
-            .collect();
+        let gate = if control.is_none() {
+            Some(super::windows_bootstrap_gate::Controller::new()?)
+        } else {
+            None
+        };
+        let arguments = if let Some(listener) = &control {
+            let controller = unsafe {
+                std::os::windows::io::BorrowedHandle::borrow_raw(
+                    windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                )
+            };
+            format!(
+                "--native-control {} {} {}\0",
+                listener.nonce(),
+                unsafe { GetCurrentProcessId() },
+                super::windows_control::creation_time(controller)?
+            )
+        } else {
+            format!(
+                "--native-elevation-check {}\0",
+                gate.as_ref().context("missing bootstrap gate")?.nonce()
+            )
+        };
+        let arguments: Vec<_> = arguments.encode_utf16().collect();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
@@ -134,20 +161,16 @@ impl Launched {
             process,
             executable,
             gate,
+            control,
+            image_verified: false,
         })
     }
     fn wait(mut self) -> Result<()> {
         // Even an identity rejection must still observe the returned child to exit.
         // Never terminate an unverified process or release the executable claim early.
-        let identity = (|| {
-            ensure!(
-                unsafe { GetProcessId(self.process.as_raw_handle()) } != 0,
-                "invalid native helper process handle"
-            );
-            self.executable
-                .verify_process_image(self.process.as_handle())
-        })();
-        let release = self.gate.release();
+        let identity = self.verify_image();
+        let release = self.gate.as_ref().map(|g| g.release()).transpose();
+        drop(self.control.take()); // EOF stops a failed or abandoned control proof.
         let completion = self.wait_for_exit();
         // Still reap/observe the child if release failed; a failure is never success.
         release?;
@@ -158,6 +181,25 @@ impl Launched {
             }
             (Err(error), _) | (_, Err(error)) => Err(error),
         }
+    }
+    fn verify_image(&mut self) -> Result<()> {
+        if !self.image_verified {
+            ensure!(
+                unsafe { GetProcessId(self.process.as_raw_handle()) } != 0,
+                "invalid helper process"
+            );
+            self.executable
+                .verify_process_image(self.process.as_handle())?;
+            self.image_verified = true;
+        }
+        Ok(())
+    }
+    fn control_proof(&mut self) -> Result<()> {
+        self.verify_image()?; // Verify while the child waits for our first frame.
+        let listener = self.control.take().context("missing control listener")?;
+        let nonce = listener.nonce().to_owned();
+        let endpoint = listener.accept(self.process.as_handle(), Duration::from_secs(10))?;
+        super::windows_control::prove_controller(endpoint, &nonce)
     }
     fn wait_for_exit(&self) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -184,6 +226,8 @@ pub struct Report {
     native_bootstrap_protocol: u32,
     verified_native_child: bool,
     physical_operations_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kernel_peer_bound: Option<bool>,
 }
 /// Explicit diagnostic only. Blocks for the OS consent dialog; run outside the UI thread.
 /// This cannot authorize, select or open a device. Ordinary CI never invokes it.
@@ -195,6 +239,16 @@ pub fn probe(cancel: &crate::cancel::Token) -> Result<Report> {
 /// Test drivers may exercise the same launch core from a hosted administrator
 /// account. That cannot qualify a standard-user consent dialog or GUI role.
 pub(crate) fn installed_probe(cancel: &crate::cancel::Token) -> Result<Report> {
+    installed_probe_impl(cancel, false)
+}
+pub fn control_probe(cancel: &crate::cancel::Token) -> Result<Report> {
+    super::ensure_unprivileged_gui()?;
+    installed_control_probe(cancel)
+}
+pub(crate) fn installed_control_probe(cancel: &crate::cancel::Token) -> Result<Report> {
+    installed_probe_impl(cancel, true)
+}
+fn installed_probe_impl(cancel: &crate::cancel::Token, control: bool) -> Result<Report> {
     cancel.check()?;
     let mut executable = InstalledHelper::open()?;
     let path = executable.checked_path()?.to_path_buf();
@@ -210,20 +264,44 @@ pub(crate) fn installed_probe(cancel: &crate::cancel::Token) -> Result<Report> {
         .creation_flags(CREATE_NO_WINDOW);
     let bytes = super::metadata_process::capture(&mut query, cancel, Duration::from_secs(5))?;
     check_version(&bytes)?;
+    if control {
+        let version: HelperVersion = serde_json::from_slice(&bytes)?;
+        ensure!(
+            version.native_control_protocol == Some(1),
+            "matching control helper required"
+        );
+    }
     executable.revalidate()?;
     cancel.check()?;
-    let launched = std::thread::Builder::new()
+    let listener = if control {
+        Some(super::windows_control::Listener::bind()?)
+    } else {
+        None
+    };
+    let mut launched = std::thread::Builder::new()
         .name("nibos-uac".into())
-        .spawn(move || Launched::start(executable))?
+        .spawn(move || Launched::start(executable, listener))?
         .join()
         .map_err(|_| anyhow::anyhow!("helper authorization thread failed"))??;
+    let proof = if control {
+        launched.control_proof()
+    } else {
+        Ok(())
+    };
     let result = launched.wait(); // Always wait for the bounded no-op child before acknowledging cancellation.
     cancel.check()?;
-    result?;
+    match (proof, result) {
+        (Err(primary), Err(cleanup)) => {
+            return Err(primary.context(format!("helper completion also failed: {cleanup:#}")));
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+        (Ok(()), Ok(())) => (),
+    }
     Ok(Report {
         native_bootstrap_protocol: 1,
         verified_native_child: true,
         physical_operations_available: false,
+        kernel_peer_bound: control.then_some(true),
     })
 }
 #[cfg(test)]

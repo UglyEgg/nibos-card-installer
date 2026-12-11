@@ -175,7 +175,11 @@ def windows_test():
         value = json.loads(command(worker, '--ci-helper-elevation-proof').stdout)
         if value.get('verified_native_child') is not True or value.get('physical_operations_available') is not False:
             raise RuntimeError('invalid native child observation')
-        observation = {'retained_child_image_and_exit_verified': True,
+        channel = json.loads(command(worker, '--ci-helper-control-proof').stdout)
+        if channel.get('kernel_peer_bound') is not True or channel.get('physical_operations_available') is not False:
+            raise RuntimeError('invalid process-bound control observation')
+        observation = {'process_bound_control_verified': True,
+                       'retained_child_image_and_exit_verified': True,
                        'standard_user_consent_ui_qualified': False}
     except Exception as error:
         failures.append(error)

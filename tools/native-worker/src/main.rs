@@ -33,7 +33,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
-    if args.len() == 1 && args[0] == "--ci-helper-elevation-proof" {
+    if args.len() == 1
+        && (args[0] == "--ci-helper-elevation-proof" || args[0] == "--ci-helper-control-proof")
+    {
         if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
             || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
         {
@@ -43,7 +45,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .into());
         }
-        let result = platform::windows_launcher::installed_probe(&cancel::Token::default())?;
+        let result = if args[0] == "--ci-helper-control-proof" {
+            platform::windows_launcher::installed_control_probe(&cancel::Token::default())?
+        } else {
+            platform::windows_launcher::installed_probe(&cancel::Token::default())?
+        };
         println!("{}", serde_json::to_string(&result)?);
         return Ok(());
     }
@@ -127,3 +133,6 @@ fn exercise(
 #[cfg(windows)]
 #[path = "../../../src/platform/windows_bootstrap_gate.rs"]
 pub mod windows_bootstrap_gate;
+
+#[cfg(windows)]
+pub use platform::windows_control;

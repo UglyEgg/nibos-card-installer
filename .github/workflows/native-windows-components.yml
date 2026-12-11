@@ -1,7 +1,7 @@
 name: Windows helper trust (read-only)
 on:
   push:
-    branches: [native-windows-helper-trust, native-helper-launch, native-install-pipeline]
+    branches: [native-windows-helper-trust, native-helper-launch, native-install-pipeline, native-operation-session]
   workflow_dispatch:
 permissions:
   contents: read

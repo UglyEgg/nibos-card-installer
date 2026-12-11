@@ -44,6 +44,7 @@ pub fn is_elevated() -> io::Result<bool> {
 enum Mode {
     Version,
     ElevationCheck(String),
+    Control(String, u32, u64),
 }
 fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
     if args.len() == 1 && args[0] == "--native-bootstrap-version" {
@@ -59,6 +60,21 @@ fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
     {
         return Ok(Mode::ElevationCheck(nonce.into()));
     }
+    if args.len() == 4
+        && args[0] == "--native-control"
+        && let (Some(nonce), Some(pid)) = (args[1].to_str(), args[2].to_str())
+        && nonce.len() == 64
+        && nonce
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        && let Ok(pid) = pid.parse::<u32>()
+        && pid != 0
+        && let Some(created) = args[3].to_str()
+        && let Ok(created) = created.parse::<u64>()
+        && created != 0
+    {
+        return Ok(Mode::Control(nonce.into(), pid, created));
+    }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         "unsupported native helper operation; card operations remain disabled",
@@ -68,24 +84,18 @@ pub fn run() -> io::Result<()> {
     match mode(&std::env::args_os().skip(1).collect::<Vec<_>>())? {
         Mode::Version => {
             println!(
-                "{{\"kind\":\"nibos-native-helper\",\"native_bootstrap_protocol\":1,\"physical_operations_available\":false,\"crt_static\":{}}}",
+                "{{\"kind\":\"nibos-native-helper\",\"native_bootstrap_protocol\":1,\"physical_operations_available\":false,\"crt_static\":{},\"native_control_protocol\":1}}",
                 cfg!(target_feature = "crt-static")
             );
             Ok(())
         }
+        Mode::Control(nonce, pid, created) => {
+            require_elevated_build()?;
+            super::windows_control::serve(&nonce, pid, created)
+                .map_err(|e| io::Error::other(format!("{e:#}")))
+        }
         Mode::ElevationCheck(nonce) => {
-            if !cfg!(target_feature = "crt-static") {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "elevated helper requires the static CRT build",
-                ));
-            }
-            if !is_elevated()? {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "native helper is not elevated",
-                ));
-            }
+            require_elevated_build()?;
             // Hold the process image live until its controller verifies and releases it.
             // This gate is not an operation request or authorization capability.
             super::windows_bootstrap_gate::wait(&nonce)
@@ -117,4 +127,20 @@ mod tests {
     fn current_process_elevation_is_observed_without_a_dialog_or_mutation() {
         assert!(is_elevated().is_ok());
     }
+}
+
+fn require_elevated_build() -> io::Result<()> {
+    if !cfg!(target_feature = "crt-static") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "elevated helper requires the static CRT build",
+        ));
+    }
+    if !is_elevated()? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "native helper is not elevated",
+        ));
+    }
+    Ok(())
 }
