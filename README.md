@@ -147,10 +147,12 @@ the graph, metadata source projections, regular-file proof and remaining native 
 The [local-session stage](docs/native-session.md) adds same-user IPC and connection-bound
 file claims; installed-service authorization and native card writing remain unavailable.
 The [native sector-I/O stage](docs/native-io.md) tests aligned native handles against
-The [macOS helper bootstrap](docs/native-helper-bootstrap.md) is a separate, non-writing
-managed-service stage; registration and installed lifecycle are not yet qualified.
-[Windows helper trust](docs/windows-helper-trust.md) is checked separately before elevation.
 the shared byte-I/O contract before those operations can be exposed by the installer.
+The [macOS helper bootstrap](docs/native-helper-bootstrap.md) and
+[Windows helper trust and launcher](docs/windows-helper-trust.md) are separate,
+non-writing stages. Installed lifecycle, system approval and standard-user elevation
+remain qualification gates. Native helpers have a separate minimal build without
+the UI dependencies.
 
 The repository is public for development and review, not a claim that the first release is
 finished. See the [release gates and known gaps](docs/release-readiness.md). Historical
