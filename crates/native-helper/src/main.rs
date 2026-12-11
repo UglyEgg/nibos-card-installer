@@ -1,14 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(windows)]
-#[path = "../../../src/platform/windows_helper_entry.rs"]
-mod entry;
-#[cfg(target_os = "macos")]
-#[path = "../../../src/platform/macos_helper_entry.rs"]
-mod entry;
-
-#[cfg(any(windows, target_os = "macos"))]
 fn main() -> std::io::Result<()> {
-    entry::run()
+    nibos_card_installer::platform::windows_helper_entry::run()
+}
+#[cfg(target_os = "macos")]
+fn main() -> std::io::Result<()> {
+    nibos_card_installer::platform::macos_helper_entry::run()
 }
 #[cfg(not(any(windows, target_os = "macos")))]
 fn main() -> std::io::Result<()> {
@@ -17,7 +14,3 @@ fn main() -> std::io::Result<()> {
         "this native helper requires macOS or Windows; Linux uses its existing host component",
     ))
 }
-
-#[cfg(windows)]
-#[path = "../../../src/platform/windows_bootstrap_gate.rs"]
-pub mod windows_bootstrap_gate;

@@ -1,7 +1,7 @@
 name: macOS helper bridge (no registration)
 on:
   push:
-    branches: [native-macos-helper-bootstrap, native-macos-bootstrap-diagnostic, native-macos-bootstrap-cold-state, native-windows-helper-trust, native-helper-launch]
+    branches: [native-macos-helper-bootstrap, native-macos-bootstrap-diagnostic, native-macos-bootstrap-cold-state, native-windows-helper-trust, native-helper-launch, native-install-pipeline]
   workflow_dispatch:
 permissions:
   contents: read

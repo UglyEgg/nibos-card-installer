@@ -163,7 +163,7 @@ pub fn inspect_cancellable(
     path: &Path,
     expected_compressed_hash: &str,
     cancel: &impl crate::cancel::Check,
-    mut progress: impl FnMut(InspectionProgress),
+    progress: impl FnMut(InspectionProgress),
 ) -> Result<CheckedImage> {
     cancel.check()?;
     ensure!(
@@ -173,10 +173,36 @@ pub fn inspect_cancellable(
     let (edition, version) = filename_identity(path)?;
     let canonical = path.canonicalize().context("image does not exist")?;
     ensure!(
-        filename_identity(&canonical)? == (edition, version.clone()),
+        filename_identity(&canonical)? == (edition, version),
         "image alias filename differs from its canonical release identity"
     );
-    let mut compressed = open_regular(&canonical).context("open regular image")?;
+    let compressed = open_regular(&canonical).context("open regular image")?;
+    inspect_opened(
+        compressed,
+        canonical,
+        expected_compressed_hash,
+        cancel,
+        progress,
+    )
+}
+
+fn inspect_opened(
+    mut compressed: File,
+    identity: PathBuf,
+    expected_compressed_hash: &str,
+    cancel: &impl crate::cancel::Check,
+    mut progress: impl FnMut(InspectionProgress),
+) -> Result<CheckedImage> {
+    cancel.check()?;
+    ensure!(
+        is_hash(expected_compressed_hash),
+        "expected SHA-256 is invalid"
+    );
+    let (edition, version) = filename_identity(&identity)?;
+    ensure!(
+        compressed.metadata()?.len() <= MAX_IMAGE,
+        "compressed image is too large"
+    );
     let total = compressed.metadata()?.len();
     let mut compressed_hash = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
@@ -243,7 +269,7 @@ pub fn inspect_cancellable(
     let (data_start, system_partitions) = parse_gpt_layout(&prefix, raw_bytes)?;
     cancel.check()?;
     Ok(CheckedImage {
-        path: canonical,
+        path: identity,
         compressed_sha256: actual_compressed,
         raw_sha256: format!("{:x}", raw_hash.finalize()),
         raw_bytes,
@@ -265,6 +291,59 @@ pub(crate) fn decoder<R: Read>(input: R) -> Result<XzDecoder<R>> {
 /// source fd alone would still allow in-place edits by another process.
 pub(crate) struct PreparedSource(File);
 impl PreparedSource {
+    pub(crate) fn receive(
+        name: &str,
+        expected_hash: &str,
+        expected_bytes: u64,
+        mut input: impl Read,
+        cancel: &impl crate::cancel::Check,
+        mut progress: impl FnMut(InspectionProgress),
+    ) -> Result<(CheckedImage, Self)> {
+        cancel.check()?;
+        ensure!(
+            !name.is_empty()
+                && name.len() <= 255
+                && !name.contains(['/', '\\', ':'])
+                && Path::new(name).file_name().and_then(|n| n.to_str()) == Some(name),
+            "source identity must be a release filename, not a path"
+        );
+        filename_identity(Path::new(name))?;
+        ensure!(is_hash(expected_hash), "expected SHA-256 is invalid");
+        ensure!(
+            expected_bytes > 0 && expected_bytes <= MAX_IMAGE,
+            "invalid source length"
+        );
+        // Unix unlinks this file; Windows holds it with no sharing and delete-on-close.
+        // No input pathname or file capability is exposed to the sender.
+        let mut snapshot = tempfile::tempfile().context("create private received image")?;
+        let mut bytes = vec![0_u8; 1024 * 1024];
+        let mut remaining = expected_bytes;
+        while remaining > 0 {
+            cancel.check()?;
+            let amount = remaining.min(bytes.len() as u64) as usize;
+            let n = input
+                .read(&mut bytes[..amount])
+                .context("receive image bytes")?;
+            ensure!(n > 0, "received image ended before declared length");
+            snapshot
+                .write_all(&bytes[..n])
+                .context("stage received image")?;
+            remaining -= n as u64;
+        }
+        cancel.check()?;
+        // The transport supplies an exactly bounded stream and owns its frame end.
+        // Do not read into the next request or wait for connection-wide EOF here.
+        snapshot.seek(SeekFrom::Start(0))?;
+        let checked = inspect_opened(
+            snapshot.try_clone()?,
+            PathBuf::from(name),
+            expected_hash,
+            cancel,
+            &mut progress,
+        )?;
+        snapshot.seek(SeekFrom::Start(0))?;
+        Ok((checked, Self(snapshot)))
+    }
     pub(crate) fn new(image: &CheckedImage, cancel: &impl crate::cancel::Check) -> Result<Self> {
         cancel.check()?;
         ensure!(

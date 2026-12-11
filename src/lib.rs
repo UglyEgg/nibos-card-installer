@@ -20,3 +20,5 @@ pub mod provision;
 pub mod release;
 pub mod target;
 pub mod write;
+
+pub mod native_install;

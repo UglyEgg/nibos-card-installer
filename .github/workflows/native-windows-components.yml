@@ -1,7 +1,7 @@
 name: Windows helper trust (read-only)
 on:
   push:
-    branches: [native-windows-helper-trust, native-helper-launch]
+    branches: [native-windows-helper-trust, native-helper-launch, native-install-pipeline]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,8 @@ jobs:
         run: cargo test --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Lint the actual component implementations
         run: cargo clippy --locked --manifest-path tools/native-worker/Cargo.toml --all-targets -- -D warnings
+      - name: Check the shipped helper uses shared core without desktop dependencies
+        run: python tools/native/check_helper_dependencies.py
       - name: Build the isolated static-CRT helper without launching an elevated process
         env:
           RUSTFLAGS: -C target-feature=+crt-static
