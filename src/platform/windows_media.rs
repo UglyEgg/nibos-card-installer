@@ -182,6 +182,9 @@ struct Volume {
     disks: Vec<u32>,
 }
 fn volumes() -> Result<Vec<Volume>> {
+    volumes_with_locks(&[])
+}
+fn volumes_with_locks(locks: &[VolumeLock]) -> Result<Vec<Volume>> {
     struct Search(windows_sys::Win32::Foundation::HANDLE);
     impl Drop for Search {
         fn drop(&mut self) {
@@ -207,16 +210,27 @@ fn volumes() -> Result<Vec<Volume>> {
             names.insert(name.to_ascii_lowercase()),
             "duplicate native volume"
         );
-        let file = OpenOptions::new()
-            .access_mode(0)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-            .open(volume_path(&name)?)?;
-        let disks = match extents(&file) {
+        // A locked volume can reject a second open, including metadata-only
+        // opens. Re-query its retained lock handle instead of reopening it.
+        let opened;
+        let file = if let Some(lock) = locks
+            .iter()
+            .find(|lock| lock.name.eq_ignore_ascii_case(&name))
+        {
+            lock.file.as_ref().context("volume lock was released")?
+        } else {
+            opened = OpenOptions::new()
+                .access_mode(0)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .open(volume_path(&name)?)?;
+            &opened
+        };
+        let disks = match extents(file) {
             Ok(disks) => disks,
             Err(error) => {
                 // Optical volumes cannot be a removable whole-disk candidate. Any
                 // unclassified disk-backed extent failure prevents admission.
-                if number(&file).is_ok_and(|(kind, _, _)| kind == 2) {
+                if number(file).is_ok_and(|(kind, _, _)| kind == 2) {
                     Vec::new()
                 } else {
                     return Err(error).context("volume backing is unresolved");
@@ -307,6 +321,7 @@ fn protected(snapshot: &Snapshot, volumes: &[Volume], system: &str) -> Result<Ha
     Ok(result)
 }
 struct VolumeLock {
+    name: String,
     file: Option<File>,
     locked: bool,
 }
@@ -328,6 +343,7 @@ impl VolumeLock {
         control(&file, FSCTL_LOCK_VOLUME, &[], &mut [])
             .context("card volume is busy; close applications using it")?;
         let lease = Self {
+            name: volume.name.clone(),
             file: Some(file),
             locked: true,
         };
@@ -503,7 +519,7 @@ impl Lease {
                     .push(VolumeLock::acquire(volume, selected.number)?);
             }
         }
-        let after = volumes()?;
+        let after = volumes_with_locks(&lease.locks)?;
         ensure!(
             !protected(&snapshot, &after, &system)?.contains(&selected.number),
             "system backing changed during card preparation"

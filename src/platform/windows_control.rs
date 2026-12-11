@@ -391,7 +391,8 @@ impl Endpoint {
                 pause(self.until)?;
                 continue;
             }
-            let n = self.file.read(bytes)?;
+            let quantum = bytes.len().min(4096).min(available as usize);
+            let n = self.file.read(&mut bytes[..quantum])?;
             ensure!(n > 0, "control frame was truncated");
             bytes = &mut bytes[n..];
         }
@@ -400,7 +401,9 @@ impl Endpoint {
     fn write_all(&mut self, mut bytes: &[u8]) -> Result<()> {
         while !bytes.is_empty() {
             self.check()?;
-            match self.file.write(bytes) {
+            // Keep each synchronous syscall below the pipe's fixed quota;
+            // framing may exceed it, but no individual transfer needs to.
+            match self.file.write(&bytes[..bytes.len().min(4096)]) {
                 Ok(0) => pause(self.until)?,
                 Ok(n) => bytes = &bytes[n..],
                 Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) => pause(self.until)?,
@@ -539,13 +542,16 @@ mod tests {
         let process = unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess()) };
         let created = creation_time(process).unwrap();
         let client = std::thread::spawn(move || -> Result<()> {
-            let mut channel = Endpoint::connect_operation(&nonce, pid, created)?;
+            let mut channel =
+                Endpoint::connect_inner(&nonce, pid, created, Duration::from_secs(5), true)?;
             let data: Vec<u8> = channel.receive()?;
             ensure!(data == vec![5; 16384], "operation bytes changed");
             channel.send(&true)?;
             channel.await_controller_close()
         });
-        let mut endpoint = listener.accept_operation(process).unwrap();
+        let mut endpoint = listener
+            .accept_inner(process, Duration::from_secs(5), true)
+            .unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let mut reader = endpoint.operation_reader(stop.clone()).unwrap();
         endpoint.send(&vec![5u8; 16384]).unwrap();

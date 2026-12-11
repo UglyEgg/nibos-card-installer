@@ -190,3 +190,6 @@ pub mod windows_storage;
 
 #[cfg(windows)]
 pub mod windows_media;
+
+#[cfg(windows)]
+pub mod windows_install;

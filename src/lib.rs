@@ -26,3 +26,5 @@ pub mod native_install;
 pub mod media_policy;
 
 pub mod native_transaction;
+
+pub mod native_stream;

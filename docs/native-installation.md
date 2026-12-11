@@ -1,0 +1,54 @@
+# Native installation transaction
+
+The macOS and Windows desktop card-writing actions are still disabled. The
+following shared components are implemented underneath those actions; they do
+not yet constitute an end-to-end native installer or hardware qualification.
+
+`PreparedInstall` receives an exactly bounded compressed stream into a private
+anonymous file. It independently checks the release filename, compressed digest,
+expanded digest and RG DS+ partition layout before device admission. No privileged
+source path is accepted. A small composition-test image is not an admissible
+production board image.
+
+`native_stream` protocol 2 carries one install per authenticated connection. Each
+direction has a strictly increasing sequence. Source chunks are at most 16 KiB;
+the receiver queues at most two. The explicit end message must follow exactly the
+declared byte count before the OS card factory runs. Uploads, validation and
+writing remain cancellable. A duplicate begin, source overrun, early confirmation
+or unknown field is rejected. Linux protocol 1 is unchanged.
+
+The OS factory must independently discover and protect system backing, establish
+stable identity, obtain the required volume claims and retain the opened card.
+Intent metadata is never a device capability. Windows admission currently checks
+direct native storage metadata, all system-volume extents, exclusive disk access,
+volume locks and the native media-change counter. Missing or unsupported evidence
+fails closed. Card volumes require explicit non-forced dismount consent; a busy
+volume is rejected. This adapter still needs an owned-volume positive test and
+external physical-card testing.
+
+`Ready` retains that claim and the validated source. It returns a fresh random
+confirmation tied to this transaction, with a two-minute review lifetime. A
+foreign, expired, cancelled or changed review cannot start writing. The same
+byte writer used on Linux creates the fresh layout, provisions optional first-boot
+settings, flushes and reads back the result. The progress stream never publishes
+completion. Only a terminal receipt after card release can report success.
+
+After failure or cancellation, attempted writes are conservatively reported as a
+possibly incomplete card. The helper attempts to synchronize incomplete writes,
+then releases the claim. Flush or release failures remain failures and indicate
+incomplete cleanup. A lost connection or missing terminal receipt is an unknown
+outcome, never success or permission to retry automatically. The controller
+acknowledges the receipt and closes the connection before the helper exits.
+
+The Windows operation pipe has a separate two-hour absolute budget and 128 KiB
+frame bound; the small bootstrap probe retains its original 60-second maximum
+and 4 KiB frames. Both endpoints are checked against retained kernel process
+objects, and the controller is also bound to its original creation time. There
+is no source/device command-line path or generic privileged dispatcher. This
+transport is not yet exposed through a card-writing helper entry point.
+
+Remaining gates include the native operation launch/authorization flow, macOS
+card claims, desktop integration, native packaging and full official-image
+installation/readback on disposable virtual media. Native consent dialogs,
+removable readers, card removal and booting an actual handheld require external
+testers; hosted CI cannot qualify those behaviors.
