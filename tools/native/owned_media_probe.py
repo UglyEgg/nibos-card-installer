@@ -302,8 +302,10 @@ def mac_busy_probe(directory):
     image = scratch / 'owned.dmg'
     mount = scratch / 'mount'
     mount.mkdir()
+    # Blank images use the default read/write format. -format is only accepted
+    # with -srcfolder/-srcdevice; this fixture deliberately has neither.
     command('/usr/bin/hdiutil', 'create', '-size', '64m', '-layout', 'NONE',
-            '-fs', 'FAT32', '-volname', 'NIBOSTEST', '-format', 'UDRW', str(image))
+            '-fs', 'FAT32', '-volname', 'NIBOSTEST', str(image))
     attached = plistlib.loads(command('/usr/bin/hdiutil', 'attach', '-nomount',
                                     '-nobrowse', '-readwrite', '-plist', str(image)))
     info = plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist'))
