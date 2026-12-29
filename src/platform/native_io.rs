@@ -7,7 +7,15 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-type Binding = (u64, u64, u64);
+#[path = "macos_binding.rs"]
+mod macos_binding;
+#[cfg(target_os = "macos")]
+#[derive(PartialEq, Eq)]
+struct Binding {
+    descriptor: (u64, u64, u64),
+    bsd_name: String,
+    registry_id: u64,
+}
 #[cfg(windows)]
 type Binding = [u32; 3];
 
@@ -35,7 +43,7 @@ impl NativeFile {
         }
         #[cfg(any(target_os = "macos", windows))]
         {
-            let (geometry, binding) = query(&file)?;
+            let (geometry, binding) = query(&file, None)?;
             if geometry.capacity != expected_capacity {
                 return Err(io::Error::other(
                     "opened native capacity differs from prepared capacity",
@@ -74,7 +82,7 @@ impl SectorDevice for NativeFile {
         }
         #[cfg(any(target_os = "macos", windows))]
         {
-            let (g, binding) = query(&self.file)?;
+            let (g, binding) = query(&self.file, Some(&self.binding))?;
             if binding != self.binding {
                 return Err(io::Error::other("opened native object binding changed"));
             }
@@ -107,6 +115,7 @@ impl SectorDevice for NativeFile {
         Ok(())
     }
     fn synchronize(&mut self) -> io::Result<()> {
+        self.geometry()?.validate()?;
         #[cfg(target_os = "macos")]
         {
             use std::os::fd::AsRawFd;
@@ -143,7 +152,7 @@ struct DiskSynchronize {
     reserved: [u8; 4],
 }
 #[cfg(target_os = "macos")]
-fn query(file: &File) -> io::Result<(Geometry, Binding)> {
+fn query(file: &File, expected: Option<&Binding>) -> io::Result<(Geometry, Binding)> {
     use std::os::{
         fd::AsRawFd,
         unix::fs::{FileTypeExt, MetadataExt},
@@ -166,17 +175,23 @@ fn query(file: &File) -> io::Result<(Geometry, Binding)> {
     let capacity = count
         .checked_mul(sector as u64)
         .ok_or_else(|| io::Error::other("native capacity overflow"))?;
+    let (bsd_name, registry_id) =
+        macos_binding::identity(file, capacity, expected.map(|b| b.bsd_name.as_str()))?;
     Ok((
         Geometry {
             capacity,
             sector: sector as usize,
             alignment: 65536,
         },
-        (metadata.dev(), metadata.ino(), metadata.rdev()),
+        Binding {
+            descriptor: (metadata.dev(), metadata.ino(), metadata.rdev()),
+            bsd_name,
+            registry_id,
+        },
     ))
 }
 #[cfg(windows)]
-fn query(file: &File) -> io::Result<(Geometry, Binding)> {
+fn query(file: &File, _expected: Option<&Binding>) -> io::Result<(Geometry, Binding)> {
     use std::{os::windows::io::AsRawHandle, ptr};
     use windows_sys::Win32::{
         Storage::FileSystem::{FILE_TYPE_DISK, GetFileType},
@@ -265,5 +280,40 @@ mod tests {
         let f = tempfile::tempfile().unwrap();
         f.set_len(8192).unwrap();
         assert!(NativeFile::from_opened(f, 8192).is_err());
+    }
+
+    /// The operator-approved harness supplies only its newly created 64 MiB
+    /// virtual medium on stdin. No path selection, mount or unmount is accepted.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an owned virtual-disk stdin capability on a disposable Mac runner"]
+    fn changed_registry_binding_rejects_native_io() -> io::Result<()> {
+        use std::os::fd::AsFd;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let mut native = NativeFile::from_owned(file, 64 * 1024 * 1024)?;
+        let g = native.geometry()?;
+        g.validate()?;
+        let mut storage = vec![0; g.sector + g.alignment];
+        let offset = storage.as_ptr().align_offset(g.alignment);
+        let buffer = &mut storage[offset..offset + g.sector];
+        // Deliberately corrupt only the retained identity. Geometry, descriptor
+        // and alignment remain valid, so unrelated checks cannot pass this oracle.
+        native.binding.registry_id ^= 1;
+        for result in [
+            native.geometry().map(|_| ()),
+            native.read_aligned(0, buffer),
+            native.write_aligned(0, buffer),
+            native.synchronize(),
+        ] {
+            let error = result.expect_err("changed registry binding was accepted");
+            assert!(error.to_string().contains("binding changed"), "{error}");
+        }
+        println!("NIBOS_BINDING_CONTROL=4");
+        Ok(())
     }
 }

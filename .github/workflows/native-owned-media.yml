@@ -39,6 +39,9 @@ jobs:
         run: cargo build --release --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Validate source and native ABI without attaching media
         run: python tools/native/owned_media_probe.py --compile-check
+      - name: Prepare the registry-binding control without privileges or media access
+        if: runner.os == 'macOS'
+        run: python tools/native/owned_media_probe.py --prepare-binding-control
       - name: Exercise only the new owned image on macOS
         if: runner.os == 'macOS'
         shell: bash

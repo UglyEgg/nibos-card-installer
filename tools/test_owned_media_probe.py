@@ -11,6 +11,28 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
+    def test_binding_control_rejects_changed_or_foreign_executable_without_running_it(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            candidate = root / 'tools/native-worker/target/debug/deps/nibos_native_io_worker-fixture'
+            candidate.parent.mkdir(parents=True)
+            candidate.write_bytes(b'regular file, never executed')
+            record = root / 'out/native-owned-binding/control.json'
+            record.parent.mkdir(parents=True)
+            packet = {'executable': str(candidate.relative_to(root)),
+                      'sha256': hashlib.sha256(candidate.read_bytes()).hexdigest()}
+            record.write_text(json.dumps(packet))
+            with patch.object(probe, '__file__', str(root / 'tools/native/owned_media_probe.py')):
+                self.assertEqual(probe.binding_control_driver(), candidate)
+                candidate.write_bytes(b'changed')
+                with self.assertRaisesRegex(RuntimeError, 'changed after compilation'):
+                    probe.binding_control_driver()
+                record.write_text(json.dumps(packet | {'executable': '../nibos_native_io_worker-escape'}))
+                with self.assertRaisesRegex(RuntimeError, 'unexpected binding-control executable'):
+                    probe.binding_control_driver()
     def test_no_live_probe_without_both_hosted_runner_markers(self):
         for env in [{}, {'GITHUB_ACTIONS':'true'}, {'RUNNER_ENVIRONMENT':'github-hosted'}, {'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'self-hosted'}]:
             with self.assertRaises(RuntimeError): probe.require_hosted_runner(env)

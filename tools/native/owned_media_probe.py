@@ -125,7 +125,66 @@ def rust_transfer(fd):
             or result.get('unaligned_edits') != len(BYTE_EDITS)
             or result.get('sha256') != expected_worker_digest()):
         raise RuntimeError('Rust worker differs from independent byte-edit model')
+    if sys.platform == 'darwin':
+        # The ignored test consumes the same owned handle and corrupts only its
+        # in-memory expected identity. It must reject geometry/read/write/flush.
+        # The caller independently reads the disk again after this control.
+        # Compile before entering the privileged owned-media step. Never run
+        # Cargo/build scripts as root merely to exercise the prebuilt test.
+        driver = binding_control_driver()
+        control = subprocess.run([str(driver),
+            'native_io::tests::changed_registry_binding_rejects_native_io',
+            '--ignored', '--exact', '--nocapture'], stdin=fd,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+        if (control.returncode or len(control.stdout) > 16384
+                or control.stdout.splitlines().count(b'NIBOS_BINDING_CONTROL=4') != 1):
+            raise RuntimeError('registry binding negative control failed: ' +
+                (control.stdout + control.stderr).decode(errors='replace')[-8192:])
+        result['registry_binding_negative_checks'] = 4
     return result
+
+
+def binding_control_driver():
+    root = Path(__file__).resolve().parents[2]
+    record = json.loads((root / 'out/native-owned-binding/control.json').read_text())
+    candidate = root / record['executable']
+    parent = root / 'tools/native-worker/target/debug/deps'
+    if (candidate.is_symlink() or candidate.resolve().parent != parent.resolve()
+            or not candidate.name.startswith('nibos_native_io_worker-')
+            or not candidate.is_file()):
+        raise RuntimeError('unexpected binding-control executable')
+    with candidate.open('rb') as source:
+        digest = hashlib.file_digest(source, 'sha256').hexdigest()
+    if digest != record['sha256']:
+        raise RuntimeError('binding-control executable changed after compilation')
+    return candidate
+
+
+def prepare_binding_control():
+    require_hosted_runner(os.environ)
+    if sys.platform != 'darwin' or os.geteuid() == 0:
+        raise RuntimeError('prepare the Mac control as the ordinary hosted runner user')
+    root = Path(__file__).resolve().parents[2]
+    run = subprocess.run(['cargo', 'test', '--locked', '--manifest-path',
+        str(root / 'tools/native-worker/Cargo.toml'), '--no-run', '--message-format=json'],
+        check=True, capture_output=True, timeout=180)
+    if len(run.stdout) > 1024 * 1024:
+        raise RuntimeError('binding-control compiler output exceeds bound')
+    artifacts = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
+    drivers = [a['executable'] for a in artifacts if a.get('reason') == 'compiler-artifact'
+               and a.get('target', {}).get('name') == 'nibos-native-io-worker'
+               and a.get('profile', {}).get('test') is True and a.get('executable')]
+    if len(drivers) != 1:
+        raise RuntimeError('missing or ambiguous native worker test executable')
+    executable = Path(drivers[0])
+    with executable.open('rb') as source:
+        digest = hashlib.file_digest(source, 'sha256').hexdigest()
+    output = root / 'out/native-owned-binding'
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / 'control.json').open('x') as record:
+        json.dump({'executable': str(executable.relative_to(root)), 'sha256': digest}, record)
+    binding_control_driver()
+    print(json.dumps({'binding_control_prepared': True, 'raw_device_opened': False}))
 
 
 def windows_readback(api, fd):
@@ -272,17 +331,20 @@ def windows_probe(directory, use_rust=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compile-check', action='store_true')
+    parser.add_argument('--prepare-binding-control', action='store_true')
     parser.add_argument('--rust-worker', action='store_true', help='use the fixed, source-built CI worker with only the already-opened capability')
     parser.add_argument('--run-owned-media', action='store_true')
     parser.add_argument('--confirm-disposable-media', action='store_true')
     args = parser.parse_args()
-    if args.compile_check and not args.run_owned_media and not args.confirm_disposable_media and not args.rust_worker:
+    if args.prepare_binding_control and not any((args.compile_check, args.run_owned_media, args.confirm_disposable_media, args.rust_worker)):
+        prepare_binding_control(); return
+    if args.compile_check and not any((args.run_owned_media, args.confirm_disposable_media, args.rust_worker, args.prepare_binding_control)):
         if sys.platform == 'win32': windows_api()
         if sys.platform == 'darwin':
             abi = Path(__file__).with_name('darwin_disk_abi.c')
             subprocess.run(['/usr/bin/clang', '-std=c11', '-Werror', '-fsyntax-only', str(abi)], check=True, timeout=30)
         print(json.dumps({'compile_check': True, 'raw_device_opened': False})); return
-    if not args.run_owned_media or not args.confirm_disposable_media or args.compile_check:
+    if not args.run_owned_media or not args.confirm_disposable_media or args.compile_check or args.prepare_binding_control:
         parser.error('explicit owned-media run and confirmation are required; no target argument is supported')
     require_hosted_runner(os.environ)
     if sys.platform not in ('darwin', 'win32'):

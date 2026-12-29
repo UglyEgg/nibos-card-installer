@@ -85,4 +85,24 @@ concurrent-operation rejection and successful admission of successive sessions.
 Its test-only launcher enters from the hosted administrator account; shipped code
 retains the unprivileged GUI requirement. This test does not qualify a complete
 image installation, physical media or the standard-user consent UI. Its first
-hosted result is pending.
+hosted Windows result passed at `42541f3`
+([run 52539759490](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52539759490),
+Windows job). The Mac jobs in that run remain pending; this Windows result is not
+a statement about the aggregate run or full native installation.
+
+The macOS descriptor adapter now cross-checks a whole IOMedia registry identity,
+its capacity and the device-node metadata against the already opened descriptor.
+It captures that identity once and rejects a changed registry identity before
+subsequent reads, writes and synchronization. This is an additional guard around
+an existing descriptor, not an admission or exclusive-claim implementation. The
+producer still needs independent system backing, selection identity and retained
+Disk Arbitration claims. A race or USB media-change behavior cannot be qualified
+by the metadata check alone.
+
+The approved 64 MiB virtual-media test adds a negative control that corrupts only
+the adapter's expected registry identity while retaining valid geometry and an
+aligned buffer. Geometry, read, write and synchronization must all reject the
+changed binding; an independent post-detach backing-file hash must still match.
+The control is compiled without privileges, then passed only the same owned
+descriptor used by the byte-I/O test. It simulates a stale expected identity,
+not a physical removal/reinsert. Native results for this guard are pending.
