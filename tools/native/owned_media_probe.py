@@ -284,7 +284,12 @@ def mac_probe(directory, use_rust=False):
 def validate_mac_mount(metadata, device, mount, mounted):
     validate_mac_metadata(metadata, device)
     if metadata.get('Mounted') is not mounted:
-        raise RuntimeError('owned filesystem mount state is unknown or unexpected')
+        observed = {'expected_mounted': mounted, 'mounted_key_present': 'Mounted' in metadata,
+                    'mounted': metadata.get('Mounted') if type(metadata.get('Mounted')) in (bool, type(None)) else '<invalid>',
+                    'mount_point_present': metadata.get('MountPoint') not in (None, ''),
+                    'filesystem': str(metadata.get('FilesystemType', '<absent>'))[:64],
+                    'content': str(metadata.get('Content', '<absent>'))[:64]}
+        raise RuntimeError('owned filesystem mount state is unknown or unexpected: ' + json.dumps(observed))
     point = metadata.get('MountPoint')
     if mounted:
         if not isinstance(point, str) or not point or Path(point).resolve() != mount.resolve():
