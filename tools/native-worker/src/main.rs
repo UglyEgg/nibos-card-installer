@@ -156,12 +156,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 #[cfg(target_os = "macos")]
 fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
-    let (name, _) = native_io::macos_binding::identity(file, SIZE, None).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("bind owned descriptor for mount observation: {error}"),
-        )
-    })?;
+    let (name, registry_id) =
+        native_io::macos_binding::identity(file, SIZE, None).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("bind owned descriptor for mount observation: {error}"),
+            )
+        })?;
     let device = format!("/dev/{name}");
     // Cached kernel mount metadata only. No mount, unmount, device reopen or data I/O.
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
@@ -203,7 +204,9 @@ fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
         return Err(io::Error::other("ambiguous owned-device mounts"));
     }
     // Never export the host mount table, only records for this held capability.
-    Ok(serde_json::json!({"device":device,"mount_points":points,"snapshot_complete":true}))
+    Ok(
+        serde_json::json!({"device":device,"registry_id":registry_id,"mount_points":points,"snapshot_complete":true}),
+    )
 }
 fn exercise(
     device: &mut (impl Read + Write + Seek),
