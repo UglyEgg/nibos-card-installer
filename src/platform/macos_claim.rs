@@ -294,6 +294,9 @@ impl Session {
 /// registry identity. `unmount` means explicit consent to a non-forced whole-disk
 /// unmount. `false` obtains a claim only, never a ready-to-write permission.
 pub struct Claim {
+    capacity: u64,
+    registry_id: u64,
+    unmounted: bool,
     stop: Arc<AtomicBool>,
     active: Arc<AtomicBool>,
     worker: Option<JoinHandle<io::Result<()>>>,
@@ -337,11 +340,11 @@ impl Claim {
                     session.check_identity(identity)?;
                     if unmount {
                         session.unmount(&cancel, &signal)?;
-                        if macos_binding::identity(&file, capacity, Some(&name))?.1 != identity {
-                            return Err(io::Error::other(
-                                "selected IOMedia changed during unmount",
-                            ));
-                        }
+                        // Darwin can revoke the preparation descriptor during
+                        // filesystem teardown. The retained arbitration object,
+                        // not that obsolete descriptor, binds this transition.
+                        // The producer must bind fresh data I/O to the SAME
+                        // registry identity before review/write confirmation.
                         session.check_identity(identity)?;
                     }
                     if cancel.load(Ordering::SeqCst) || signal.load(Ordering::SeqCst) {
@@ -352,6 +355,7 @@ impl Claim {
                             "Disk Arbitration claim was lost before readiness",
                         ));
                     }
+                    drop(file); // Preparation descriptor is never a retained data adapter.
                     health.store(true, Ordering::SeqCst);
                     send.send(Ok(()))
                         .map_err(|_| io::Error::other("claim owner disappeared"))?;
@@ -375,6 +379,9 @@ impl Claim {
                 attempt
             })?;
         let mut owner = Self {
+            capacity,
+            registry_id: expected_registry_id,
+            unmounted: unmount,
             stop,
             active,
             worker: Some(worker),
@@ -395,6 +402,20 @@ impl Claim {
             return Err(io::Error::other("native claim is no longer held"));
         }
         Ok(())
+    }
+    pub fn check_binding(&self, capacity: u64, registry_id: u64) -> io::Result<()> {
+        if !self.unmounted {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "claim-only preparation does not establish an unmounted data capability",
+            ));
+        }
+        if self.capacity != capacity || self.registry_id != registry_id {
+            return Err(io::Error::other(
+                "data intent differs from retained claim binding",
+            ));
+        }
+        self.check()
     }
     fn join(&mut self) -> io::Result<()> {
         self.stop.store(true, Ordering::SeqCst);
@@ -567,6 +588,15 @@ mod tests {
         let second = make(true)?;
         second.check()?;
         second.release()?;
+        let claim_only = make(false)?;
+        assert_eq!(
+            claim_only
+                .check_binding(64 * 1024 * 1024, identity)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        claim_only.release()?;
         println!("NIBOS_CLAIM_CONTROL=exclusive,unmounted,cancel-held,released,reacquired");
         Ok(())
     }

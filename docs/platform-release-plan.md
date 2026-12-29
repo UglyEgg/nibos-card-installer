@@ -1,0 +1,71 @@
+# Three-platform completion plan
+
+The active product goal is a fully functional installer on Linux, Windows x64,
+and macOS on Intel and Apple Silicon. Linux leads implementation; it is not the
+finish line for this goal. No platform is release-qualified merely because it
+compiles or passes a component probe. Game transfer remains outside scope.
+
+The [product specification](spec.md) defines the shared fresh-install flow.
+Each platform needs edition-filtered official releases and local-file browsing,
+image verification, safe card selection, destructive-action review, optional
+whole-card backup and Wi-Fi/SSH provisioning, complete write/flush/readback,
+cancellation and cleanup, explicit safe eject, and a distributable application.
+OTA and preserving an existing installation remain outside scope.
+
+## Implementation and qualification
+
+| Boundary | Linux | Windows | macOS |
+|---|---|---|---|
+| Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Portable build and common tests; native desktop qualification pending | Portable builds and common tests; native desktop qualification pending |
+| Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Read-only observations and conservative topology; production admission incomplete |
+| Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed helper/controller and rejection/cancellation tests implemented | Managed-helper bootstrap implemented; production install dispatcher/controller incomplete |
+| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives and owned VHD tests | Descriptor binding, claim primitive and claimed-I/O composition; mounted-volume qualification ongoing |
+| Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Disabled; full native integration, backup and eject pending | Disabled; full native integration, backup and eject pending |
+| Distribution | AppImage and Flatpak prototypes only | Release packaging/signing pending | Development app bundle only; release signing/notarization pending |
+
+Use the exact-candidate evidence in [native installation](native-installation.md),
+[native owned media](native-owned-media.md), and [release readiness](release-readiness.md)
+to assess an individual result. This table summarizes implementation boundaries;
+it is not a test report.
+
+## Remaining implementation order
+
+1. Finish the Mac mounted/busy-volume tests and retain failure causes. Keep claim
+   ownership tied to the same device through data I/O and cleanup. Do not relax
+   identity or occupancy checks to make a fixture pass.
+2. Complete Mac system/volume ancestry admission and the authenticated installed
+   operation dispatcher/controller. Integrate the shared prepared-image transaction.
+3. Exercise the complete installed Windows and Mac write/flush/provision/readback
+   transaction through their real entry points on disposable virtual media. Do not
+   weaken shipped validation to admit a tiny test image as a production board image.
+4. Connect native card selection/review, optional backup, cancellation/results and
+   eject to the GUI. Replace disabled operations only after their required gates
+   pass. Add package installation/removal and authorization tests.
+5. Complete release packages and external hardware/desktop qualification. Publish
+   precise support baselines, outstanding limitations and release checksums.
+
+Implementation can proceed while hosted jobs wait, but pending or cancelled jobs
+supply no native runtime evidence. Distinguish fixture failures from product
+failures. Unknown cleanup or a lost terminal receipt is never success.
+
+## Execution constraints and external gates
+
+The owner has no Mac or Windows machine. Hosted runners provide native compilation,
+file/process tests and separately authorized owned-media/helper tests. Current
+destructive hosted-media approval covers newly created **64 MiB** virtual disks;
+larger media require separate approval. Full production-image integration may need
+that additional approval. No existing host device is an acceptable fixture.
+
+Ordinary-user consent UI, package installation, real removable readers,
+unplug/reinsert, power interruption, hardware flushing and handheld boot need
+external qualification. Track these as external gates rather than substituting
+software evidence or claiming completion. No physical card is authorized for this
+work without a new, specific target approval.
+
+Linux distribution remains **AppImage and Flatpak only**. No .deb, .rpm or other
+Linux formats are planned. Windows and Mac packages must retain the unprivileged
+GUI and narrow installed-helper boundary.
+
+Failure history and proprietary Crucible campaigns remain in the private
+repository/VPS. Public source, ordinary regression tests and accurate qualification
+documentation can be published; private campaign artifacts cannot.

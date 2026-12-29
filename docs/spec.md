@@ -1,4 +1,4 @@
-# Linux card installer: product and engineering specification
+# Card installer: product and engineering specification
 
 Status: v1 scope revised after maintainer feedback, 2026-12-03; implementation status is tracked in the
 [README](../README.md). Discussion is in
@@ -10,6 +10,11 @@ The current preview uses the five-stage flow below; see the [screenshots](screen
 and [release gates](release-readiness.md) for implementation/qualification status. Linux release
 artifacts are [AppImage and Flatpak only](decisions/0002-linux-distribution.md).
 Upstream GitHub Releases are authoritative; a signed image digest index is tracked separately.
+
+The active delivery objective now extends this same contract to Linux, Windows
+and macOS. Linux remains the first implementation and the only enabled physical
+backend. The [three-platform completion plan](platform-release-plan.md) tracks
+native integration and release gates; it does not claim current platform parity.
 
 ## Decision and purpose
 

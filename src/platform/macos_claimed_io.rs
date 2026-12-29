@@ -13,7 +13,7 @@ use std::{
 
 /// The same opened capability stays claimed through I/O, flush and cleanup.
 /// The producer must independently establish system backing and eligibility.
-/// Construction requires consent to non-forced whole-disk unmount. This is not
+/// Construction from an existing claim follows preparation/unmount. This is not
 /// a complete media lease: remount prevention and admission remain separate gates.
 pub struct ClaimedIo {
     // Rust drops fields in declaration order: data closes before claim teardown.
@@ -27,7 +27,22 @@ impl ClaimedIo {
         selected_registry_id: u64,
         cancel: Arc<AtomicBool>,
     ) -> io::Result<Self> {
+        // Convenience for an already admitted, unmounted data capability. A
+        // mounted preparation handle must not become the data handle after
+        // unmount: Darwin may revoke it. Use from_claimed after that transition.
         let claim = Claim::acquire(&file, capacity, selected_registry_id, true, cancel)?;
+        Self::from_claimed(file, capacity, selected_registry_id, claim)
+    }
+    pub fn from_claimed(
+        data_file: File,
+        capacity: u64,
+        selected_registry_id: u64,
+        prepared_claim: Claim,
+    ) -> io::Result<Self> {
+        // Move parameters into locals with explicit failure-drop order.
+        let claim = prepared_claim;
+        let file = data_file;
+        claim.check_binding(capacity, selected_registry_id)?;
         // The declaration order also closes data before the local claim on
         // construction errors. The adapter checks this exact selected identity.
         let native = NativeFile::from_selected(file, capacity, selected_registry_id)?;
@@ -110,6 +125,54 @@ mod tests {
                 .kind(),
             io::ErrorKind::Interrupted
         );
+    }
+
+    #[test]
+    #[ignore = "requires a mounted idle filesystem on the owned 64 MiB stdin capability"]
+    fn owned_mounted_preparation_binds_fresh_data() -> io::Result<()> {
+        use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let size = 64 * 1024 * 1024;
+        let (name, identity) = super::super::native_io::macos_binding::identity(&file, size, None)?;
+        let claim = Claim::acquire(
+            &file,
+            size,
+            identity,
+            true,
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        drop(file); // Preparation capability is not the future data capability.
+        claim.check_binding(size, identity)?;
+        assert!(claim.check_binding(size + 512, identity).is_err());
+        assert!(
+            claim
+                .check_binding(
+                    size,
+                    if identity == u64::MAX {
+                        1
+                    } else {
+                        identity + 1
+                    }
+                )
+                .is_err()
+        );
+        claim.check_binding(size, identity)?;
+        // Test-only producer open: derived solely from the owned stdin IOMedia.
+        // No CLI target path is accepted; production ClaimedIo has no opener.
+        let data_file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(format!("/dev/r{name}"))?;
+        let mut data = ClaimedIo::from_claimed(data_file, size, identity, claim)?;
+        data.read_exact(&mut [0; 512])?;
+        data.release()?;
+        println!("NIBOS_MOUNTED_DATA_CONTROL=unmounted,rebound,read,released");
+        Ok(())
     }
 
     #[test]

@@ -10,6 +10,10 @@ Data-preserving reinstalls are deferred; historical experimental code is not an 
 installation mode in this version. macOS and Windows follow Linux; game transfer comes after
 both platforms are supported.
 
+The active [three-platform completion plan](docs/platform-release-plan.md) tracks
+Linux, Windows and macOS through full installation, native integration and release
+qualification. Windows and macOS card operations remain disabled in this preview.
+
 ## Preview
 
 [Explore the complete screenshot tour](docs/screenshots/README.md) · [Current user flow](docs/ux-flow.md)

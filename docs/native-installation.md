@@ -197,3 +197,23 @@ evidence, a foreign device, duplicate mounts, an unexpected mount path or a
 contradictory supplied diskutil field rejects the test. An absent provider field
 alone never establishes that the volume is unmounted. This correction still
 requires hosted runtime confirmation.
+
+Mounted-volume preparation and data I/O have separate descriptor lifetimes.
+An unmount attempt can revoke a preparation descriptor, so the retained Disk
+Arbitration object must still match the selected IOMedia after the transition.
+The producer then obtains a fresh data descriptor before review/confirmation;
+`ClaimedIo::from_claimed` consumes it and the retained claim, checking both against
+the same capacity and registry identity. A claim-only preparation cannot construct
+this data capability. The data descriptor is never automatically reopened after
+confirmation, during writing or after a failure. `from_admitted` is a convenience
+only for already admitted, unmounted capabilities; it cannot recover a revoked
+mounted preparation descriptor. Full admission and remount prevention remain
+unimplemented gates.
+
+The mounted-image control now rejects a busy filesystem, then starts a separate
+idle preparation on a fresh owned capability. It must unmount non-forcibly, bind
+fresh read-only data to the retained claim, read and release; independent kernel
+mount state and the sentinel after remount must agree. Harness observation
+handles are short-lived across intentional mount transitions. Their capacity
+comes from raw block geometry and whole-IOMedia Size, not diskutil's mounted
+filesystem `TotalSize`. These new lifecycle controls still need native results.

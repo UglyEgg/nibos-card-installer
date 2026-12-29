@@ -420,10 +420,13 @@ def mac_busy_probe(directory):
             observe_mount(True)
             if busy.read() != payload or sentinel.read_bytes() != payload:
                 raise RuntimeError('busy rejection altered the sentinel')
-        # Reuse the production claim after closing the busy file. Independent
-        # diskutil state must now show unmounted, rather than trusting a marker.
-        owned_control(fd, 'macos_claim::tests::owned_claim_rejects_contender_and_releases',
-                      b'NIBOS_CLAIM_CONTROL=exclusive,unmounted,cancel-held,released,reacquired')
+        # A separate preparation gets a fresh owned capability after the busy
+        # attempt. No data writer is being resumed or transparently reopened.
+        os.close(fd)
+        fd = None
+        fd = open_owned_observer()
+        owned_control(fd, 'macos_claimed_io::tests::owned_mounted_preparation_binds_fresh_data',
+                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,rebound,read,released')
         observe_mount(False)
         mount_owned()
         if sentinel.read_bytes() != payload:
