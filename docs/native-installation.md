@@ -217,3 +217,11 @@ mount state and the sentinel after remount must agree. Harness observation
 handles are short-lived across intentional mount transitions. Their capacity
 comes from raw block geometry and whole-IOMedia Size, not diskutil's mounted
 filesystem `TotalSize`. These new lifecycle controls still need native results.
+
+At `572fdd6`, the Intel Mac owned-media job passed the complete raw claimed-I/O
+and mounted/busy-volume controls, including fresh post-unmount data binding and
+sentinel verification after remount. Windows owned-media checks passed on the
+same candidate. The Apple Silicon job remained queued at this checkpoint. See
+[run 52631840809](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52631840809).
+This qualifies those owned 64 MiB component controls, not production admission,
+the complete installed operation, native GUI writing or a physical reader.
