@@ -95,13 +95,16 @@ class OwnedMediaGuards(unittest.TestCase):
             mount.mkdir()
             metadata = {'DeviceNode': '/dev/disk7', 'WholeDisk': True,
                         'VirtualOrPhysical': 'Virtual', 'TotalSize': probe.SIZE}
-            native = {'device': '/dev/disk7', 'snapshot_complete': True, 'mount_points': []}
+            native = {'device': '/dev/disk7', 'snapshot_complete': True, 'mount_points': [], 'capacity': probe.SIZE}
             with self.assertRaises(RuntimeError):
                 probe.validate_mac_mount(metadata, '/dev/disk7', mount, False)
             probe.validate_mac_mount(metadata, '/dev/disk7', mount, False, native)
             mounted = native | {'mount_points': [str(mount)]}
             probe.validate_mac_mount(metadata, '/dev/disk7', mount, True, mounted)
+            # Captured FAT fixture: mounted volume space differs from whole media.
+            probe.validate_mac_mount(metadata | {'TotalSize': 66059776}, '/dev/disk7', mount, True, mounted)
             for invalid in [native | {'snapshot_complete': False}, native | {'device': '/dev/disk0'},
+                            native | {'capacity': probe.SIZE - 512}, native | {'capacity': None},
                             native | {'mount_points': None}, native | {'mount_points': ['']},
                             native | {'mount_points': [str(mount), str(mount)]},
                             native | {'mount_points': [str(mount.parent)]}, mounted]:

@@ -48,15 +48,22 @@ def mac_device(attached, info, image):
     return nodes[0]
 
 
-def validate_mac_metadata(metadata, device):
+def validate_mac_identity(metadata, device):
     # diskutil's plist key is WholeDisk; the human-readable label "Whole" is not a key.
     observed = {'node_matches': metadata.get('DeviceNode') == device,
                 'whole_disk': metadata.get('WholeDisk'),
                 'virtual_or_physical': metadata.get('VirtualOrPhysical'),
                 'total_size': metadata.get('TotalSize')}
     if (not observed['node_matches'] or observed['whole_disk'] is not True
-            or observed['virtual_or_physical'] != 'Virtual' or observed['total_size'] != SIZE):
+            or observed['virtual_or_physical'] != 'Virtual'):
         raise RuntimeError('owned image metadata is inconsistent: ' + json.dumps(observed))
+    return observed
+
+
+def validate_mac_metadata(metadata, device):
+    observed = validate_mac_identity(metadata, device)
+    if observed['total_size'] != SIZE:
+        raise RuntimeError('owned image metadata capacity is inconsistent: ' + json.dumps(observed))
     return observed
 
 
@@ -296,10 +303,11 @@ def rust_mount_state(fd):
 
 
 def validate_mac_mount(metadata, device, mount, mounted, native=None):
-    validate_mac_metadata(metadata, device)
+    validate_mac_identity(metadata, device)
     if native is not None:
         points = native.get('mount_points')
         if (native.get('snapshot_complete') is not True or native.get('device') != device
+                or native.get('capacity') != SIZE
                 or not isinstance(points, list) or len(points) > 1
                 or any(not isinstance(p, str) or not p for p in points)):
             raise RuntimeError('incomplete or foreign owned mount observation')
@@ -318,6 +326,8 @@ def validate_mac_mount(metadata, device, mount, mounted, native=None):
                     'filesystem': str(metadata.get('FilesystemType', '<absent>'))[:64],
                     'content': str(metadata.get('Content', '<absent>'))[:64]}
         raise RuntimeError('owned filesystem mount state is unknown or unexpected: ' + json.dumps(observed))
+    else:
+        validate_mac_metadata(metadata, device)
     point = metadata.get('MountPoint')
     if mounted and (native is None or point not in (None, '')):
         if not isinstance(point, str) or not point or Path(point).resolve() != mount.resolve():
@@ -355,7 +365,8 @@ def mac_busy_probe(directory):
         # is a harness mount boundary, never a reopen of the production data adapter.
         if mac_device(attached, plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist')), image) != device:
             raise RuntimeError('owned fixture attachment changed')
-        validate_mac_metadata(metadata(), device)
+        # Capacity comes from block geometry below, not mounted-volume TotalSize.
+        validate_mac_identity(metadata(), device)
         raw = '/dev/r' + device.removeprefix('/dev/')
         observed = os.open(raw, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:

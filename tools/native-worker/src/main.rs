@@ -205,7 +205,7 @@ fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
     }
     // Never export the host mount table, only records for this held capability.
     Ok(
-        serde_json::json!({"device":device,"registry_id":registry_id,"mount_points":points,"snapshot_complete":true}),
+        serde_json::json!({"device":device,"registry_id":registry_id,"capacity":SIZE,"mount_points":points,"snapshot_complete":true}),
     )
 }
 fn exercise(
