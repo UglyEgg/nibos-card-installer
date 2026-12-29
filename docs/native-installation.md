@@ -172,3 +172,28 @@ are retained; documented busy/exclusive statuses map to `WouldBlock`, privilege
 refusals to `PermissionDenied`, and unknown statuses remain errors. The busy
 probe requires the native unmount cause, so an unrelated preparation failure
 cannot pass as successful busy-volume rejection.
+
+The Mac data adapter is now coupled to its claim by `macos_claimed_io::ClaimedIo`.
+It consumes an already admitted descriptor, requires the selected registry ID in
+the adapter itself, and checks claim health before and after read, write, seek
+and synchronization. The data descriptor closes before explicit claim teardown
+or Drop. Callers still flush before release, including incomplete-write cleanup.
+This does not supply target admission, remount prevention or a production Mac
+helper dispatcher; desktop writing remains disabled.
+
+The owned raw-image worker now uses that wrapper for its complete 64 MiB write,
+unaligned edits, flush and readback, and reports success only after explicit
+release. An additional native control retains the claim after data cancellation,
+releases and reacquires it, then deliberately removes the guard from an otherwise
+valid adapter. Every I/O entry point must reject; independent bytes and the
+post-detach backing-file digest must remain unchanged. Native results for this
+composition are pending.
+
+The mount diagnostic at `1ee94bd` established that an unmounted FAT volume can
+omit `Mounted` entirely from `diskutil` metadata. The busy-volume harness now
+uses a bounded, complete kernel mount snapshot for the same held owned-device
+capability. It exports only that fixture's mount points. Missing/truncated kernel
+evidence, a foreign device, duplicate mounts, an unexpected mount path or a
+contradictory supplied diskutil field rejects the test. An absent provider field
+alone never establishes that the volume is unmounted. This correction still
+requires hosted runtime confirmation.

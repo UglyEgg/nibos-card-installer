@@ -7,6 +7,9 @@ pub mod cancel;
 #[cfg(target_os = "macos")]
 #[path = "../../../src/platform/macos_claim.rs"]
 pub mod macos_claim;
+#[cfg(target_os = "macos")]
+#[path = "../../../src/platform/macos_claimed_io.rs"]
+pub mod macos_claimed_io;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
 #[cfg(windows)]
@@ -75,7 +78,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args.len() != 1
-        || args[0] != "--owned-stdin-capability"
+        || (args[0] != "--owned-stdin-capability"
+            && !(cfg!(target_os = "macos") && args[0] == "--owned-mount-state"))
         || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
     {
@@ -95,27 +99,105 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use std::os::windows::io::AsHandle;
         File::from(io::stdin().as_handle().try_clone_to_owned()?)
     };
+    #[cfg(target_os = "macos")]
+    if args[0] == "--owned-mount-state" {
+        println!("{}", owned_mount_state(&file)?);
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    let mut device = {
+        let (_, identity) = native_io::macos_binding::identity(&file, SIZE, None)?;
+        macos_claimed_io::ClaimedIo::from_admitted(
+            file,
+            SIZE,
+            identity,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )?
+    };
+    #[cfg(not(target_os = "macos"))]
     let mut device = native_io::NativeFile::from_opened(file, SIZE)?;
-    if device.capacity() != SIZE {
+    let geometry = device.geometry();
+    if geometry.capacity != SIZE {
         return Err(io::Error::other("unexpected scratch-device capacity").into());
     }
-    let result = exercise(&mut device);
-    match result {
-        Ok(observation) => println!("{}", observation),
-        Err(primary) => {
-            if let Err(cleanup) = device.synchronize_incomplete() {
-                return Err(io::Error::other(format!(
-                    "{primary}; incomplete-device synchronization also failed: {cleanup}"
-                ))
-                .into());
-            }
-            return Err(primary.into());
-        }
+    let mut result = exercise(&mut device, geometry);
+    if let Err(primary) = &result
+        && let Err(cleanup) = device.synchronize_incomplete()
+    {
+        result = Err(io::Error::other(format!(
+            "{primary}; incomplete-device synchronization also failed: {cleanup}"
+        )));
     }
+    #[cfg(target_os = "macos")]
+    let release = device.release();
+    #[cfg(not(target_os = "macos"))]
+    let release = {
+        drop(device);
+        Ok::<(), io::Error>(())
+    };
+    let mut observation = match (result, release) {
+        (Ok(observation), Ok(())) => observation,
+        (Err(primary), Ok(())) | (Ok(_), Err(primary)) => return Err(primary.into()),
+        (Err(primary), Err(cleanup)) => {
+            return Err(io::Error::other(format!(
+                "{primary}; native claim release also failed: {cleanup}"
+            ))
+            .into());
+        }
+    };
+    observation["claimed_io_released"] = serde_json::json!(cfg!(target_os = "macos"));
+    println!("{observation}");
     Ok(())
 }
+#[cfg(target_os = "macos")]
+fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
+    let (name, _) = native_io::macos_binding::identity(file, SIZE, None)?;
+    let device = format!("/dev/{name}");
+    // Cached kernel mount metadata only. No mount, unmount, device reopen or data I/O.
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    if !(0..=1024).contains(&count) {
+        return Err(io::Error::other("cannot bound mount snapshot"));
+    }
+    let capacity = (count as usize + 16).min(1024);
+    // SAFETY: statfs is a plain C output structure. Buffer byte count agrees
+    // with its allocation; a full/truncated snapshot is rejected, never retried.
+    let mut records: Vec<libc::statfs> = (0..capacity)
+        .map(|_| unsafe { std::mem::zeroed() })
+        .collect();
+    let received = unsafe {
+        libc::getfsstat(
+            records.as_mut_ptr(),
+            (capacity * std::mem::size_of::<libc::statfs>())
+                .try_into()
+                .map_err(io::Error::other)?,
+            libc::MNT_NOWAIT,
+        )
+    };
+    if received < 0 || received as usize >= capacity {
+        return Err(io::Error::other("incomplete kernel mount snapshot"));
+    }
+    let text = |bytes: &[libc::c_char]| -> io::Result<String> {
+        let end = bytes
+            .iter()
+            .position(|b| *b == 0)
+            .ok_or_else(|| io::Error::other("unterminated mount field"))?;
+        String::from_utf8(bytes[..end].iter().map(|b| *b as u8).collect()).map_err(io::Error::other)
+    };
+    let mut points = Vec::new();
+    for entry in &records[..received as usize] {
+        if text(&entry.f_mntfromname)? == device {
+            points.push(text(&entry.f_mntonname)?);
+        }
+    }
+    if points.len() > 1 {
+        return Err(io::Error::other("ambiguous owned-device mounts"));
+    }
+    // Never export the host mount table, only records for this held capability.
+    Ok(serde_json::json!({"device":device,"mount_points":points,"snapshot_complete":true}))
+}
 fn exercise(
-    device: &mut sector_io::SectorIo<native_io::NativeFile>,
+    device: &mut (impl Read + Write + Seek),
+    g: sector_io::Geometry,
 ) -> io::Result<serde_json::Value> {
     for index in 0..(SIZE / BLOCK as u64) as u32 {
         let mut hash = Sha256::new();
@@ -145,7 +227,6 @@ fn exercise(
         device.read_exact(&mut bytes)?;
         hash.update(&bytes);
     }
-    let g = device.geometry();
     Ok(
         serde_json::json!({"backend":"rust-sector-io","bytes":SIZE,"sha256":format!("{:x}",hash.finalize()),"sector":g.sector,"alignment":g.alignment,"unaligned_edits":4,"physical_usb_qualified":false}),
     )

@@ -126,6 +126,11 @@ def rust_transfer(fd):
             or result.get('sha256') != expected_worker_digest()):
         raise RuntimeError('Rust worker differs from independent byte-edit model')
     if sys.platform == 'darwin':
+        if result.get('claimed_io_released') is not True:
+            raise RuntimeError('native I/O did not retain and explicitly release its claim')
+        owned_control(fd,
+            'macos_claimed_io::tests::owned_claimed_io_retains_guard_and_rejects_missing_guard',
+            b'NIBOS_CLAIMED_IO_CONTROL=cancel-held,released,missing-guard-rejected,unchanged')
         # The ignored test consumes the same owned handle and corrupts only its
         # in-memory expected identity. It must reject geometry/read/write/flush.
         # The caller independently reads the disk again after this control.
@@ -281,9 +286,32 @@ def mac_probe(directory, use_rust=False):
     return result | {'detached': True, 'backing_file_verified': True}
 
 
-def validate_mac_mount(metadata, device, mount, mounted):
+def rust_mount_state(fd):
+    worker = Path(__file__).resolve().parents[2] / 'tools/native-worker/target/release/nibos-native-io-worker'
+    run = subprocess.run([str(worker), '--owned-mount-state'], stdin=fd,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if run.returncode or len(run.stdout) > 16384:
+        raise RuntimeError('owned mount observation failed: ' + run.stderr.decode(errors='replace')[-8192:])
+    return json.loads(run.stdout)
+
+
+def validate_mac_mount(metadata, device, mount, mounted, native=None):
     validate_mac_metadata(metadata, device)
-    if metadata.get('Mounted') is not mounted:
+    if native is not None:
+        points = native.get('mount_points')
+        if (native.get('snapshot_complete') is not True or native.get('device') != device
+                or not isinstance(points, list) or len(points) > 1
+                or any(not isinstance(p, str) or not p for p in points)):
+            raise RuntimeError('incomplete or foreign owned mount observation')
+        if bool(points) is not mounted:
+            raise RuntimeError('kernel mount state differs from expected owned state')
+        if points and Path(points[0]).resolve() != mount.resolve():
+            raise RuntimeError('kernel reports an owned mount outside its private directory')
+        # Missing diskutil keys are not negative evidence. The complete kernel
+        # snapshot establishes state; any supplied provider key must agree.
+        if 'Mounted' in metadata and metadata['Mounted'] is not mounted:
+            raise RuntimeError('diskutil and kernel mount observations disagree')
+    elif metadata.get('Mounted') is not mounted:
         observed = {'expected_mounted': mounted, 'mounted_key_present': 'Mounted' in metadata,
                     'mounted': metadata.get('Mounted') if type(metadata.get('Mounted')) in (bool, type(None)) else '<invalid>',
                     'mount_point_present': metadata.get('MountPoint') not in (None, ''),
@@ -291,7 +319,7 @@ def validate_mac_mount(metadata, device, mount, mounted):
                     'content': str(metadata.get('Content', '<absent>'))[:64]}
         raise RuntimeError('owned filesystem mount state is unknown or unexpected: ' + json.dumps(observed))
     point = metadata.get('MountPoint')
-    if mounted:
+    if mounted and (native is None or point not in (None, '')):
         if not isinstance(point, str) or not point or Path(point).resolve() != mount.resolve():
             raise RuntimeError('owned filesystem mounted outside its private directory')
     elif point not in (None, ''):
@@ -321,22 +349,16 @@ def mac_busy_probe(directory):
         return plistlib.loads(command('/usr/sbin/diskutil', 'info', '-plist', device))
 
     def mount_owned():
-        validate_mac_mount(metadata(), device, mount, False)
+        validate_mac_mount(metadata(), device, mount, False, rust_mount_state(fd))
         if not mount.exists():
             mount.mkdir()  # Some OS versions remove a custom mount point on unmount.
         if mount.is_symlink() or not mount.is_dir() or mount.is_mount() or any(mount.iterdir()):
             raise RuntimeError('owned mount directory is occupied or unexpected')
         command('/usr/sbin/diskutil', 'mount', 'nobrowse', '-mountPoint', str(mount), device)
-        validate_mac_mount(metadata(), device, mount, True)
+        validate_mac_mount(metadata(), device, mount, True, rust_mount_state(fd))
 
     try:
-        mount_owned()
-        sentinel = mount / 'owned-sentinel.bin'
-        payload = b'nibOS owned busy-volume control\n' * 7
-        with sentinel.open('xb') as output:
-            output.write(payload)
-            output.flush()
-            os.fsync(output.fileno())
+        validate_mac_metadata(metadata(), device)
         raw = '/dev/r' + device.removeprefix('/dev/')
         # This proof performs no raw data I/O. A read-only descriptor is enough
         # to bind the claim; the harness alone writes its sentinel via the FS.
@@ -345,17 +367,24 @@ def mac_busy_probe(directory):
         count = struct.unpack('=Q', fcntl.ioctl(fd, 0x40086419, bytes(8)))[0]
         if sector not in (512, 4096) or sector * count != SIZE:
             raise RuntimeError('opened busy-image capacity mismatch')
+        mount_owned()
+        sentinel = mount / 'owned-sentinel.bin'
+        payload = b'nibOS owned busy-volume control\n' * 7
+        with sentinel.open('xb') as output:
+            output.write(payload)
+            output.flush()
+            os.fsync(output.fileno())
         with sentinel.open('rb') as busy:
             owned_control(fd, 'macos_claim::tests::owned_busy_volume_rejects_unmount',
                           b'NIBOS_BUSY_CONTROL=unmount-rejected')
-            validate_mac_mount(metadata(), device, mount, True)
+            validate_mac_mount(metadata(), device, mount, True, rust_mount_state(fd))
             if busy.read() != payload or sentinel.read_bytes() != payload:
                 raise RuntimeError('busy rejection altered the sentinel')
         # Reuse the production claim after closing the busy file. Independent
         # diskutil state must now show unmounted, rather than trusting a marker.
         owned_control(fd, 'macos_claim::tests::owned_claim_rejects_contender_and_releases',
                       b'NIBOS_CLAIM_CONTROL=exclusive,unmounted,cancel-held,released,reacquired')
-        validate_mac_mount(metadata(), device, mount, False)
+        validate_mac_mount(metadata(), device, mount, False, rust_mount_state(fd))
         mount_owned()
         if sentinel.read_bytes() != payload:
             raise RuntimeError('sentinel did not survive unmount and remount')

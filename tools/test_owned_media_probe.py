@@ -89,6 +89,31 @@ class OwnedMediaGuards(unittest.TestCase):
             self.assertEqual(ctypes.sizeof(probe.CreateV1),56)
             self.assertEqual(probe.CreateV1.identifier.offset,8)
             self.assertEqual(ctypes.sizeof(probe.StorageType),20)
+    def test_complete_kernel_snapshot_is_required_for_missing_diskutil_mount_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory) / 'mount'
+            mount.mkdir()
+            metadata = {'DeviceNode': '/dev/disk7', 'WholeDisk': True,
+                        'VirtualOrPhysical': 'Virtual', 'TotalSize': probe.SIZE}
+            native = {'device': '/dev/disk7', 'snapshot_complete': True, 'mount_points': []}
+            with self.assertRaises(RuntimeError):
+                probe.validate_mac_mount(metadata, '/dev/disk7', mount, False)
+            probe.validate_mac_mount(metadata, '/dev/disk7', mount, False, native)
+            mounted = native | {'mount_points': [str(mount)]}
+            probe.validate_mac_mount(metadata, '/dev/disk7', mount, True, mounted)
+            for invalid in [native | {'snapshot_complete': False}, native | {'device': '/dev/disk0'},
+                            native | {'mount_points': None}, native | {'mount_points': ['']},
+                            native | {'mount_points': [str(mount), str(mount)]},
+                            native | {'mount_points': [str(mount.parent)]}, mounted]:
+                with self.assertRaises(RuntimeError):
+                    probe.validate_mac_mount(metadata, '/dev/disk7', mount, False, invalid)
+            for contradiction in [metadata | {'Mounted': True}, metadata | {'Mounted': 'false'},
+                                  metadata | {'MountPoint': str(mount)}]:
+                with self.assertRaises(RuntimeError):
+                    probe.validate_mac_mount(contradiction, '/dev/disk7', mount, False, native)
+            with self.assertRaises(RuntimeError):
+                probe.validate_mac_mount(metadata, '/dev/disk7', mount, True,
+                                         native | {'mount_points': [str(mount.parent)]})
     def test_cli_rejects_an_existing_target_before_any_live_operation(self):
         script = Path(__file__).parent / 'native/owned_media_probe.py'
         result = subprocess.run([sys.executable, str(script), '--run-owned-media', '--confirm-disposable-media', '--target', '/dev/disk0'], capture_output=True, timeout=5)

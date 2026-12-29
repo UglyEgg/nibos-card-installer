@@ -28,6 +28,18 @@ pub struct NativeFile {
     binding: Binding,
 }
 impl NativeFile {
+    /// Bind the adapter itself to the reviewed IOMedia, not merely to whichever
+    /// media happened to answer a fresh geometry query during construction.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn from_selected(file: File, capacity: u64, registry_id: u64) -> io::Result<Self> {
+        let native = Self::from_owned(file, capacity)?;
+        if registry_id == 0 || native.binding.registry_id != registry_id {
+            return Err(io::Error::other(
+                "opened IOMedia differs from selected registry identity",
+            ));
+        }
+        Ok(native)
+    }
     pub fn from_opened(file: File, expected_capacity: u64) -> io::Result<SectorIo<Self>> {
         SectorIo::new(Self::from_owned(file, expected_capacity)?)
     }
