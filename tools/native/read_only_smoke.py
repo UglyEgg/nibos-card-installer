@@ -28,6 +28,18 @@ def disabled_report(data, collection):
     return len(value[collection])
 
 
+def protected_system_report(data):
+    value = document(data)
+    count = value.get('protected_whole_disks')
+    if (type(value.get('report_schema')) is not int or value.get('report_schema') != 1
+            or type(value.get('critical_paths_observed')) is not int or value.get('critical_paths_observed') != 3
+            or type(count) is not int or not 1 <= count <= 256
+            or any(value.get(flag) is not False for flag in
+                   ('physical_operations_available', 'raw_device_opened', 'host_identifiers_published'))):
+        raise RuntimeError('invalid or unsafe system protection observation')
+    return count
+
+
 def main():
     if (sys.platform not in ('darwin', 'win32')
             or os.environ.get('GITHUB_ACTIONS') != 'true'
@@ -59,9 +71,11 @@ def main():
             raise RuntimeError('metadata-only collector unexpectedly claims complete topology')
         (directory / 'topology.json').write_bytes(topology)
         media = disabled_report(run('--inspect-native-topology', directory / 'topology.json'), 'media')
+        protected = protected_system_report(run('--native-system-protection')) if sys.platform == 'darwin' else None
     print(json.dumps({'platform': sys.platform, 'inventory_entries': entries,
                       'topology_roots': media, 'physical_operations_available': False,
-                      'raw_device_opened': False, 'host_identifiers_published': False}))
+                      'raw_device_opened': False, 'host_identifiers_published': False,
+                      'protected_system_whole_disks': protected}))
 
 
 if __name__ == '__main__':

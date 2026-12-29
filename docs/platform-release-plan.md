@@ -35,6 +35,8 @@ it is not a test report.
    identity or occupancy checks to make a fixture pass.
 2. Complete Mac system/volume ancestry admission and the authenticated installed
    operation dispatcher/controller. Integrate the shared prepared-image transaction.
+   The [running-system protection component](macos-system-protection.md) is a
+   read-only part of this gate; it does not establish target eligibility.
 3. Exercise the complete installed Windows and Mac write/flush/provision/readback
    transaction through their real entry points on disposable virtual media. Do not
    weaken shipped validation to admit a tiny test image as a production board image.

@@ -989,6 +989,19 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Some("--native-system-protection") => {
+            ensure!(
+                args.next().is_none(),
+                "unexpected system protection arguments"
+            );
+            println!(
+                "{}",
+                nibos_card_installer::platform::topology_source::system_protection_report(
+                    &cancel::Token::default()
+                )?
+            );
+            Ok(())
+        }
         Some("--normalize-native-topology") => {
             let path = PathBuf::from(args.next().context("missing native source bundle path")?);
             ensure!(args.next().is_none(), "unexpected normalization arguments");

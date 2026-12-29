@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import json
 
 spec = importlib.util.spec_from_file_location('smoke', Path(__file__).parent / 'native/read_only_smoke.py')
 smoke = importlib.util.module_from_spec(spec)
@@ -8,6 +9,18 @@ spec.loader.exec_module(smoke)
 
 
 class SmokeContract(unittest.TestCase):
+    def test_system_protection_requires_all_roles_and_never_enables_operations(self):
+        value = {'report_schema': 1, 'critical_paths_observed': 3, 'protected_whole_disks': 2,
+                 'physical_operations_available': False, 'raw_device_opened': False,
+                 'host_identifiers_published': False}
+        self.assertEqual(smoke.protected_system_report(json.dumps(value).encode()), 2)
+        for key, invalid in [('report_schema', True), ('critical_paths_observed', 2),
+                             ('critical_paths_observed', 3.0), ('protected_whole_disks', 0),
+                             ('protected_whole_disks', True), ('protected_whole_disks', 257),
+                             ('physical_operations_available', True), ('raw_device_opened', True),
+                             ('host_identifiers_published', True)]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                smoke.protected_system_report(json.dumps(value | {key: invalid}).encode())
     def test_disabled_output_keeps_unknown_or_empty_inventory_distinct_from_authority(self):
         self.assertEqual(smoke.disabled_report(b'{"physical_operations_available":false,"entries":[]}', 'entries'), 0)
         self.assertEqual(smoke.disabled_report(b'{"physical_operations_available":false,"media":[{}]}', 'media'), 1)

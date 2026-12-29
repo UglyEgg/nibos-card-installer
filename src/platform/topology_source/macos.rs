@@ -3,6 +3,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+#[cfg(any(target_os = "macos", test))]
+mod protection;
+#[cfg(target_os = "macos")]
+pub use protection::SystemProtection;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
@@ -228,4 +232,9 @@ mod native;
 #[cfg(target_os = "macos")]
 pub(super) fn collect(cancel: &crate::cancel::Token) -> Result<Value> {
     native::collect(cancel)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn collect_system_protection(cancel: &crate::cancel::Token) -> Result<SystemProtection> {
+    native::collect_system_protection(cancel)
 }

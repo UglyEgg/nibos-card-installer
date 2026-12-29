@@ -6,6 +6,29 @@ use serde_json::Value;
 use std::{io::Read, path::Path};
 mod macos;
 mod windows;
+#[cfg(target_os = "macos")]
+pub fn macos_system_protection(cancel: &crate::cancel::Token) -> Result<SystemProtection> {
+    macos::collect_system_protection(cancel)
+}
+#[cfg(target_os = "macos")]
+pub use macos::SystemProtection;
+
+pub fn system_protection_report(cancel: &crate::cancel::Token) -> Result<String> {
+    cancel.check()?;
+    #[cfg(target_os = "macos")]
+    {
+        let protection = macos_system_protection(cancel)?;
+        Ok(
+            serde_json::json!({"report_schema":1,"critical_paths_observed":3,
+            "protected_whole_disks":protection.protected_disk_count(),
+            "physical_operations_available":false,"raw_device_opened":false,
+            "host_identifiers_published":false})
+            .to_string(),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    anyhow::bail!("running-system backing diagnostic is implemented only on macOS")
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

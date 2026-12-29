@@ -119,26 +119,57 @@ fn mounts() -> Result<Vec<Mount>> {
         })
         .collect()
 }
-pub(super) fn collect(cancel: &crate::cancel::Token) -> Result<Value> {
-    let query = |args: &[&str]| -> Result<Value> {
-        let bytes = crate::platform::metadata_process::capture(
-            Command::new("/usr/sbin/diskutil").args(args),
-            cancel,
-            Duration::from_secs(30),
-        )?;
-        plist(&bytes)
-    };
-    let list: Listing = serde_json::from_value(query(&["list", "-plist"])?)
+fn query(args: &[&str], cancel: &crate::cancel::Token) -> Result<Value> {
+    let bytes = crate::platform::metadata_process::capture(
+        Command::new("/usr/sbin/diskutil")
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("LC_ALL", "C"),
+        cancel,
+        Duration::from_secs(30),
+    )?;
+    plist(&bytes)
+}
+fn source(cancel: &crate::cancel::Token) -> Result<Source> {
+    let list: Listing = serde_json::from_value(query(&["list", "-plist"], cancel)?)
         .context("invalid diskutil list structure")?;
-    let apfs: Apfs = serde_json::from_value(query(&["apfs", "list", "-plist"])?)
+    let apfs: Apfs = serde_json::from_value(query(&["apfs", "list", "-plist"], cancel)?)
         .context("invalid APFS list structure")?;
     cancel.check()?;
-    serde_json::to_value(Source {
+    Ok(Source {
         list,
         apfs,
         mounts: mounts()?,
     })
-    .context("serialize macOS source projection")
+}
+pub(super) fn collect(cancel: &crate::cancel::Token) -> Result<Value> {
+    serde_json::to_value(source(cancel)?).context("serialize macOS source projection")
+}
+pub(super) fn collect_system_protection(
+    cancel: &crate::cancel::Token,
+) -> Result<super::SystemProtection> {
+    let source = source(cancel)?;
+    let physical: Listing = serde_json::from_value(query(&["list", "-plist", "physical"], cancel)?)
+        .context("invalid physical disk listing")?;
+    let mut critical = Vec::new();
+    for role in super::protection::CRITICAL_PATHS {
+        cancel.check()?;
+        let path = std::ffi::CString::new(role)?;
+        // SAFETY: terminated fixed path and writable native output structure.
+        let mut record: libc::statfs = unsafe { mem::zeroed() };
+        ensure!(
+            unsafe { libc::statfs(path.as_ptr(), &mut record) } == 0,
+            "cannot establish running-system path backing"
+        );
+        critical.push(Mount {
+            source: text(&record.f_mntfromname)?,
+            mount_point: role.into(),
+            read_only: Some(record.f_flags & libc::MNT_RDONLY as u32 != 0),
+        });
+    }
+    cancel.check()?;
+    super::protection::resolve(source, physical, critical)
 }
 
 #[cfg(test)]

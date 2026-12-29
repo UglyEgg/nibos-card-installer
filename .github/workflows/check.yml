@@ -59,6 +59,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.96.0
+      # Check the real read-only library API before the full GUI build. The later
+      # app smoke still verifies the shipped command entry point separately.
+      - name: Resolve Mac running-system backing without device opens
+        if: runner.os == 'macOS'
+        run: |
+          cargo run --locked --no-default-features --example macos-system-protection > system-protection.json
+          python -c "import sys; sys.path.insert(0,'tools/native'); from read_only_smoke import protected_system_report; count=protected_system_report(open('system-protection.json','rb').read()); print({'protected_system_whole_disks':count,'raw_device_opened':False,'physical_operations_available':False})"
       - name: Compile desktop and host-component entry points
         run: cargo test --locked --all-targets --no-run
       - name: Portable file, format, cancellation and disabled-backend tests
