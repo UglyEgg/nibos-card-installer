@@ -37,6 +37,8 @@ it is not a test report.
    operation dispatcher/controller. Integrate the shared prepared-image transaction.
    The [running-system protection component](macos-system-protection.md) is a
    read-only part of this gate; it does not establish target eligibility.
+   [Fresh target facts and selection intents](macos-media-facts.md) separately
+   check identity, capacity and known native media attributes; they are not leases.
 3. Exercise the complete installed Windows and Mac write/flush/provision/readback
    transaction through their real entry points on disposable virtual media. Do not
    weaken shipped validation to admit a tiny test image as a production board image.

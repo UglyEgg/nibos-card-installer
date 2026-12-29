@@ -19,6 +19,8 @@ pub mod macos_claim;
 pub mod macos_claimed_io;
 #[cfg(target_os = "macos")]
 pub mod macos_helper_entry;
+#[cfg(any(target_os = "macos", test))]
+pub mod macos_media;
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod metadata_process;
 pub mod native_bootstrap;

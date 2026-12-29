@@ -136,6 +136,12 @@ def rust_transfer(fd):
         if result.get('claimed_io_released') is not True:
             raise RuntimeError('native I/O did not retain and explicitly release its claim')
         owned_control(fd,
+            'macos_media::tests::owned_native_facts_match_without_admitting_virtual_media',
+            b'NIBOS_MAC_FACTS_CONTROL=identity-matched,capacity-matched,virtual-not-admitted')
+        result['native_media_facts'] = {
+            'identity_matches_opened_binding': True, 'capacity_matches_opened_binding': True,
+            'virtual_medium_not_admitted': True, 'raw_data_io_performed': False}
+        owned_control(fd,
             'macos_claimed_io::tests::owned_claimed_io_retains_guard_and_rejects_missing_guard',
             b'NIBOS_CLAIMED_IO_CONTROL=cancel-held,released,missing-guard-rejected,unchanged')
         # The ignored test consumes the same owned handle and corrupts only its
