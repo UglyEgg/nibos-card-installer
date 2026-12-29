@@ -26,8 +26,42 @@ type Ref = CFTypeRef;
 type CompletionCallback = unsafe extern "C" fn(Ref, Ref, *mut c_void);
 type ReleaseCallback = unsafe extern "C" fn(Ref, *mut c_void) -> Ref;
 const BUSY: i32 = 0xf8da0002_u32 as i32;
+const EXCLUSIVE: i32 = 0xf8da0004_u32 as i32;
+// mach/error.h encodes BSD errors as err_kern | err_sub(3) | errno.
+const BSD_BUSY: i32 = 0x0000c000 | libc::EBUSY;
 const NOT_MOUNTED: i32 = 0xf8da0007_u32 as i32;
 const PHASE_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Claim,
+    Unmount,
+}
+#[derive(Debug)]
+struct Rejection {
+    phase: Phase,
+    status: i32,
+}
+impl std::fmt::Display for Rejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let phase = match self.phase {
+            Phase::Claim => "Disk Arbitration claim",
+            Phase::Unmount => "non-forced card unmount",
+        };
+        write!(f, "{phase} rejected ({:#x})", self.status)
+    }
+}
+impl std::error::Error for Rejection {}
+fn rejection(phase: Phase, status: i32) -> io::Error {
+    let kind = if matches!(status, BUSY | EXCLUSIVE | BSD_BUSY) {
+        io::ErrorKind::WouldBlock
+    } else if matches!(status as u32, 0xf8da0008 | 0xf8da0009) {
+        io::ErrorKind::PermissionDenied
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, Rejection { phase, status })
+}
 
 #[cfg_attr(
     target_os = "macos",
@@ -224,9 +258,7 @@ impl Session {
             Instant::now() + PHASE_TIMEOUT,
         )?;
         if status != 0 {
-            return Err(io::Error::other(format!(
-                "Disk Arbitration claim rejected ({status:#x})"
-            )));
+            return Err(rejection(Phase::Claim, status));
         }
         Ok(())
     }
@@ -251,9 +283,7 @@ impl Session {
             Instant::now() + PHASE_TIMEOUT,
         )?;
         if status != 0 && status != NOT_MOUNTED {
-            return Err(io::Error::other(format!(
-                "non-forced card unmount rejected ({status:#x})"
-            )));
+            return Err(rejection(Phase::Unmount, status));
         }
         Ok(())
     }
@@ -287,7 +317,7 @@ impl Claim {
         let signal = stop.clone();
         let active = Arc::new(AtomicBool::new(false));
         let health = active.clone();
-        let (send, receive) = mpsc::sync_channel(1);
+        let (send, receive) = mpsc::sync_channel::<Result<(), ()>>(1);
         let worker = thread::Builder::new()
             .name("nibos-disk-claim".into())
             .spawn(move || {
@@ -337,8 +367,10 @@ impl Claim {
                     drop(session); // Release before publishing a joined cleanup result.
                     Ok(())
                 })();
-                if let Err(error) = &attempt {
-                    let _ = send.try_send(Err(io::Error::new(error.kind(), error.to_string())));
+                if attempt.is_err() {
+                    // Join returns the original typed error after session
+                    // teardown; a readiness notification must not stringify it.
+                    let _ = send.try_send(Err(()));
                 }
                 attempt
             })?;
@@ -349,19 +381,10 @@ impl Claim {
         };
         match receive.recv() {
             Ok(Ok(())) => Ok(owner),
-            result => {
-                let primary = match result {
-                    Ok(Err(error)) => error,
-                    _ => io::Error::other("claim worker stopped before readiness"),
-                };
-                match owner.join() {
-                    Ok(()) => Err(primary),
-                    Err(cleanup) => Err(io::Error::new(
-                        primary.kind(),
-                        format!("{primary}; claim teardown: {cleanup}"),
-                    )),
-                }
-            }
+            _ => match owner.join() {
+                Ok(()) => Err(io::Error::other("claim worker stopped before readiness")),
+                Err(error) => Err(error),
+            },
         }
     }
     pub fn check(&self) -> io::Result<()> {
@@ -396,6 +419,28 @@ impl Drop for Claim {
 mod tests {
     use super::*;
     #[test]
+    fn native_rejections_keep_phase_status_and_recoverable_error_class() {
+        for status in [BUSY, EXCLUSIVE, BSD_BUSY] {
+            let error = rejection(Phase::Unmount, status);
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            let native = error
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<Rejection>()
+                .unwrap();
+            assert_eq!(native.phase, Phase::Unmount);
+            assert_eq!(native.status, status);
+        }
+        assert_eq!(
+            rejection(Phase::Claim, 0xf8da0009_u32 as i32).kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            rejection(Phase::Unmount, 0x1234).kind(),
+            io::ErrorKind::Other
+        );
+    }
+    #[test]
     fn phase_waits_preserve_cancellation_deadline_and_dissenter_status() {
         let result = Completion::default();
         let cancel = AtomicBool::new(false);
@@ -429,6 +474,40 @@ mod tests {
                 .to_string()
                 .contains("held raw descriptor")
         );
+    }
+    #[test]
+    #[ignore = "requires a mounted busy filesystem on the owned 64 MiB stdin capability"]
+    fn owned_busy_volume_rejects_unmount() -> io::Result<()> {
+        use std::os::fd::AsFd;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let (_, identity) = macos_binding::identity(&file, 64 * 1024 * 1024, None)?;
+        let error = Claim::acquire(
+            &file,
+            64 * 1024 * 1024,
+            identity,
+            true,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .err()
+        .expect("busy filesystem was unmounted");
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}");
+        let native = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<Rejection>())
+            .expect("unmount rejection lost its native cause");
+        assert_eq!(
+            native.phase,
+            Phase::Unmount,
+            "claim failed before the busy unmount test"
+        );
+        assert!(matches!(native.status, BUSY | BSD_BUSY), "{error}");
+        println!("NIBOS_BUSY_CONTROL=unmount-rejected");
+        Ok(())
     }
     #[test]
     #[ignore = "requires the owned 64 MiB virtual-disk stdin capability on a hosted Mac"]

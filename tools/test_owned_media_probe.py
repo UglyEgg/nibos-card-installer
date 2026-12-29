@@ -56,6 +56,22 @@ class OwnedMediaGuards(unittest.TestCase):
                    {k:v for k,v in good.items() if k!='WholeDisk'} | {'Whole':True}]
         for metadata in invalid:
             with self.assertRaises(RuntimeError): probe.validate_mac_metadata(metadata, '/dev/disk7')
+    def test_owned_busy_mount_requires_exact_state_path_and_virtual_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory) / 'mount'
+            mount.mkdir()
+            base = {'DeviceNode': '/dev/disk7', 'WholeDisk': True,
+                    'VirtualOrPhysical': 'Virtual', 'TotalSize': probe.SIZE}
+            probe.validate_mac_mount(base | {'Mounted': True, 'MountPoint': str(mount)}, '/dev/disk7', mount, True)
+            probe.validate_mac_mount(base | {'Mounted': False}, '/dev/disk7', mount, False)
+            for invalid in [base, base | {'Mounted': 'true', 'MountPoint': str(mount)},
+                            base | {'Mounted': True, 'MountPoint': str(mount.parent)},
+                            base | {'Mounted': True, 'MountPoint': str(mount), 'VirtualOrPhysical': 'Physical'},
+                            base | {'Mounted': True, 'MountPoint': str(mount), 'DeviceNode': '/dev/disk0'}]:
+                with self.assertRaises(RuntimeError):
+                    probe.validate_mac_mount(invalid, '/dev/disk7', mount, True)
+            with self.assertRaises(RuntimeError):
+                probe.validate_mac_mount(base | {'Mounted': False, 'MountPoint': str(mount)}, '/dev/disk7', mount, False)
     def test_vhd_path_and_native_abi_are_explicit(self):
         self.assertEqual(probe.windows_number(r'\\.\PhysicalDrive7'),7)
         for bad in [r'\\server\disk',r'\\.\C:',r'\\.\PhysicalDrive7\partition',r'\\.\PhysicalDrive4294967296']:

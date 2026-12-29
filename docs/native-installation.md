@@ -138,3 +138,27 @@ data cancellation before the contender must leave the first claim held. The
 same independent backing-file readback still applies. Busy mounted filesystems,
 physical readers and full installation remain separate gates. Native results
 for this component are pending; the desktop card-writing actions stay disabled.
+
+At `d1f0da9`, the Intel Mac software, helper lifecycle, raw-descriptor binding
+controls, claim conflict/release controls and 64 MiB virtual-image readback passed.
+The Apple Silicon helper lifecycle also passed. Apple Silicon software, bridge
+and owned-media jobs were cancelled before their test steps; those specific jobs
+have been retried. See [software](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546373938),
+[helper lifecycle](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546374084)
+and [owned media](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546374126).
+These are component results; no native physical-card qualification is implied.
+
+The next Mac probe creates a separate new 64 MiB FAT32 image, mounts it only under
+its private temporary directory, and holds a sentinel file open. The real claim
+must fail specifically during non-forced unmount with a native busy cause. The
+mounted state and sentinel bytes must remain intact. After closing that file,
+the same claim must unmount successfully; the harness independently checks state,
+remounts and verifies the sentinel. Cleanup uses non-forced detach only. This
+mounted-busy-volume result is pending and does not cover other filesystems.
+
+The claim worker now returns its original typed native rejection through join,
+instead of reconstructing it as a string. Claim/unmount phase and native status
+are retained; documented busy/exclusive statuses map to `WouldBlock`, privilege
+refusals to `PermissionDenied`, and unknown statuses remain errors. The busy
+probe requires the native unmount cause, so an unrelated preparation failure
+cannot pass as successful busy-volume rejection.

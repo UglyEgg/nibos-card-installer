@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_helper_lifecycle:
-        description: 'Authorize temporary helper installation, no-op elevation/root IPC and cleanup on disposable VMs; no physical devices'
+        description: 'Authorize temporary helper installation, root IPC, source-validation cancellation and cleanup on disposable VMs; no physical devices'
         type: boolean
         required: true
         default: false

@@ -1,6 +1,7 @@
 /* Compile-only assertions for the numeric Rust raw-disk ABI. No device I/O. */
 #include <stddef.h>
 #include <stdint.h>
+#include <errno.h>
 #include <sys/disk.h>
 #include <DiskArbitration/DiskArbitration.h>
 
@@ -16,3 +17,5 @@ _Static_assert(kDADiskClaimOptionDefault == 0, "claim defaults");
 _Static_assert(kDADiskUnmountOptionWhole == 1, "non-forced whole-disk unmount");
 _Static_assert((uint32_t)kDAReturnBusy == 0xf8da0002U, "busy dissenter status");
 _Static_assert((uint32_t)kDAReturnNotMounted == 0xf8da0007U, "not-mounted status");
+_Static_assert((uint32_t)kDAReturnExclusiveAccess == 0xf8da0004U, "exclusive-access status");
+_Static_assert(unix_err(EBUSY) == 0x0000c010, "encoded BSD busy status");

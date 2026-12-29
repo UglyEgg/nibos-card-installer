@@ -159,6 +159,16 @@ def rust_transfer(fd):
     return result
 
 
+def owned_control(fd, test, marker):
+    """Run a fixed prebuilt test with only the owned descriptor capability."""
+    run = subprocess.run([str(binding_control_driver()), test, '--ignored', '--exact', '--nocapture'],
+                         stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+    if (run.returncode or len(run.stdout) > 16384
+            or run.stdout.splitlines().count(marker) != 1):
+        raise RuntimeError('owned Mac control failed: ' +
+                           (run.stdout + run.stderr).decode(errors='replace')[-8192:])
+
+
 def binding_control_driver():
     root = Path(__file__).resolve().parents[2]
     record = json.loads((root / 'out/native-owned-binding/control.json').read_text())
@@ -265,6 +275,97 @@ def mac_probe(directory, use_rust=False):
     return result | {'detached': True, 'backing_file_verified': True}
 
 
+def validate_mac_mount(metadata, device, mount, mounted):
+    validate_mac_metadata(metadata, device)
+    if metadata.get('Mounted') is not mounted:
+        raise RuntimeError('owned filesystem mount state is unknown or unexpected')
+    point = metadata.get('MountPoint')
+    if mounted:
+        if not isinstance(point, str) or not point or Path(point).resolve() != mount.resolve():
+            raise RuntimeError('owned filesystem mounted outside its private directory')
+    elif point not in (None, ''):
+        raise RuntimeError('unmounted owned filesystem still reports a mount point')
+
+
+def mac_busy_probe(directory):
+    """A second, new 64 MiB image. No existing image/device is accepted."""
+    import fcntl
+    import struct
+    scratch = directory / 'busy-volume'
+    scratch.mkdir()  # Exclusive ownership; preserve any unexpected existing directory.
+    image = scratch / 'owned.dmg'
+    mount = scratch / 'mount'
+    mount.mkdir()
+    command('/usr/bin/hdiutil', 'create', '-size', '64m', '-layout', 'NONE',
+            '-fs', 'FAT32', '-volname', 'NIBOSTEST', '-format', 'UDRW', str(image))
+    attached = plistlib.loads(command('/usr/bin/hdiutil', 'attach', '-nomount',
+                                    '-nobrowse', '-readwrite', '-plist', str(image)))
+    info = plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist'))
+    device = mac_device(attached, info, image)
+    failures, result, fd = [], None, None
+
+    def metadata():
+        return plistlib.loads(command('/usr/sbin/diskutil', 'info', '-plist', device))
+
+    def mount_owned():
+        validate_mac_mount(metadata(), device, mount, False)
+        if not mount.exists():
+            mount.mkdir()  # Some OS versions remove a custom mount point on unmount.
+        if mount.is_symlink() or not mount.is_dir() or mount.is_mount() or any(mount.iterdir()):
+            raise RuntimeError('owned mount directory is occupied or unexpected')
+        command('/usr/sbin/diskutil', 'mount', 'nobrowse', '-mountPoint', str(mount), device)
+        validate_mac_mount(metadata(), device, mount, True)
+
+    try:
+        mount_owned()
+        sentinel = mount / 'owned-sentinel.bin'
+        payload = b'nibOS owned busy-volume control\n' * 7
+        with sentinel.open('xb') as output:
+            output.write(payload)
+            output.flush()
+            os.fsync(output.fileno())
+        raw = '/dev/r' + device.removeprefix('/dev/')
+        # This proof performs no raw data I/O. A read-only descriptor is enough
+        # to bind the claim; the harness alone writes its sentinel via the FS.
+        fd = os.open(raw, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        sector = struct.unpack('=I', fcntl.ioctl(fd, 0x40046418, bytes(4)))[0]
+        count = struct.unpack('=Q', fcntl.ioctl(fd, 0x40086419, bytes(8)))[0]
+        if sector not in (512, 4096) or sector * count != SIZE:
+            raise RuntimeError('opened busy-image capacity mismatch')
+        with sentinel.open('rb') as busy:
+            owned_control(fd, 'macos_claim::tests::owned_busy_volume_rejects_unmount',
+                          b'NIBOS_BUSY_CONTROL=unmount-rejected')
+            validate_mac_mount(metadata(), device, mount, True)
+            if busy.read() != payload or sentinel.read_bytes() != payload:
+                raise RuntimeError('busy rejection altered the sentinel')
+        # Reuse the production claim after closing the busy file. Independent
+        # diskutil state must now show unmounted, rather than trusting a marker.
+        owned_control(fd, 'macos_claim::tests::owned_claim_rejects_contender_and_releases',
+                      b'NIBOS_CLAIM_CONTROL=exclusive,unmounted,cancel-held,released,reacquired')
+        validate_mac_mount(metadata(), device, mount, False)
+        mount_owned()
+        if sentinel.read_bytes() != payload:
+            raise RuntimeError('sentinel did not survive unmount and remount')
+        result = {'busy_unmount_rejected': True, 'mounted_state_preserved_while_busy': True,
+                  'unmounted_after_busy_file_closed': True, 'sentinel_verified_after_remount': True,
+                  'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0}
+    except Exception as error:
+        failures.append(error)
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except Exception as error:
+                failures.append(error)
+        try:
+            command('/usr/bin/hdiutil', 'detach', device)  # Never force detach.
+        except Exception as error:
+            failures.append(error)
+    if failures:
+        raise ExceptionGroup('owned Mac busy-volume proof or cleanup failed', failures)
+    return result | {'detached': True}
+
+
 def windows_api():
     if C.sizeof(CreateV1) != 56 or CreateV1.identifier.offset != 8 or C.sizeof(StorageType) != 20 or C.sizeof(AttachV1) != 8:
         raise RuntimeError('unsupported native virtual-disk ABI')
@@ -368,6 +469,8 @@ def main():
     # On any ambiguous failure leave the backing file for ephemeral runner teardown.
     # Never delete an image that might still be attached.
     result = mac_probe(directory, args.rust_worker) if sys.platform == 'darwin' else windows_probe(directory, args.rust_worker)
+    if sys.platform == 'darwin' and args.rust_worker:
+        result['busy_volume'] = mac_busy_probe(directory)
     shutil.rmtree(directory)
     print(json.dumps(result | {'platform': sys.platform, 'commit': os.environ.get('GITHUB_SHA'), 'physical_usb_qualified': False}))
 
