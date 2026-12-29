@@ -1,4 +1,6 @@
 //! Read-only development runner for the exact library API used by the app.
+//! Hosted in the GUI-free package to exclude app dev-dependencies, not as a
+//! command accepted by the installed helper.
 //! No selected device, input path, elevation or destructive operation.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().len() != 1 {

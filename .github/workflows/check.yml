@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# Superseded branch pushes are not independent qualification candidates. Keep
+# their completed evidence, but avoid building multiple copies of the same GUI.
+concurrency:
+  group: software-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
@@ -64,7 +70,7 @@ jobs:
       - name: Resolve Mac running-system backing without device opens
         if: runner.os == 'macOS'
         run: |
-          cargo run --locked --no-default-features --example macos-system-protection > system-protection.json
+          cargo run --locked --manifest-path crates/native-helper/Cargo.toml --example macos-system-protection > system-protection.json
           python -c "import sys; sys.path.insert(0,'tools/native'); from read_only_smoke import protected_system_report; count=protected_system_report(open('system-protection.json','rb').read()); print({'protected_system_whole_disks':count,'raw_device_opened':False,'physical_operations_available':False})"
       - name: Compile desktop and host-component entry points
         run: cargo test --locked --all-targets --no-run

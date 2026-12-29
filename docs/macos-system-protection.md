@@ -39,10 +39,21 @@ explicit false flags for physical operations, raw-device access and publication
 of host identifiers. It contains no device names, registry IDs or mount paths.
 Other OSes reject this command before collection. The hosted read-only smoke
 check exercises this app entry point and rejects missing protection or invented
-write authority. Native results are pending for this component.
+write authority. At `bb84e0b`, the Intel Mac library-runner step passed in
+[run 52634750601](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52634750601),
+job 162881629097. This establishes native collection/resolution on that hosted
+configuration; the complete GUI command route and Apple Silicon remain separate
+pending checks. It is not physical-reader or admission qualification.
 
 A small development runner exercises the same library API before CI builds the
-complete GUI: `cargo run --locked --no-default-features --example macos-system-protection`.
+complete GUI:
+
+```sh
+cargo run --locked --manifest-path crates/native-helper/Cargo.toml --example macos-system-protection
+```
+
+This example lives in the GUI-free package so app test dependencies are excluded;
+it is not a command exposed by the installed helper.
 It accepts no arguments and withholds provider error details that could contain
 host identifiers. The later application smoke check separately verifies the
 actual command entry point.
