@@ -90,6 +90,14 @@ hosted Windows result passed at `42541f3`
 Windows job). The Mac jobs in that run remain pending; this Windows result is not
 a statement about the aggregate run or full native installation.
 
+An additional Windows case now requests cancellation after observing the helper's
+expanded-image validation phase. It generates a small XZ stream of 8 GiB of zeroes
+without storing expanded bytes. This provides sustained validation work while
+remaining an inadmissible board image with only the nonexistent card intent.
+The case requires a Cancelled receipt and the same child-exit/snapshot-cleanup
+checks as upload cancellation. Its first native result is pending; it is not a
+full image installation or an enlargement of the 64 MiB virtual-media test.
+
 The macOS descriptor adapter now cross-checks a whole IOMedia registry identity,
 its capacity and the device-node metadata against the already opened descriptor.
 It captures that identity once and rejects a changed registry identity before
@@ -106,3 +114,27 @@ changed binding; an independent post-detach backing-file hash must still match.
 The control is compiled without privileges, then passed only the same owned
 descriptor used by the byte-I/O test. It simulates a stale expected identity,
 not a physical removal/reinsert. Native results for this guard are pending.
+
+The macOS claim primitive now owns a dedicated Disk Arbitration run-loop thread.
+It requires a held raw descriptor and the independently selected registry ID;
+the factory still has to establish system backing and eligibility first. The
+arbitration disk must match that same IOMedia before acquisition, after claiming,
+and around any explicitly requested whole-disk unmount. Unmounting uses the
+non-forced option. A dissenter, deadline, stopped run loop or missing identity
+fails preparation. A preallocated busy dissenter rejects competing claims.
+
+Callback contexts live until the session is unscheduled and destroyed on its
+own thread. Release joins that thread. After readiness, data-operation
+cancellation leaves ownership in place for flush/cleanup; the owner explicitly
+releases it. A stopped worker or lost claim invalidates the guard. This is a
+claim component, not a complete macOS card lease or installer backend. It does
+not yet establish complete mounted-volume ancestry, remount prevention, raw-open
+exclusivity, or daemon-restart behavior under active I/O.
+
+The approved 64 MiB probe now also challenges the claim with an unexpected
+registry ID and a second session, tests the non-forced unmount callback on the
+unmounted virtual image, and requires release followed by reacquisition. Setting
+data cancellation before the contender must leave the first claim held. The
+same independent backing-file readback still applies. Busy mounted filesystems,
+physical readers and full installation remain separate gates. Native results
+for this component are pending; the desktop card-writing actions stay disabled.

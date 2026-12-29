@@ -4,6 +4,9 @@
 #[cfg(windows)]
 #[path = "../../../src/cancel.rs"]
 pub mod cancel;
+#[cfg(target_os = "macos")]
+#[path = "../../../src/platform/macos_claim.rs"]
+pub mod macos_claim;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
 #[cfg(windows)]

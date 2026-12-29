@@ -141,6 +141,21 @@ def rust_transfer(fd):
             raise RuntimeError('registry binding negative control failed: ' +
                 (control.stdout + control.stderr).decode(errors='replace')[-8192:])
         result['registry_binding_negative_checks'] = 4
+        claim = subprocess.run([str(driver),
+            'macos_claim::tests::owned_claim_rejects_contender_and_releases',
+            '--ignored', '--exact', '--nocapture'], stdin=fd,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+        marker = b'NIBOS_CLAIM_CONTROL=exclusive,unmounted,cancel-held,released,reacquired'
+        if (claim.returncode or len(claim.stdout) > 16384
+                or claim.stdout.splitlines().count(marker) != 1):
+            raise RuntimeError('owned Disk Arbitration claim proof failed: ' +
+                (claim.stdout + claim.stderr).decode(errors='replace')[-8192:])
+        result['disk_arbitration_claim'] = {
+            'unexpected_identity_rejected': True, 'contender_rejected': True,
+            'nonforced_unmount_callback': True, 'released_and_reacquired': True,
+            'cancel_keeps_claim_until_cleanup': True,
+            'mounted_busy_volume_qualified': False,
+        }
     return result
 
 

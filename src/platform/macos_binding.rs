@@ -15,7 +15,7 @@ use std::{
     ptr,
 };
 
-#[link(name = "IOKit", kind = "framework")]
+#[cfg_attr(target_os = "macos", link(name = "IOKit", kind = "framework"))]
 unsafe extern "C" {
     fn IOServiceMatching(name: *const c_char) -> CFMutableDictionaryRef;
     fn IOBSDNameMatching(port: u32, options: u32, name: *const c_char) -> CFMutableDictionaryRef;
@@ -109,7 +109,7 @@ fn inspect(object: &Object, file: &File, capacity: u64) -> io::Result<Option<(St
     Ok(Some((name, identity)))
 }
 
-pub(super) fn identity(
+pub(crate) fn identity(
     file: &File,
     capacity: u64,
     name: Option<&str>,

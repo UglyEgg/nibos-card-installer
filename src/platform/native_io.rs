@@ -8,7 +8,7 @@ use std::{
 
 #[cfg(target_os = "macos")]
 #[path = "macos_binding.rs"]
-mod macos_binding;
+pub(crate) mod macos_binding;
 #[cfg(target_os = "macos")]
 #[derive(PartialEq, Eq)]
 struct Binding {

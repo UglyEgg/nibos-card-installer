@@ -2,7 +2,9 @@ name: check
 
 on:
   push:
-    branches-ignore: [native-owned-media-approved, native-macos-bootstrap-diagnostic]
+    # Approval branches run their focused lifecycle/media workflows; the same
+    # candidate gets the complete software gate on its development branch.
+    branches-ignore: [native-owned-media-approved, native-helper-install-approved, native-macos-bootstrap-diagnostic]
   pull_request:
   workflow_dispatch:
 

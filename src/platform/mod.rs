@@ -14,6 +14,8 @@ pub mod target_backend;
 
 pub mod inventory;
 #[cfg(target_os = "macos")]
+pub mod macos_claim;
+#[cfg(target_os = "macos")]
 pub mod macos_helper_entry;
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod metadata_process;

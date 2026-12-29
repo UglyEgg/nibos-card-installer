@@ -52,7 +52,7 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release --locked --manifest-path crates/native-helper/Cargo.toml --target x86_64-pc-windows-msvc
-      - name: Exercise only the owned helper installation and clean up
+      - name: Exercise owned helper startup, validation cancellation and cleanup
         run: python tools/native/helper_install_probe.py --run-owned-helper-test --confirm-disposable-host > helper-result.json
       - uses: actions/upload-artifact@v4
         if: success()
