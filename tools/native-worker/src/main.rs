@@ -92,7 +92,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     let file = {
         use std::os::fd::AsFd;
-        File::from(io::stdin().as_fd().try_clone_to_owned()?)
+        File::from(io::stdin().as_fd().try_clone_to_owned().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("duplicate owned stdin descriptor: {error}"),
+            )
+        })?)
     };
     #[cfg(windows)]
     let file = {
@@ -151,7 +156,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 #[cfg(target_os = "macos")]
 fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
-    let (name, _) = native_io::macos_binding::identity(file, SIZE, None)?;
+    let (name, _) = native_io::macos_binding::identity(file, SIZE, None).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("bind owned descriptor for mount observation: {error}"),
+        )
+    })?;
     let device = format!("/dev/{name}");
     // Cached kernel mount metadata only. No mount, unmount, device reopen or data I/O.
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
