@@ -95,7 +95,10 @@ expanded-image validation phase. It generates a small XZ stream of 8 GiB of zero
 without storing expanded bytes. This provides sustained validation work while
 remaining an inadmissible board image with only the nonexistent card intent.
 The case requires a Cancelled receipt and the same child-exit/snapshot-cleanup
-checks as upload cancellation. Its first native result is pending; it is not a
+checks as upload cancellation. All four installed controller sessions passed at
+`d1f0da9` in the Windows helper lifecycle job of
+[run 52546374084](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546374084).
+This is not a
 full image installation or an enlargement of the 64 MiB virtual-media test.
 
 The macOS descriptor adapter now cross-checks a whole IOMedia registry identity,
@@ -113,7 +116,9 @@ aligned buffer. Geometry, read, write and synchronization must all reject the
 changed binding; an independent post-detach backing-file hash must still match.
 The control is compiled without privileges, then passed only the same owned
 descriptor used by the byte-I/O test. It simulates a stale expected identity,
-not a physical removal/reinsert. Native results for this guard are pending.
+not a physical removal/reinsert. This guard passed the Intel and Apple Silicon
+owned-media jobs at `d1f0da9` in
+[run 52546374126](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546374126).
 
 The macOS claim primitive now owns a dedicated Disk Arbitration run-loop thread.
 It requires a held raw descriptor and the independently selected registry ID;
@@ -136,14 +141,15 @@ registry ID and a second session, tests the non-forced unmount callback on the
 unmounted virtual image, and requires release followed by reacquisition. Setting
 data cancellation before the contender must leave the first claim held. The
 same independent backing-file readback still applies. Busy mounted filesystems,
-physical readers and full installation remain separate gates. Native results
-for this component are pending; the desktop card-writing actions stay disabled.
+physical readers and full installation remain separate gates. These component
+controls passed on both Mac architectures at `d1f0da9` in run 52546374126;
+the desktop card-writing actions stay disabled.
 
 At `d1f0da9`, the Intel Mac software, helper lifecycle, raw-descriptor binding
 controls, claim conflict/release controls and 64 MiB virtual-image readback passed.
-The Apple Silicon helper lifecycle also passed. Apple Silicon software, bridge
-and owned-media jobs were cancelled before their test steps; those specific jobs
-have been retried. See [software](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546373938),
+The Apple Silicon helper lifecycle also passed. Retried Apple Silicon bridge and
+owned-media jobs passed; the full Apple Silicon software job was still cancelled
+at the last check. See [software](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546373938),
 [helper lifecycle](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546374084)
 and [owned media](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52546374126).
 These are component results; no native physical-card qualification is implied.
@@ -155,6 +161,10 @@ mounted state and sentinel bytes must remain intact. After closing that file,
 the same claim must unmount successfully; the harness independently checks state,
 remounts and verifies the sentinel. Cleanup uses non-forced detach only. This
 mounted-busy-volume result is pending and does not cover other filesystems.
+The first Intel run failed before this control, while creating the fixture:
+`hdiutil create` rejects the source-only `-format` option for a blank image.
+The fixture now uses the default read/write image format, retaining the same
+64 MiB size, filesystem, ownership validation and non-forced cleanup.
 
 The claim worker now returns its original typed native rejection through join,
 instead of reconstructing it as a string. Claim/unmount phase and native status
