@@ -38,6 +38,11 @@ space, missing large-drive acknowledgement and invented override fields. An
 additional owned 64 MiB native control compares fresh facts with the independent
 opened-descriptor binding and requires that the virtual test medium cannot become
 a production selection. No small-image or virtual-device exception exists in
-the shipped policy. Native results for this component are pending.
+the shipped policy. The Intel Mac owned-media job passed this native facts control
+and the existing claimed-I/O/mounted-volume sequence at `abf961f` in
+[run 52638644117](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52638644117).
+Windows passed the same candidate's owned-media checks; Apple Silicon remains
+pending at this checkpoint. These are component results, not full admission or
+physical-reader qualification.
 
 API definitions: Apple's [Disk Arbitration disk API](https://developer.apple.com/documentation/diskarbitration/dadisk-h).

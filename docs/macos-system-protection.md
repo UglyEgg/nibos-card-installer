@@ -42,8 +42,10 @@ check exercises this app entry point and rejects missing protection or invented
 write authority. At `bb84e0b`, the Intel Mac library-runner step passed in
 [run 52634750601](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52634750601),
 job 162881629097. This establishes native collection/resolution on that hosted
-configuration; the complete GUI command route and Apple Silicon remain separate
-pending checks. It is not physical-reader or admission qualification.
+configuration. At `fb7f88a`, the GUI-free runner passed on both Intel and Apple
+Silicon in [run 52637180210](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52637180210).
+The complete GUI command route remains a separate gate. These are not
+physical-reader or admission qualification results.
 
 A small development runner exercises the same library API before CI builds the
 complete GUI:
