@@ -413,12 +413,35 @@ mod tests {
             crate::cancel::is_cancelled(&early),
             "pre-cancelled startup: {early:#}"
         );
-        for case in ["wrong_digest", "invalid_xz", "cancel_upload"] {
-            image.compressed_sha256 = if case == "wrong_digest" {
-                "0".repeat(64)
+        for case in [
+            "wrong_digest",
+            "invalid_xz",
+            "cancel_upload",
+            "cancel_validation",
+        ] {
+            if case == "cancel_validation" {
+                use std::io::Read;
+                // The owned harness generates this with optimized Python lzma,
+                // not the debug build's slow bundled C encoder. Only compressed
+                // regular-file bytes (at most 8 MiB) enter this test process.
+                let fixture = std::env::var_os("NIBOS_VALIDATION_FIXTURE")
+                    .context("the owned harness must prepare its validation fixture")?;
+                let input = crate::platform::open_regular(std::path::Path::new(&fixture))?;
+                let mut packed = Vec::new();
+                input.take(8 * 1024 * 1024 + 1).read_to_end(&mut packed)?;
+                ensure!(
+                    packed.len() <= 8 * 1024 * 1024,
+                    "validation fixture exceeds bound"
+                );
+                std::fs::write(&image.path, &packed)?;
+                image.compressed_sha256 = format!("{:x}", Sha256::digest(&packed));
             } else {
-                correct_hash.clone()
-            };
+                image.compressed_sha256 = if case == "wrong_digest" {
+                    "0".repeat(64)
+                } else {
+                    correct_hash.clone()
+                };
+            }
             let card = Choice {
                 number: u32::MAX,
                 interface_path: "nibos-ci-nonexistent-card".into(),
@@ -441,6 +464,7 @@ mod tests {
                 "wrong concurrent-operation rejection: {contender:#}"
             );
             let mut sent = 0;
+            let mut saw_validation = false;
             let receipt = transfer(
                 &image,
                 intent,
@@ -452,11 +476,15 @@ mod tests {
                             cancel.store(true, Ordering::SeqCst);
                         }
                     }
+                    if case == "cancel_validation" && phase == "checking expanded image" {
+                        saw_validation = true;
+                        cancel.store(true, Ordering::SeqCst);
+                    }
                 },
                 upload,
                 owner,
             )?;
-            let expected = if case == "cancel_upload" {
+            let expected = if case.starts_with("cancel_") {
                 Outcome::Cancelled
             } else {
                 Outcome::Failed
@@ -488,6 +516,12 @@ mod tests {
                     "cancellation did not interrupt an upload"
                 );
             }
+            if case == "cancel_validation" {
+                ensure!(
+                    saw_validation,
+                    "expanded-image validation was not observed before cancellation"
+                );
+            }
             ensure!(
                 entries(&parent)? == before,
                 "{case}: private source snapshot remained after child exit"
@@ -498,11 +532,12 @@ mod tests {
             "NIBOS_OPERATION_RESULT={}",
             serde_json::json!({
                 "source_rejections": 2, "upload_cancellation": true,
+                "validation_cancellation": true,
                 "terminal_receipts_and_child_exits_verified": true,
                 "private_snapshot_cleanup_verified": true,
             "concurrent_operation_rejected": true,
             "precancelled_startup_rejected": true,
-                "successive_sessions": 3, "physical_device_opened": false,
+                "successive_sessions": 4, "physical_device_opened": false,
                 "standard_user_consent_ui_qualified": false,
                 "full_image_installation_qualified": false
             })

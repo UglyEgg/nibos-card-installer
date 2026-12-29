@@ -4,6 +4,7 @@ import argparse
 import ctypes as C
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 import plistlib
@@ -19,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVICE = 'io.github.uglyegg.nibos-card-installer.helper'
 
 
-def command(*args, allow_failure=False):
-    run = subprocess.run(list(map(str, args)), capture_output=True, timeout=45)
+def command(*args, allow_failure=False, timeout=45, environment=None):
+    run = subprocess.run(list(map(str, args)), capture_output=True, timeout=timeout, env=environment)
     if not allow_failure and run.returncode:
         raise RuntimeError(f'{Path(str(args[0])).name} failed with status {run.returncode}')
     if len(run.stdout) > 1024 * 1024 or len(run.stderr) > 1024 * 1024:
@@ -31,6 +32,19 @@ def command(*args, allow_failure=False):
 def digest(path):
     with path.open('rb') as f:
         return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def validation_fixture(path, expanded_bytes):
+    """An exclusive regular-file fixture; no expanded image or device is created."""
+    if type(expanded_bytes) is not int or not 0 < expanded_bytes <= 8 * 1024 * 1024 * 1024:
+        raise ValueError('validation fixture must expand to at most 8 GiB')
+    zeros = bytes(1024 * 1024)
+    with lzma.open(path, 'xb', preset=0) as output:
+        remaining = expanded_bytes
+        while remaining:
+            size = min(remaining, len(zeros))
+            output.write(zeros[:size])
+            remaining -= size
 
 
 def mac_test():
@@ -182,9 +196,13 @@ def windows_test():
         # The test-only launcher shares the production launch/IPC/cleanup core.
         # The controller sends deliberately invalid input and a nonexistent card;
         # no admissible image or physical disk identifier is supplied.
-        operation = command('cargo', 'test', '--locked', '--lib', '--no-default-features',
-            'platform::windows_install::tests::installed_controller_rejects_source_and_cancels_upload',
-            '--', '--ignored', '--exact', '--nocapture', allow_failure=True)
+        with tempfile.TemporaryDirectory(prefix='nibos-validation-test-') as temporary:
+            fixture = Path(temporary) / 'validation.img.xz'
+            validation_fixture(fixture, 8 * 1024 * 1024 * 1024)
+            operation = command('cargo', 'test', '--locked', '--lib', '--no-default-features',
+                'platform::windows_install::tests::installed_controller_rejects_source_and_cancels_upload',
+                '--', '--ignored', '--exact', '--nocapture', allow_failure=True, timeout=180,
+                environment=os.environ | {'NIBOS_VALIDATION_FIXTURE': str(fixture)})
         if operation.returncode:
             detail = (operation.stdout + operation.stderr).decode(errors='replace')[-16384:]
             raise RuntimeError('installed operation test failed:\n' + detail)
@@ -195,11 +213,12 @@ def windows_test():
             raise RuntimeError('missing or ambiguous installed operation evidence')
         evidence = results[0]
         if (evidence.get('source_rejections') != 2 or evidence.get('upload_cancellation') is not True
+                or evidence.get('validation_cancellation') is not True
                 or evidence.get('terminal_receipts_and_child_exits_verified') is not True
                 or evidence.get('private_snapshot_cleanup_verified') is not True
                 or evidence.get('concurrent_operation_rejected') is not True
                 or evidence.get('precancelled_startup_rejected') is not True
-                or evidence.get('successive_sessions') != 3
+                or evidence.get('successive_sessions') != 4
                 or evidence.get('physical_device_opened') is not False
                 or evidence.get('standard_user_consent_ui_qualified') is not False
                 or evidence.get('full_image_installation_qualified') is not False):
