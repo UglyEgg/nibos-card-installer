@@ -228,7 +228,13 @@ def windows_readback(api, fd):
 
 
 def command(*args):
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90).stdout
+    run = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+    if run.returncode:
+        # Preserve bounded provider stderr, never raw metadata stdout. Commands
+        # here act on owned fixtures; this is not an export of host inventories.
+        detail = run.stderr.decode(errors='replace')[-8192:]
+        raise RuntimeError(f'{Path(args[0]).name} failed (status {run.returncode}): {detail}')
+    return run.stdout
 
 
 def mac_probe(directory, use_rust=False):

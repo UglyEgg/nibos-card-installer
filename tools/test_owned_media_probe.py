@@ -11,6 +11,15 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
+    def test_command_failure_retains_bounded_stderr_without_exporting_stdout(self):
+        with self.assertRaises(RuntimeError) as caught:
+            probe.command(sys.executable, '-c',
+                          "import sys; print('withheld-stdout'); sys.stderr.write('x'*10000+'fixture-rejection'); sys.exit(7)")
+        detail = str(caught.exception)
+        self.assertIn('status 7', detail)
+        self.assertIn('fixture-rejection', detail)
+        self.assertNotIn('withheld-stdout', detail)
+        self.assertLess(len(detail), 8400)
     def test_binding_control_rejects_changed_or_foreign_executable_without_running_it(self):
         import hashlib
         import json
