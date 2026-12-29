@@ -1,5 +1,6 @@
 //! Claim and data-descriptor lifetime composition. Admission remains the caller's
-//! responsibility: this module does not discover, open or authorize a target.
+//! responsibility: this module does not discover or authorize a target. A fresh
+//! exclusive opener is available only for the prepared claim transition.
 use super::{
     macos_claim::Claim,
     native_io::NativeFile,
@@ -11,16 +12,61 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+#[derive(Clone, Copy)]
+pub enum DataAccess {
+    ReadOnly,
+    ReadWrite,
+}
+
+fn raw_path(name: &str) -> io::Result<String> {
+    let number = name
+        .strip_prefix("disk")
+        .and_then(|n| n.parse::<u32>().ok());
+    if number.is_none_or(|n| name != format!("disk{n}")) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "data open requires a canonical whole-disk BSD name",
+        ));
+    }
+    Ok(format!("/dev/r{name}"))
+}
+
 /// The same opened capability stays claimed through I/O, flush and cleanup.
 /// The producer must independently establish system backing and eligibility.
 /// Construction from an existing claim follows preparation/unmount. This is not
-/// a complete media lease: remount prevention and admission remain separate gates.
+/// a complete admitted media lease: admission remains a separate gate. Only
+/// open_prepared requests kernel exclusivity; constructors from supplied handles
+/// do not retroactively establish it.
 pub struct ClaimedIo {
     // Rust drops fields in declaration order: data closes before claim teardown.
     io: Option<SectorIo<NativeFile>>,
     claim: Option<Claim>,
 }
 impl ClaimedIo {
+    /// Open once after preparation, before review/confirmation. Every preparation
+    /// descriptor must already be closed. No busy fallback, retry or path reopen
+    /// occurs after this transition. Eligibility and system protection are the
+    /// caller's responsibility; the claim alone does not authorize this open.
+    pub fn open_prepared(
+        name: &str,
+        capacity: u64,
+        selected_registry_id: u64,
+        access: DataAccess,
+        prepared_claim: Claim,
+    ) -> io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = raw_path(name)?;
+        prepared_claim.check_binding(capacity, selected_registry_id)?;
+        // Darwin's IOMedia BSD open maps O_EXLOCK to IOStorage exclusive
+        // access. O_NONBLOCK rejects contention rather than waiting for it.
+        // NativeFile independently checks the opened geometry and registry ID.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(matches!(access, DataAccess::ReadWrite))
+            .custom_flags(libc::O_EXLOCK | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(path)?;
+        Self::from_claimed(file, capacity, selected_registry_id, prepared_claim)
+    }
     pub fn from_admitted(
         file: File,
         capacity: u64,
@@ -116,6 +162,29 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
+    fn data_path_rejects_aliases_partitions_and_overflow() {
+        for bad in [
+            "",
+            "disk",
+            "disk01",
+            "disk-1",
+            "disk+1",
+            "disk1s1",
+            "/dev/disk1",
+            "rdisk1",
+            "disk4294967296",
+            "disk1/../disk0",
+        ] {
+            assert_eq!(
+                raw_path(bad).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(raw_path("disk0").unwrap(), "/dev/rdisk0");
+        assert_eq!(raw_path("disk4294967295").unwrap(), "/dev/rdisk4294967295");
+    }
+
+    #[test]
     fn precancelled_constructor_rejects_without_data_io() {
         let file = tempfile::tempfile().unwrap();
         assert_eq!(
@@ -162,16 +231,61 @@ mod tests {
                 .is_err()
         );
         claim.check_binding(size, identity)?;
-        // Test-only producer open: derived solely from the owned stdin IOMedia.
-        // No CLI target path is accepted; production ClaimedIo has no opener.
-        let data_file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(format!("/dev/r{name}"))?;
-        let mut data = ClaimedIo::from_claimed(data_file, size, identity, claim)?;
+        // The inherited preparation handles are revoked by the actual unmount.
+        // A still-live competing preparation must make the exclusive open fail.
+        let mut data =
+            ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim)?;
         data.read_exact(&mut [0; 512])?;
+        for path in [format!("/dev/r{name}"), format!("/dev/{name}")] {
+            for writable in [false, true] {
+                let error = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(writable)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                    .open(&path)
+                    .err()
+                    .expect("exclusive data handle allowed a contender");
+                assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{error}");
+            }
+        }
+        // Fixed command and the exact newly owned whole disk only. The outer
+        // harness proves a successful mount before/after this rejection.
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        let mut mount = Command::new("/usr/sbin/diskutil")
+            .args(["mount", "nobrowse", &format!("/dev/{name}")])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            if let Some(status) = mount.try_wait()? {
+                assert!(
+                    !status.success(),
+                    "exclusive data handle allowed a filesystem mount"
+                );
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = mount.kill();
+                let _ = mount.wait();
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "owned mount rejection timed out",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        data.read_exact(&mut [0; 512])?;
+        data.flush()?;
         data.release()?;
-        println!("NIBOS_MOUNTED_DATA_CONTROL=unmounted,rebound,read,released");
+        println!(
+            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,exclusive,contenders-rejected,mount-rejected,read,released"
+        );
         Ok(())
     }
 

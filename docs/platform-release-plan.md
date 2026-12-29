@@ -19,7 +19,7 @@ OTA and preserving an existing installation remain outside scope.
 | Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Portable build and common tests; native desktop qualification pending | Portable builds and common tests; native desktop qualification pending |
 | Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Read-only observations and conservative topology; production admission incomplete |
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed helper/controller and rejection/cancellation tests implemented | Managed-helper bootstrap implemented; production install dispatcher/controller incomplete |
-| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives and owned VHD tests | Descriptor binding, claim primitive and claimed-I/O composition; mounted-volume qualification ongoing |
+| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives and owned VHD tests | Descriptor/claim/mounted-volume components passed on both architectures; exclusive data transition under test |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Disabled; full native integration, backup and eject pending | Disabled; full native integration, backup and eject pending |
 | Distribution | AppImage and Flatpak prototypes only | Release packaging/signing pending | Development app bundle only; release signing/notarization pending |
 
@@ -33,6 +33,8 @@ it is not a test report.
 1. Finish the Mac mounted/busy-volume tests and retain failure causes. Keep claim
    ownership tied to the same device through data I/O and cleanup. Do not relax
    identity or occupancy checks to make a fixture pass.
+   The [exclusive data transition](macos-exclusive-data.md) adds competing-open and
+   remount rejection controls; it is not complete production admission.
 2. Complete Mac system/volume ancestry admission and the authenticated installed
    operation dispatcher/controller. Integrate the shared prepared-image transaction.
    The [running-system protection component](macos-system-protection.md) is a

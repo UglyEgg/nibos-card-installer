@@ -1,6 +1,10 @@
 # Disposable native virtual-media test
 
-Status: prepared, not executed. This is a native driver probe, not a product writer
+Status: component runs executed on Windows, Intel Mac and Apple Silicon. The
+`abf961f` candidate passed all three jobs in run `52638644117`, including fresh
+Mac facts, claim ownership, busy-filesystem rejection and independent Mac backing
+verification. Subsequent controls need their own exact-candidate results.
+This is a native driver probe, not a product writer
 or USB qualification. The normal CI workflow performs only an ABI/compile check;
 it does not attach, open or write a device. No physical card or local computer disk
 is used by the proposed live test.
@@ -38,6 +42,14 @@ number. Write/flush/read back 64 MiB, close the raw handle, detach the owned VHD
 close its owning virtual-disk handle. No filesystem is mounted or formatted.
 The preconfigured hosted account must already have the required privilege; failure
 is reported without installing dependencies, changing privileges or an elevation fallback.
+
+Additional controls create a separate new 64 MiB filesystem image/VHD to test busy
+volumes and retained ownership. The Mac fixture mounts its FAT filesystem only at
+its private temporary mount point, verifies a sentinel, requires busy non-forced
+unmount rejection, then tests the idle preparation/data transition and remounts
+after release. Windows separately tests exclusive access and busy-volume handling.
+No existing device is accepted for these controls. See the
+[exclusive Mac transition](macos-exclusive-data.md) for the new pressure boundary.
 The VHD backing file is not a flat raw image, so Windows reports only native-handle
 readback, not an independent backing-file digest claim.
 

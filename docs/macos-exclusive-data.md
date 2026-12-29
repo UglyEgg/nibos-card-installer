@@ -1,0 +1,32 @@
+# Mac exclusive data transition
+
+`ClaimedIo::open_prepared` opens the canonical raw whole-disk node once, after
+non-forced unmount and before review/confirmation. It consumes the retained claim,
+checks its capacity and registry identity, requests `O_EXLOCK | O_NONBLOCK`, and
+independently binds the resulting descriptor to that same selected IOMedia and
+capacity. Failed identity checks close the descriptor. There is no nonexclusive
+fallback, retry, or reopen after confirmation or data failure. Backup callers can
+request a read-only descriptor; this does not grant write permission.
+
+All preparation descriptors must be closed before this transition. Darwin may
+revoke preparation descriptors during an actual filesystem unmount; their lifetime
+must not be confused with that of the future data descriptor. A plain supplied
+descriptor passed to an older component constructor does not gain exclusivity.
+
+Apple's [IOMedia BSD open implementation](https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMediaBSDClient.cpp)
+maps `O_EXLOCK` to exclusive IOStorage access and aggregates block and raw opens.
+That source contract motivates the implementation; runtime negative controls must
+still establish its behavior on each supported system.
+
+The hosted mounted-media regression uses only a newly created 64 MiB FAT image.
+It requires successful preparation and exclusive data open, rejects independent
+read/write opens of both raw and block nodes, and requires a bounded filesystem
+mount attempt to fail while ownership is held. The outer fixture verifies actual
+unmounted state, successful remount after release, and the unchanged sentinel.
+The control performs no raw data writes. Candidate results remain pending until
+the native jobs complete. Partitioned child-volume remount pressure, physical
+readers and supported OS coverage remain additional gates.
+
+This primitive does not establish target eligibility, running-system protection,
+cross-disk volume ownership or authenticated operation dispatch. Native GUI
+installation remains disabled until those gates and full transaction tests pass.
