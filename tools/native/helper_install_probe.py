@@ -179,9 +179,35 @@ def windows_test():
         channel = json.loads(command(worker, '--ci-helper-control-proof').stdout)
         if channel.get('kernel_peer_bound') is not True or channel.get('physical_operations_available') is not False:
             raise RuntimeError('invalid process-bound control observation')
+        # The test-only launcher shares the production launch/IPC/cleanup core.
+        # The controller sends deliberately invalid input and a nonexistent card;
+        # no admissible image or physical disk identifier is supplied.
+        operation = command('cargo', 'test', '--locked', '--lib', '--no-default-features',
+            'platform::windows_install::tests::installed_controller_rejects_source_and_cancels_upload',
+            '--', '--ignored', '--exact', '--nocapture', allow_failure=True)
+        if operation.returncode:
+            detail = (operation.stdout + operation.stderr).decode(errors='replace')[-16384:]
+            raise RuntimeError('installed operation test failed:\n' + detail)
+        prefix = 'NIBOS_OPERATION_RESULT='
+        results = [json.loads(line[len(prefix):]) for line in operation.stdout.decode().splitlines()
+                   if line.startswith(prefix)]
+        if len(results) != 1:
+            raise RuntimeError('missing or ambiguous installed operation evidence')
+        evidence = results[0]
+        if (evidence.get('source_rejections') != 2 or evidence.get('upload_cancellation') is not True
+                or evidence.get('terminal_receipts_and_child_exits_verified') is not True
+                or evidence.get('private_snapshot_cleanup_verified') is not True
+                or evidence.get('concurrent_operation_rejected') is not True
+                or evidence.get('precancelled_startup_rejected') is not True
+                or evidence.get('successive_sessions') != 3
+                or evidence.get('physical_device_opened') is not False
+                or evidence.get('standard_user_consent_ui_qualified') is not False
+                or evidence.get('full_image_installation_qualified') is not False):
+            raise RuntimeError('invalid installed operation evidence')
         observation = {'process_bound_control_verified': True,
                        'retained_child_image_and_exit_verified': True,
-                       'standard_user_consent_ui_qualified': False}
+                       'standard_user_consent_ui_qualified': False,
+                       'installation_rejection_and_cancellation': evidence}
     except Exception as error:
         failures.append(error)
     finally:

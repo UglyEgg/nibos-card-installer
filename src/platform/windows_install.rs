@@ -111,17 +111,8 @@ pub fn install(
     large_target_acknowledged: bool,
     allow_unmount: bool,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(&str, u64, u64),
+    progress: impl FnMut(&str, u64, u64),
 ) -> Result<crate::native_transaction::Receipt> {
-    use crate::{
-        native_stream::{Command, Event, Intent, Source, Wire},
-        native_transaction::Outcome,
-    };
-    use std::{
-        io::Read,
-        sync::{atomic::Ordering, mpsc},
-        time::{Duration, Instant},
-    };
     super::ensure_unprivileged_gui()?;
     crate::cancel::Check::check(cancel.as_ref())?;
     if let Some(settings) = &settings {
@@ -135,19 +126,83 @@ pub fn install(
         card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
         "large card confirmation is required"
     );
-    let mut source = crate::platform::open_regular(&image.path)?;
-    let length = source.metadata()?.len();
-    ensure!(
-        length > 0 && length <= 32 * 1024 * 1024 * 1024,
-        "invalid source length"
+    let upload = Upload::open(image)?;
+    let intent = upload.intent(
+        image,
+        card,
+        settings,
+        large_target_acknowledged,
+        allow_unmount,
     );
-    let name = image
-        .path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .context("source filename is invalid")?
-        .to_owned();
-    let mut owner = super::windows_launcher::installation(cancel.as_ref())?;
+    let owner = super::windows_launcher::installation(cancel.as_ref())?;
+    transfer(image, intent, cancel, progress, upload, owner)
+}
+
+struct Upload {
+    file: std::fs::File,
+    length: u64,
+    name: String,
+}
+impl Upload {
+    fn open(image: &crate::image::CheckedImage) -> Result<Self> {
+        let file = crate::platform::open_regular(&image.path)?;
+        let length = file.metadata()?.len();
+        ensure!(
+            length > 0 && length <= 32 * 1024 * 1024 * 1024,
+            "invalid source length"
+        );
+        let name = image
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("source filename is invalid")?
+            .to_owned();
+        Ok(Self { file, length, name })
+    }
+    fn intent(
+        &self,
+        image: &crate::image::CheckedImage,
+        card: Choice,
+        settings: Option<crate::provision::Settings>,
+        large_target_acknowledged: bool,
+        allow_unmount: bool,
+    ) -> crate::native_stream::Intent<Choice> {
+        crate::native_stream::Intent {
+            source: crate::native_stream::Source {
+                name: self.name.clone(),
+                compressed_sha256: image.compressed_sha256.clone(),
+                compressed_bytes: self.length,
+            },
+            card,
+            settings,
+            large_target_acknowledged,
+            allow_unmount,
+        }
+    }
+}
+
+fn transfer(
+    image: &crate::image::CheckedImage,
+    intent: crate::native_stream::Intent<Choice>,
+    cancel: Arc<AtomicBool>,
+    mut progress: impl FnMut(&str, u64, u64),
+    upload: Upload,
+    mut owner: super::windows_launcher::Installation,
+) -> Result<crate::native_transaction::Receipt> {
+    use crate::{
+        native_stream::{Command, Event, Wire},
+        native_transaction::Outcome,
+    };
+    use std::{
+        io::Read,
+        sync::{atomic::Ordering, mpsc},
+        time::{Duration, Instant},
+    };
+    let Upload {
+        file: mut source,
+        length,
+        ..
+    } = upload;
     let channel = owner.channel()?;
     let stop = Arc::new(AtomicBool::new(false));
     let mut reader = Wire::new(channel.operation_reader(stop.clone())?);
@@ -188,20 +243,8 @@ pub fn install(
         worker: Some(worker),
     };
     let result = (|| -> Result<crate::native_transaction::Receipt> {
-        let capacity = card.capacity;
-        writer.send(Command::Begin {
-            intent: Intent {
-                source: Source {
-                    name,
-                    compressed_sha256: image.compressed_sha256.clone(),
-                    compressed_bytes: length,
-                },
-                card,
-                large_target_acknowledged,
-                allow_unmount,
-                settings,
-            },
-        })?;
+        let capacity = intent.card.capacity;
+        writer.send(Command::Begin { intent })?;
         let mut left = length;
         let mut buffer = vec![0; native_stream::SOURCE_CHUNK];
         let mut primary = None;
@@ -307,5 +350,163 @@ pub fn install(
             Err(primary.context(format!("helper completion also failed: {cleanup:#}")))
         }
         (Err(error), _) | (_, Err(error)) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::{CheckedImage, Edition, PartitionSpan},
+        native_transaction::Outcome,
+    };
+    use sha2::{Digest, Sha256};
+    use std::{collections::BTreeSet, path::Path, sync::atomic::Ordering};
+
+    fn entries(path: &Path) -> Result<BTreeSet<std::ffi::OsString>> {
+        std::fs::read_dir(path)?
+            .map(|entry| Ok(entry?.file_name()))
+            .collect()
+    }
+
+    /// Deliberately inadmissible source and nonexistent target. No real disk
+    /// identifier is accepted by this test, even on the owned runner.
+    #[test]
+    #[ignore = "requires separately approved temporary helper installation on a disposable Windows runner"]
+    fn installed_controller_rejects_source_and_cancels_upload() -> Result<()> {
+        ensure!(
+            std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+                && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
+            "the installed operation proof requires an owned hosted runner"
+        );
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("dslot-ci-invalid-rg-ds-plus.img.xz");
+        let bytes = vec![0x5a; 4 * native_stream::SOURCE_CHUNK];
+        std::fs::write(&path, &bytes)?;
+        // This represents a compromised/stale frontend review. The real elevated
+        // helper must independently reject it before it can admit any card.
+        let mut image = CheckedImage {
+            path,
+            compressed_sha256: format!("{:x}", Sha256::digest(&bytes)),
+            raw_sha256: "0".repeat(64),
+            raw_bytes: 1,
+            data_start: 1,
+            system_partitions: [PartitionSpan {
+                start_lba: 0,
+                end_lba: 0,
+            }; 5],
+            edition: Edition::DSlot,
+            version: "ci-invalid".into(),
+        };
+        let mut installed = super::super::windows_helper_trust::InstalledHelper::open()?;
+        let parent = installed
+            .checked_path()?
+            .parent()
+            .context("missing helper directory")?
+            .to_owned();
+        let before = entries(&parent)?;
+        let correct_hash = image.compressed_sha256.clone();
+        let early = super::super::windows_launcher::installation_for_test(&AtomicBool::new(true))
+            .err()
+            .context("pre-cancelled operation unexpectedly launched")?;
+        ensure!(
+            crate::cancel::is_cancelled(&early),
+            "pre-cancelled startup: {early:#}"
+        );
+        for case in ["wrong_digest", "invalid_xz", "cancel_upload"] {
+            image.compressed_sha256 = if case == "wrong_digest" {
+                "0".repeat(64)
+            } else {
+                correct_hash.clone()
+            };
+            let card = Choice {
+                number: u32::MAX,
+                interface_path: "nibos-ci-nonexistent-card".into(),
+                unique_id: None,
+                serial: None,
+                capacity: 32 * 1024 * 1024 * 1024,
+                media_counter: 0,
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            let upload = Upload::open(&image)?;
+            let intent = upload.intent(&image, card, None, false, false);
+            let owner = super::super::windows_launcher::installation_for_test(cancel.as_ref())?;
+            let contender = super::super::windows_launcher::installation_for_test(cancel.as_ref())
+                .err()
+                .context("a concurrent operation was admitted")?;
+            ensure!(
+                contender
+                    .to_string()
+                    .contains("another native installation"),
+                "wrong concurrent-operation rejection: {contender:#}"
+            );
+            let mut sent = 0;
+            let receipt = transfer(
+                &image,
+                intent,
+                cancel.clone(),
+                |phase, done, _| {
+                    if phase == "Sending verified image" {
+                        sent = done;
+                        if case == "cancel_upload" {
+                            cancel.store(true, Ordering::SeqCst);
+                        }
+                    }
+                },
+                upload,
+                owner,
+            )?;
+            let expected = if case == "cancel_upload" {
+                Outcome::Cancelled
+            } else {
+                Outcome::Failed
+            };
+            ensure!(
+                receipt.outcome == expected,
+                "{case}: unexpected receipt {receipt:?}"
+            );
+            ensure!(
+                receipt.cleanup_completed && !receipt.card_may_be_incomplete,
+                "{case}: incomplete cleanup {receipt:?}"
+            );
+            let error = receipt
+                .error
+                .as_deref()
+                .context("missing rejection cause")?;
+            let cause = match case {
+                "wrong_digest" => "SHA-256 does not match",
+                "invalid_xz" => "decompress image",
+                _ => "operation cancelled",
+            };
+            ensure!(
+                error.contains(cause),
+                "{case}: wrong rejection cause: {error}"
+            );
+            if case == "cancel_upload" {
+                ensure!(
+                    sent > 0 && sent < bytes.len() as u64,
+                    "cancellation did not interrupt an upload"
+                );
+            }
+            ensure!(
+                entries(&parent)? == before,
+                "{case}: private source snapshot remained after child exit"
+            );
+        }
+        installed.revalidate()?;
+        println!(
+            "NIBOS_OPERATION_RESULT={}",
+            serde_json::json!({
+                "source_rejections": 2, "upload_cancellation": true,
+                "terminal_receipts_and_child_exits_verified": true,
+                "private_snapshot_cleanup_verified": true,
+            "concurrent_operation_rejected": true,
+            "precancelled_startup_rejected": true,
+                "successive_sessions": 3, "physical_device_opened": false,
+                "standard_user_consent_ui_qualified": false,
+                "full_image_installation_qualified": false
+            })
+        );
+        Ok(())
     }
 }

@@ -382,8 +382,22 @@ impl Drop for Installation {
     }
 }
 pub fn installation(cancel: &(impl crate::cancel::Check + Sync)) -> Result<Installation> {
-    use std::sync::atomic::Ordering;
     super::ensure_unprivileged_gui()?;
+    installation_impl(cancel)
+}
+// Only the separately approved hosted lifecycle test may enter from its
+// administrator account. This entry is absent from shipped application builds.
+#[cfg(test)]
+pub fn installation_for_test(cancel: &(impl crate::cancel::Check + Sync)) -> Result<Installation> {
+    ensure!(
+        std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+            && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
+        "installed operation proof requires a separately authorized hosted job"
+    );
+    installation_impl(cancel)
+}
+fn installation_impl(cancel: &(impl crate::cancel::Check + Sync)) -> Result<Installation> {
+    use std::sync::atomic::Ordering;
     cancel.check()?;
     ensure!(
         INSTALLATION_ACTIVE

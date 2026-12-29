@@ -75,3 +75,14 @@ card claims, desktop integration, native packaging and full official-image
 installation/readback on disposable virtual media. Native consent dialogs,
 removable readers, card removal and booting an actual handheld require external
 testers; hosted CI cannot qualify those behaviors.
+
+The separately approved helper lifecycle workflow now includes an ignored Windows
+controller integration test. It runs the actual upload/controller and installed
+helper against two source rejection cases and cancellation partway through an
+upload. A deliberately nonexistent card is the only target intent. The test
+requires terminal receipts, retained-child exit, source snapshot cleanup,
+concurrent-operation rejection and successful admission of successive sessions.
+Its test-only launcher enters from the hosted administrator account; shipped code
+retains the unprivileged GUI requirement. This test does not qualify a complete
+image installation, physical media or the standard-user consent UI. Its first
+hosted result is pending.
