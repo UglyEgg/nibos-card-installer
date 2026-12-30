@@ -432,12 +432,13 @@ def mac_busy_probe(directory):
         fd = None
         fd = open_owned_observer()
         owned_control(fd, 'macos_claimed_io::tests::owned_mounted_preparation_binds_fresh_data',
-                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,exclusive,contenders-rejected,mount-rejected,read,released')
+                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released')
         observe_mount(False)
         mount_owned()
         if sentinel.read_bytes() != payload:
             raise RuntimeError('sentinel did not survive unmount and remount')
         result = {'busy_unmount_rejected': True, 'mounted_state_preserved_while_busy': True,
+                  'nonexclusive_control_allows_contenders': True,
                   'exclusive_data_open': True, 'raw_and_block_contenders_rejected': True,
                   'mount_rejected_while_data_open': True,
                   'unmounted_after_busy_file_closed': True, 'sentinel_verified_after_remount': True,

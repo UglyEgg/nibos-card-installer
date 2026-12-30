@@ -233,6 +233,24 @@ mod tests {
         claim.check_binding(size, identity)?;
         // The inherited preparation handles are revoked by the actual unmount.
         // A still-live competing preparation must make the exclusive open fail.
+        // Known-bad control: a retained claim plus an ordinary raw descriptor
+        // permits independent opens. The oracle must distinguish this deficient
+        // capability from the exclusive data transition below.
+        let ordinary = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(raw_path(&name)?)?;
+        for path in [format!("/dev/r{name}"), format!("/dev/{name}")] {
+            drop(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                    .open(path)?,
+            );
+        }
+        drop(ordinary);
         let mut data =
             ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim)?;
         data.read_exact(&mut [0; 512])?;
@@ -284,7 +302,7 @@ mod tests {
         data.flush()?;
         data.release()?;
         println!(
-            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,exclusive,contenders-rejected,mount-rejected,read,released"
+            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released"
         );
         Ok(())
     }

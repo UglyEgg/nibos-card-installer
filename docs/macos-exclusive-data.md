@@ -24,9 +24,18 @@ read/write opens of both raw and block nodes, and requires a bounded filesystem
 mount attempt to fail while ownership is held. The outer fixture verifies actual
 unmounted state, successful remount after release, and the unchanged sentinel.
 The control performs no raw data writes. Candidate results remain pending until
-the native jobs complete. Partitioned child-volume remount pressure, physical
+the native jobs complete. A known-bad control deliberately opens without
+exclusivity while retaining the claim, and must allow the competing opens that
+the exclusive transition rejects. Partitioned child-volume remount pressure, physical
 readers and supported OS coverage remain additional gates.
 
 This primitive does not establish target eligibility, running-system protection,
 cross-disk volume ownership or authenticated operation dispatch. Native GUI
 installation remains disabled until those gates and full transaction tests pass.
+
+At `eedd1d1`, the exclusive transition and its rejection/release controls passed
+on Intel Mac in [run 52641563491](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52641563491),
+job 162904401479. That candidate predates the explicit nonexclusive control.
+Apple Silicon was still queued when this result was recorded. This is hosted
+whole-filesystem evidence, not partitioned media, a physical reader or complete
+installation qualification.
