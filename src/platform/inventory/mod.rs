@@ -243,6 +243,32 @@ pub fn from_observations(devices: Vec<Observation>) -> Result<Report> {
 }
 
 impl Report {
+    /// Read-only presentation for the desktop. An observation is never a `Target`:
+    /// admission and an insertion-bound lease belong to the native helper.
+    pub fn desktop_inventory(&self) -> Vec<crate::target::InventoryEntry> {
+        self.entries.iter().filter_map(|entry| {
+            let (device_path, size, model, serial) = match &entry.observation {
+                Observation::Macos { bsd_name, registry_entry_id, size, removable: Some(true), .. } => (
+                    std::path::PathBuf::from("/dev").join(bsd_name), *size,
+                    "Removable media (macOS)".to_owned(), format!("IOMedia {registry_entry_id}"),
+                ),
+                Observation::Windows { number, size, bus_type: Some(7 | 12 | 13), serial,
+                    is_boot, is_system, boot_from_disk, .. }
+                    if [is_boot, is_system, boot_from_disk].into_iter().all(|flag| *flag == Some(false)) => (
+                        std::path::PathBuf::from(format!(r"\\.\PhysicalDrive{number}")), *size,
+                        "External media (Windows)".to_owned(),
+                        serial.clone().unwrap_or_else(|| "Serial unavailable".into()),
+                    ),
+                // Internal/unknown transport and system ancestry are not desktop choices.
+                // Full helper-side topology checks are still required before admission.
+                _ => return None,
+            };
+            Some(crate::target::InventoryEntry {
+                device_path, size, model, serial, target: None,
+                unavailable_reason: "Native card actions are not enabled yet; this is a read-only observation, not an approved write destination.".into(),
+            })
+        }).collect()
+    }
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
@@ -287,7 +313,8 @@ pub fn inspect_file(path: &Path) -> Result<Report> {
     parse(&bytes)
 }
 
-/// Explicit developer diagnostic; never called by GUI discovery or a privileged helper.
+/// Read-only metadata collection for desktop discovery and explicit diagnostics.
+/// Never called by a privileged helper; never opens a raw device.
 pub fn collect(cancel: &crate::cancel::Token) -> Result<Report> {
     cancel.check()?;
     #[cfg(target_os = "macos")]
@@ -317,6 +344,48 @@ mod tests {
     }
     fn report(value: &Value) -> Report {
         parse(&serde_json::to_vec(value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn desktop_external_observations_are_visible_but_never_selectable_targets() {
+        for input in [windows(), macos()] {
+            let entries = report(&input).desktop_inventory();
+            assert_eq!(entries.len(), 1);
+            let entry = &entries[0];
+            assert!(entry.target.is_none());
+            assert_eq!(entry.size, 63_864_569_856);
+            assert!(entry.display().contains("Unavailable"));
+            assert!(entry.unavailable_reason.contains("read-only"));
+        }
+        assert_eq!(
+            report(&windows()).desktop_inventory()[0].device_path,
+            std::path::PathBuf::from(r"\\.\PhysicalDrive42")
+        );
+        assert_eq!(
+            report(&macos()).desktop_inventory()[0].device_path,
+            std::path::PathBuf::from("/dev/disk42")
+        );
+    }
+
+    #[test]
+    fn desktop_hides_system_internal_and_unclassified_media() {
+        for field in ["is_boot", "is_system", "boot_from_disk"] {
+            for value in [json!(true), json!(null)] {
+                let mut input = windows();
+                input["devices"][0][field] = value;
+                assert!(report(&input).desktop_inventory().is_empty());
+            }
+        }
+        for value in [json!(3), json!(11), json!(null)] {
+            let mut input = windows();
+            input["devices"][0]["bus_type"] = value;
+            assert!(report(&input).desktop_inventory().is_empty());
+        }
+        for value in [json!(false), json!(null)] {
+            let mut input = macos();
+            input["devices"][0]["removable"] = value;
+            assert!(report(&input).desktop_inventory().is_empty());
+        }
     }
 
     #[test]

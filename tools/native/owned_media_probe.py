@@ -223,9 +223,22 @@ def _control_with_transferred_stdin(command, fd, timeout=180):
     process = None
     try:
         read_gate, write_gate = os.pipe()
-        process = subprocess.Popen(command, stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   pass_fds=(read_gate,),
-                                   env=os.environ | {'NIBOS_TEST_PREPARATION_GATE': str(read_gate)})
+        if os.name == 'nt':
+            import msvcrt
+            gate_handle = msvcrt.get_osfhandle(read_gate)
+            startup = subprocess.STARTUPINFO()
+            startup.lpAttributeList = {'handle_list': [gate_handle]}
+            os.set_handle_inheritable(gate_handle, True)
+            try:
+                process = subprocess.Popen(command, stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    close_fds=True, startupinfo=startup,
+                    env=os.environ | {'NIBOS_TEST_PREPARATION_GATE': str(gate_handle)})
+            finally:
+                os.set_handle_inheritable(gate_handle, False)
+        else:
+            process = subprocess.Popen(command, stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       pass_fds=(read_gate,),
+                                       env=os.environ | {'NIBOS_TEST_PREPARATION_GATE': str(read_gate)})
         os.close(fd)
         fd = None
         os.close(read_gate)

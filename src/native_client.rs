@@ -661,4 +661,166 @@ mod tests {
             assert!(finished.load(Ordering::SeqCst));
         }
     }
+    #[cfg(unix)]
+    #[test]
+    fn anonymous_stream_composes_actual_controller_dispatcher_and_regular_file_cleanup() {
+        use crate::{native_stream, native_transaction::CardLease, native_unix::AnonymousStream};
+        use std::{
+            fs::File,
+            io::{self, Read, Seek, SeekFrom, Write},
+            os::unix::net::UnixStream,
+        };
+        struct FileLease {
+            file: File,
+            capacity: u64,
+            released: Arc<AtomicBool>,
+        }
+        impl Read for FileLease {
+            fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+                self.file.read(bytes)
+            }
+        }
+        impl Write for FileLease {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.file.write(bytes)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.file.flush()
+            }
+        }
+        impl Seek for FileLease {
+            fn seek(&mut self, offset: SeekFrom) -> io::Result<u64> {
+                self.file.seek(offset)
+            }
+        }
+        impl CardLease for FileLease {
+            fn capacity(&self) -> u64 {
+                self.capacity
+            }
+            fn revalidate(&mut self) -> Result<()> {
+                ensure!(
+                    self.file.metadata()?.is_file() && self.file.metadata()?.len() == self.capacity,
+                    "regular fixture changed"
+                );
+                Ok(())
+            }
+            fn synchronize(&mut self) -> Result<()> {
+                Ok(self.file.sync_all()?)
+            }
+            fn release(self) -> Result<()> {
+                self.file.sync_all()?;
+                drop(self.file);
+                self.released.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        struct SocketOwner {
+            channel: Option<AnonymousStream>,
+            worker: Option<thread::JoinHandle<Result<()>>>,
+        }
+        impl OperationOwner for SocketOwner {
+            type Connection = AnonymousStream;
+            fn channel(&mut self) -> Result<AnonymousStream> {
+                self.channel.take().context("already transferred")
+            }
+            fn finish(mut self) -> Result<()> {
+                self.worker.take().unwrap().join().unwrap()
+            }
+        }
+        impl Drop for SocketOwner {
+            fn drop(&mut self) {
+                drop(self.channel.take());
+                if let Some(worker) = self.worker.take() {
+                    let _ = worker.join();
+                }
+            }
+        }
+        for cancel_upload in [false, true] {
+            let (directory, image, source_bytes, _) = fixture();
+            let capacity = 3 * 1024 * 1024;
+            let target = directory.path().join("regular-target");
+            let mut file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .unwrap();
+            file.write_all(&vec![0x33; capacity as usize]).unwrap();
+            assert!(file.metadata().unwrap().is_file());
+            let released = Arc::new(AtomicBool::new(false));
+            let observed = released.clone();
+            let admitted = Arc::new(AtomicBool::new(false));
+            let admitted_observation = admitted.clone();
+            let (client, server) = UnixStream::pair().unwrap();
+            let worker = thread::spawn(move || {
+                native_stream::serve_using(
+                    AnonymousStream::from_anonymous_stream(server)?,
+                    move |selection: &u64, minimum, _, _, _| {
+                        ensure!(
+                            *selection == capacity && minimum <= capacity,
+                            "unexpected regular-file selection"
+                        );
+                        admitted.store(true, Ordering::SeqCst);
+                        Ok(FileLease {
+                            file,
+                            capacity,
+                            released,
+                        })
+                    },
+                    move |source, mut input, cancel, _| {
+                        // Private composition fixture, never a native/board admission bypass.
+                        ensure!(
+                            source.compressed_bytes == source_bytes.len() as u64,
+                            "unexpected fixture length"
+                        );
+                        let mut bytes = vec![0; source_bytes.len()];
+                        input.read_exact(&mut bytes)?;
+                        crate::cancel::Check::check(cancel)?;
+                        ensure!(
+                            bytes == source_bytes && bytes.len() as u64 == source.compressed_bytes,
+                            "upload changed"
+                        );
+                        Ok(crate::native_install::tests::source().1)
+                    },
+                )
+            });
+            let owner = SocketOwner {
+                channel: Some(AnonymousStream::from_anonymous_stream(client).unwrap()),
+                worker: Some(worker),
+            };
+            let upload = Upload::open(&image).unwrap();
+            let intent = upload.intent(&image, Card(capacity), None, false, true);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let requested = cancel.clone();
+            let receipt = transfer(
+                &image,
+                intent,
+                cancel,
+                move |phase, _, _| {
+                    if cancel_upload && phase == "Sending verified image" {
+                        requested.store(true, Ordering::SeqCst);
+                    }
+                },
+                upload,
+                owner,
+            )
+            .unwrap();
+            assert!(receipt.cleanup_completed);
+            let bytes = std::fs::read(&target).unwrap();
+            if cancel_upload {
+                assert_eq!(receipt.outcome, Outcome::Cancelled);
+                assert!(!receipt.card_may_be_incomplete);
+                assert!(bytes.iter().all(|byte| *byte == 0x33));
+                assert!(!admitted_observation.load(Ordering::SeqCst));
+                assert!(!observed.load(Ordering::SeqCst));
+            } else {
+                assert_eq!(receipt.outcome, Outcome::Complete, "{receipt:?}");
+                assert!(admitted_observation.load(Ordering::SeqCst));
+                assert!(observed.load(Ordering::SeqCst));
+                assert_eq!(&bytes[..4096], &[0x5a; 4096]);
+                assert!(bytes[4096..8192].iter().all(|byte| *byte == 0x33));
+                assert!(bytes[8192..].iter().any(|byte| *byte != 0x33));
+            }
+        }
+    }
 }

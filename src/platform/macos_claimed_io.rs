@@ -129,6 +129,25 @@ impl ClaimedIo {
     pub fn synchronize_incomplete(&mut self) -> io::Result<()> {
         self.guarded(|io| io.synchronize_incomplete())
     }
+    /// Eject through the held data capability, close it, then release the
+    /// arbitration claim. Never check media geometry after successful removal.
+    /// Both operation and teardown errors remain visible to the owner.
+    pub fn eject(mut self) -> io::Result<()> {
+        let operation = self.revalidate().and_then(|()| {
+            self.io
+                .take()
+                .ok_or_else(|| io::Error::other("data handle released"))?
+                .eject()
+        });
+        let cleanup = self.release();
+        match (operation, cleanup) {
+            (Ok(()), result) => result,
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                "eject failed: {error}; claim cleanup also failed: {cleanup}"
+            ))),
+        }
+    }
     /// Call flush/synchronize_incomplete first. Close the data descriptor before
     /// joining arbitration teardown; no detached claim reference can escape.
     pub fn release(mut self) -> io::Result<()> {
@@ -337,8 +356,7 @@ mod tests {
                     .write(writable)
                     .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                     .open(path)
-                    .err()
-                    .expect("exclusive data handle allowed a contender");
+                    .expect_err("exclusive data handle allowed a contender");
                 assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{error}");
             }
         }
@@ -352,8 +370,7 @@ mod tests {
                         .write(writable)
                         .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                         .open(path)
-                        .err()
-                        .expect("exclusive whole writer allowed child access");
+                        .expect_err("exclusive whole writer allowed child access");
                     if error.raw_os_error() == Some(libc::ENOENT) {
                         assert_eq!(
                             std::fs::symlink_metadata(path).unwrap_err().kind(),
@@ -475,9 +492,7 @@ mod tests {
             backup.write(&[0xa5; 512]).is_err(),
             "read-only capability accepted a write"
         );
-        let busy = observe()
-            .err()
-            .expect("failed read-only write released exclusivity");
+        let busy = observe().expect_err("failed read-only write released exclusivity");
         assert_eq!(busy.raw_os_error(), Some(libc::EBUSY), "{busy}");
         backup.release()?;
         // Independent observer after explicit release, still bound to the exact

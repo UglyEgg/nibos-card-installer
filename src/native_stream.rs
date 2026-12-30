@@ -21,8 +21,9 @@ use std::{
 
 pub const PROTOCOL: u32 = 2;
 pub const SOURCE_CHUNK: usize = 16 * 1024;
-/// Implementations authenticate both peers through native OS process objects,
-/// bound frame sizes and session life, and interrupt reads when `stop` is set.
+/// The implementation or its retained native operation owner authenticates both
+/// peers. Transports bound frame sizes/session life and interrupt stopped reads.
+/// An anonymous socket alone supplies no identity or device authority.
 pub trait Channel: Send + Sized + 'static {
     fn send<T: Serialize>(&mut self, message: &T) -> Result<()>;
     fn receive<T: DeserializeOwned>(&mut self) -> Result<T>;
@@ -45,6 +46,20 @@ pub struct Intent<C> {
     pub allow_unmount: bool,
     pub settings: Option<provision::Settings>,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Opening<C> {
+    Begin {
+        intent: Intent<C>,
+    },
+    Backup {
+        intent: crate::native_backup_stream::Intent<C>,
+    },
+    Eject {
+        intent: crate::native_eject_stream::Intent<C>,
+    },
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command<C> {
@@ -89,6 +104,16 @@ pub struct Wire<T> {
 impl<T: Channel> Wire<T> {
     pub(crate) fn await_controller_close(&self) -> Result<()> {
         self.channel.await_controller_close()
+    }
+    pub(crate) fn split(self, stop: Arc<AtomicBool>) -> Result<(Self, Self)> {
+        let reader = self.channel.reader(stop)?;
+        Ok((
+            Self {
+                channel: reader,
+                sequence: self.sequence,
+            },
+            Self::new(self.channel),
+        ))
     }
     pub fn new(channel: T) -> Self {
         Self {
@@ -170,15 +195,19 @@ impl Read for Input {
 }
 fn enqueue(send: &mpsc::SyncSender<Upload>, mut data: Upload, state: &State) -> Result<()> {
     loop {
-        state.check()?;
         ensure!(!state.stop.load(Ordering::SeqCst), "native session stopped");
+        // A rejected/cancelled source may still have bounded upload frames in
+        // flight. Drain them without feeding a stopped validator or losing Ack.
+        if state.token.is_requested() {
+            return Ok(());
+        }
         match send.try_send(data) {
             Ok(()) => return Ok(()),
             Err(mpsc::TrySendError::Full(value)) => {
                 data = value;
                 thread::sleep(Duration::from_millis(5));
             }
-            Err(mpsc::TrySendError::Disconnected(_)) => bail!("source receiver stopped"),
+            Err(mpsc::TrySendError::Disconnected(_)) => return Ok(()),
         }
     }
 }
@@ -214,7 +243,7 @@ fn pump<C: DeserializeOwned, T: Channel>(
             }
             Command::Chunk { bytes } => {
                 ensure!(
-                    state.phase.load(Ordering::SeqCst) == 0
+                    upload.is_some()
                         && !bytes.is_empty()
                         && bytes.len() <= SOURCE_CHUNK
                         && bytes.len() as u64 <= remaining,
@@ -229,17 +258,25 @@ fn pump<C: DeserializeOwned, T: Channel>(
             }
             Command::End {} => {
                 ensure!(
-                    remaining == 0
-                        && state
-                            .phase
-                            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
-                            .is_ok(),
+                    remaining == 0 && upload.is_some(),
                     "source ended at an unexpected boundary"
                 );
+                // Upload framing belongs to this pump. A source validation error
+                // can publish its terminal receipt before an already-sent End
+                // is scheduled; that End must not restart/advance the operation.
+                match state
+                    .phase
+                    .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+                {
+                    Ok(_) => {
+                        uploaded
+                            .try_send(())
+                            .context("source completion was not expected")?;
+                    }
+                    Err(4) => (),
+                    Err(_) => bail!("source ended at an unexpected boundary"),
+                }
                 drop(upload.take());
-                uploaded
-                    .try_send(())
-                    .context("source completion was not expected")?;
             }
             Command::Confirm { confirmation } => {
                 ensure!(
@@ -310,6 +347,106 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
     let Command::Begin { intent } = input.receive::<Command<C>>()? else {
         bail!("native install must begin with an intent")
     };
+    serve_intent_using(input, intent, factory, prepare)
+}
+
+/// Shared operation composition for unprivileged/disposable-file tests. Installed
+/// helpers use serve_operations_using to provide their protected source snapshot.
+pub fn serve_operations<
+    C: DeserializeOwned + Send + 'static,
+    D: CardLease,
+    B: crate::native_backup::ReadLease,
+    T: Channel,
+>(
+    channel: T,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    backup_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<B>,
+) -> Result<()> {
+    serve_operations_using(
+        channel,
+        factory,
+        backup_factory,
+        |source, input, cancel, progress| {
+            PreparedInstall::receive(
+                &source.name,
+                &source.compressed_sha256,
+                source.compressed_bytes,
+                input,
+                cancel,
+                progress,
+            )
+        },
+    )
+}
+/// Installed services select an operation once, before creating any media lease.
+/// Legacy install-only fixtures continue through serve_using without a new header.
+pub(crate) fn serve_operations_using<
+    C: DeserializeOwned + Send + 'static,
+    D: CardLease,
+    B: crate::native_backup::ReadLease,
+    T: Channel,
+>(
+    channel: T,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    backup_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<B>,
+    prepare: impl FnOnce(
+        &Source,
+        Input,
+        &AtomicBool,
+        &mut dyn FnMut(image::InspectionProgress),
+    ) -> Result<PreparedInstall>,
+) -> Result<()> {
+    serve_all_operations_using(
+        channel,
+        factory,
+        backup_factory,
+        |_, _, _, _| -> Result<std::convert::Infallible> {
+            anyhow::bail!("eject is not supported by this operation service")
+        },
+        prepare,
+    )
+}
+
+pub(crate) fn serve_all_operations_using<
+    C: DeserializeOwned + Send + 'static,
+    D: CardLease,
+    B: crate::native_backup::ReadLease,
+    E: crate::native_eject::EjectLease,
+    T: Channel,
+>(
+    channel: T,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    backup_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<B>,
+    eject_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<E>,
+    prepare: impl FnOnce(
+        &Source,
+        Input,
+        &AtomicBool,
+        &mut dyn FnMut(image::InspectionProgress),
+    ) -> Result<PreparedInstall>,
+) -> Result<()> {
+    let mut input = Wire::new(channel);
+    match input.receive::<Opening<C>>()? {
+        Opening::Begin { intent } => serve_intent_using(input, intent, factory, prepare),
+        Opening::Backup { intent } => {
+            crate::native_backup_stream::serve(input, intent, backup_factory)
+        }
+        Opening::Eject { intent } => {
+            crate::native_eject_stream::serve(input, intent, eject_factory)
+        }
+    }
+}
+fn serve_intent_using<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
+    input: Wire<T>,
+    intent: Intent<C>,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    prepare: impl FnOnce(
+        &Source,
+        Input,
+        &AtomicBool,
+        &mut dyn FnMut(image::InspectionProgress),
+    ) -> Result<PreparedInstall>,
+) -> Result<()> {
     let state = Arc::new(State {
         cancel: AtomicBool::new(false),
         protocol_failed: AtomicBool::new(false),
@@ -317,12 +454,7 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
         stop: Arc::new(AtomicBool::new(false)),
         phase: AtomicU8::new(0),
     });
-    let reader = input.channel.reader(state.stop.clone())?;
-    let reader = Wire {
-        channel: reader,
-        sequence: input.sequence,
-    };
-    let mut output = Wire::new(input.channel);
+    let (reader, mut output) = input.split(state.stop.clone())?;
     let (upload_send, upload_receive) = mpsc::sync_channel(2);
     let (uploaded_send, uploaded_receive) = mpsc::sync_channel(1);
     let (confirm_send, confirm_receive) = mpsc::sync_channel(1);
@@ -479,6 +611,22 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
         }
     }
     output.await_controller_close()
+}
+
+#[cfg(all(unix, any(target_os = "macos", test)))]
+impl Channel for crate::native_unix::AnonymousStream {
+    fn send<T: Serialize>(&mut self, message: &T) -> Result<()> {
+        Self::send(self, message)
+    }
+    fn receive<T: DeserializeOwned>(&mut self) -> Result<T> {
+        Self::receive(self)
+    }
+    fn reader(&self, stop: Arc<AtomicBool>) -> Result<Self> {
+        Self::reader(self, stop)
+    }
+    fn await_controller_close(&self) -> Result<()> {
+        Self::await_controller_close(self)
+    }
 }
 
 #[cfg(test)]
@@ -648,6 +796,106 @@ pub(crate) mod tests {
                 Event::Progress { .. } | Event::Checking { .. } => (),
                 Event::Ready { .. } => panic!("unexpected second review"),
             }
+        }
+    }
+    #[test]
+    fn rejected_source_accepts_its_in_flight_end_before_receipt_ack() {
+        for early_rejection in [false, true] {
+            let (client, server) = Memory::pair();
+            let worker = thread::spawn(move || {
+                serve::<u32, Device, _>(server, |_, _, _, _, _| -> Result<Device> {
+                    panic!("invalid source reached media admission")
+                })
+            });
+            let (mut response, mut command) = Wire::new(client)
+                .split(Arc::new(AtomicBool::new(false)))
+                .unwrap();
+            command
+                .send(Command::Begin {
+                    intent: Intent {
+                        source: Source {
+                            name: if early_rejection {
+                                "invalid.img.xz"
+                            } else {
+                                "dslot-test-rg-ds-plus.img.xz"
+                            }
+                            .into(),
+                            compressed_sha256: "00".repeat(32),
+                            compressed_bytes: 1,
+                        },
+                        card: 1_u32,
+                        large_target_acknowledged: false,
+                        allow_unmount: true,
+                        settings: None,
+                    },
+                })
+                .unwrap();
+            if !early_rejection {
+                command
+                    .send(Command::<u32>::Chunk { bytes: vec![0] })
+                    .unwrap();
+            }
+            // Force rejection BEFORE the remaining valid upload tail arrives;
+            // do not depend on the scheduler to reproduce the Windows ordering.
+            let receipt = receive_result(&mut response);
+            assert_eq!(receipt.outcome, Outcome::Failed);
+            assert!(receipt.cleanup_completed && !receipt.card_may_be_incomplete);
+            if early_rejection {
+                command
+                    .send(Command::<u32>::Chunk { bytes: vec![0] })
+                    .unwrap();
+            }
+            command.send(Command::<u32>::End {}).unwrap();
+            command.send(Command::<u32>::Acknowledge {}).unwrap();
+            drop(command);
+            drop(response);
+            worker.join().unwrap().unwrap();
+        }
+    }
+    #[test]
+    fn terminal_upload_drain_still_rejects_overrun_early_end_and_duplicate_end() {
+        for fault in ["overrun", "early_end", "duplicate_end"] {
+            let (client, server) = Memory::pair();
+            let worker = thread::spawn(move || {
+                serve::<u32, Device, _>(server, |_, _, _, _, _| -> Result<Device> {
+                    panic!("rejected source reached media admission")
+                })
+            });
+            let (mut response, mut command) = Wire::new(client)
+                .split(Arc::new(AtomicBool::new(false)))
+                .unwrap();
+            command
+                .send(Command::Begin {
+                    intent: Intent {
+                        source: Source {
+                            name: "invalid.img.xz".into(),
+                            compressed_sha256: "00".repeat(32),
+                            compressed_bytes: 1,
+                        },
+                        card: 1_u32,
+                        large_target_acknowledged: false,
+                        allow_unmount: true,
+                        settings: None,
+                    },
+                })
+                .unwrap();
+            assert_eq!(receive_result(&mut response).outcome, Outcome::Failed);
+            match fault {
+                "overrun" => command
+                    .send(Command::<u32>::Chunk { bytes: vec![0; 2] })
+                    .unwrap(),
+                "early_end" => command.send(Command::<u32>::End {}).unwrap(),
+                _ => {
+                    command
+                        .send(Command::<u32>::Chunk { bytes: vec![0] })
+                        .unwrap();
+                    command.send(Command::<u32>::End {}).unwrap();
+                    command.send(Command::<u32>::End {}).unwrap();
+                }
+            }
+            drop(command);
+            drop(response);
+            assert!(worker.join().unwrap().is_err(), "{fault}");
         }
     }
     #[test]

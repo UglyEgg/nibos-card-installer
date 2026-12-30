@@ -34,10 +34,17 @@ pub fn serve(nonce: &str, controller_pid: u32, controller_created: u64) -> Resul
         "native installation requires the elevated helper"
     );
     let channel = Endpoint::connect_operation(nonce, controller_pid, controller_created)?;
-    native_stream::serve_using(
+    native_stream::serve_all_operations_using(
         channel,
         |choice: &Choice, minimum, large_ack, unmount, cancel| {
             Lease::prepare(choice, minimum, large_ack, unmount, cancel)
+        },
+        |choice, large_ack, unmount, cancel| {
+            crate::native_backup::NativeSource::prepare(choice, large_ack, unmount, cancel)
+        },
+        |choice, large_ack, unmount, cancel| {
+            cancel.check()?;
+            Lease::prepare_read_only(choice, choice.capacity, large_ack, unmount, cancel)
         },
         |source, input, cancel, progress| {
             PreparedInstall::receive_using(source, input, cancel, progress, || {
@@ -119,11 +126,16 @@ pub fn install(
 ) -> Result<crate::native_transaction::Receipt> {
     super::ensure_unprivileged_gui()?;
     crate::cancel::Check::check(cancel.as_ref())?;
+    crate::media_policy::validate_card_capacity(card.capacity)?;
     if let Some(settings) = &settings {
         settings.render()?;
     }
     ensure!(
-        card.capacity >= image.data_start + 1024 * 1024,
+        card.capacity
+            >= image
+                .data_start
+                .checked_add(1024 * 1024)
+                .context("reviewed image capacity overflow")?,
         "card is too small"
     );
     ensure!(
@@ -151,6 +163,62 @@ fn transfer(
     owner: super::windows_launcher::Installation,
 ) -> Result<crate::native_transaction::Receipt> {
     crate::native_client::transfer(image, intent, cancel, progress, upload, owner)
+}
+
+/// Desktop-worker backup entry. No archive path crosses the helper boundary;
+/// the caller still owns cooperative publication after this stage returns.
+pub fn stage_backup(
+    card: Choice,
+    output: &std::path::Path,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+    progress: impl FnMut(crate::backup::Progress),
+) -> Result<crate::backup::StagedBackup> {
+    super::ensure_unprivileged_gui()?;
+    cancel.check()?;
+    crate::media_policy::validate_card_capacity(card.capacity)?;
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    crate::backup::check_destination(output, card.capacity)?;
+    let intent = crate::native_backup_stream::Intent {
+        expected_bytes: card.capacity,
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::windows_launcher::installation(cancel)?;
+    crate::native_backup_client::stage(intent, output, cancel, progress, owner)
+}
+
+/// Staged fresh eject operation. It does not reuse a completed writer owner or
+/// promote a disk number to authority; the helper independently admits the card.
+pub fn eject(
+    card: Choice,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+) -> Result<()> {
+    cancel.check()?;
+    super::ensure_unprivileged_gui()?;
+    crate::media_policy::validate_card_capacity(card.capacity)?;
+    ensure!(
+        allow_unmount,
+        "explicit non-forced unmount consent is required"
+    );
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    let intent = crate::native_eject_stream::Intent {
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::windows_launcher::installation(cancel)?;
+    crate::native_eject_client::eject(intent, cancel, owner)
 }
 
 #[cfg(test)]

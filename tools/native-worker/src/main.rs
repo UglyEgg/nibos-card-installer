@@ -18,8 +18,14 @@ pub mod macos_lease;
 #[cfg(target_os = "macos")]
 #[path = "../../../src/platform/macos_media.rs"]
 pub mod macos_media;
+#[cfg(target_os = "macos")]
+#[path = "../../../src/platform/macos_namespace.rs"]
+pub mod macos_namespace;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
+#[cfg(unix)]
+#[path = "../../../src/native_unix.rs"]
+pub mod native_unix;
 #[cfg(windows)]
 pub mod platform;
 #[cfg(unix)]
@@ -101,6 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.len() != 1
         || (args[0] != "--owned-stdin-capability"
+            && !(cfg!(any(target_os = "macos", windows)) && args[0] == "--owned-eject-capability")
             && !(cfg!(target_os = "macos")
                 && (args[0] == "--owned-mount-state"
                     || args[0] == "--owned-partition-mount-state")))
@@ -112,6 +119,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "CI-only worker requires an owned stdin capability on a disposable hosted runner",
         )
         .into());
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    if args[0] == "--owned-eject-capability" {
+        println!("{}", owned_eject::run()?);
+        return Ok(());
     }
     #[cfg(unix)]
     let file = {
@@ -176,6 +188,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{observation}");
     Ok(())
 }
+#[cfg(any(target_os = "macos", windows))]
+mod owned_eject;
 #[cfg(target_os = "macos")]
 fn owned_mount_state(file: &File, partitioned: bool) -> io::Result<serde_json::Value> {
     let (name, registry_id) =

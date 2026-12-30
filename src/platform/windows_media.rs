@@ -88,6 +88,7 @@ pub fn inventory(cancel: &crate::cancel::Token) -> Result<Vec<InventoryEntry>> {
         .map(|disk| {
             cancel.check()?;
             let observed = (|| -> Result<Choice> {
+                crate::media_policy::validate_card_capacity(disk.size)?;
                 ensure!(
                     matches!(disk.bus_type, Some(7 | 12 | 13)),
                     "only USB/SD/MMC cards are supported"
@@ -505,6 +506,14 @@ impl SectorDevice for ClaimedDevice {
         self.native.synchronize()
     }
 }
+impl super::sector_io::EjectDevice for ClaimedDevice {
+    fn eject(self) -> io::Result<()> {
+        // Keep the identity descriptor alive through the control request and
+        // check the insertion counter immediately before touching the medium.
+        self.check()?;
+        super::sector_io::EjectDevice::eject(self.native)
+    }
+}
 /// Owns the exact opened device and child-volume locks. Cannot be reconstructed
 /// from a client JSON review, cloned or reopened through a path during writing.
 pub struct Lease {
@@ -523,6 +532,42 @@ impl Lease {
         allow_dismount: bool,
         cancel: &crate::cancel::Token,
     ) -> Result<Self> {
+        Self::prepare_access(
+            choice,
+            minimum_capacity,
+            large_ack,
+            allow_dismount,
+            cancel,
+            true,
+        )
+    }
+    /// The raw disk capability requests read access only. Volume locks still
+    /// require their existing native control handles; eligibility is unchanged.
+    pub fn prepare_read_only(
+        choice: &Choice,
+        minimum_capacity: u64,
+        large_ack: bool,
+        allow_dismount: bool,
+        cancel: &crate::cancel::Token,
+    ) -> Result<Self> {
+        Self::prepare_access(
+            choice,
+            minimum_capacity,
+            large_ack,
+            allow_dismount,
+            cancel,
+            false,
+        )
+    }
+    fn prepare_access(
+        choice: &Choice,
+        minimum_capacity: u64,
+        large_ack: bool,
+        allow_dismount: bool,
+        cancel: &crate::cancel::Token,
+        writable: bool,
+    ) -> Result<Self> {
+        crate::media_policy::validate_card_capacity(choice.capacity)?;
         ensure!(
             super::windows_helper_entry::is_elevated()?,
             "native card preparation requires the helper"
@@ -569,7 +614,7 @@ impl Lease {
         cancel.check()?;
         let file = OpenOptions::new()
             .read(true)
-            .write(true)
+            .write(writable)
             .share_mode(0)
             .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH)
             .open(&selected.path)
@@ -583,7 +628,9 @@ impl Lease {
             Some(removable_bus(&file)? as u16) == selected.bus_type,
             "opened media transport changed"
         );
-        control(&file, IOCTL_DISK_IS_WRITABLE, &[], &mut []).context("card is not writable")?;
+        if writable {
+            control(&file, IOCTL_DISK_IS_WRITABLE, &[], &mut []).context("card is not writable")?;
+        }
         let media_counter = counter(&file)?;
         ensure!(
             media_counter == choice.media_counter,
@@ -666,6 +713,25 @@ impl Lease {
             return Err(error).context("card volume cleanup failed");
         }
         Ok(())
+    }
+    /// Eject only through the retained whole-disk capability. Volume-lock
+    /// cleanup still runs after driver refusal and cannot turn into success.
+    pub fn eject(mut self) -> Result<()> {
+        let operation = self.revalidate().and_then(|()| {
+            self.io
+                .take()
+                .context("card lease released")?
+                .eject()
+                .map_err(Into::into)
+        });
+        let cleanup = self.release();
+        match (operation, cleanup) {
+            (Ok(()), result) => result,
+            (Err(primary), Ok(())) => Err(primary),
+            (Err(primary), Err(cleanup)) => {
+                Err(primary.context(format!("eject volume cleanup also failed: {cleanup}")))
+            }
+        }
     }
 }
 impl Read for Lease {

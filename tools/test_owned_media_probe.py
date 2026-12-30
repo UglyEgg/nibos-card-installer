@@ -11,13 +11,14 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
-    @unittest.skipUnless(os.name == 'posix', 'descriptor transfer uses an inherited Unix pipe')
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'descriptor transfer needs native inherited pipes')
     def test_preparation_transfer_closes_parent_before_acknowledging_child(self):
         with tempfile.TemporaryFile() as source:
             source.write(b'owned disposable file')
             source.seek(0)
             fd = os.dup(source.fileno())
-            code = ("import os; gate=int(os.environ['NIBOS_TEST_PREPARATION_GATE']); "
+            gate_conversion = ("import msvcrt; gate=msvcrt.open_osfhandle(gate,os.O_RDONLY); " if os.name == 'nt' else '')
+            code = ("import os; gate=int(os.environ['NIBOS_TEST_PREPARATION_GATE']); " + gate_conversion +
                     "assert os.read(gate,2)==b'C'; assert os.read(gate,1)==b''; "
                     "assert os.read(0,100)==b'owned disposable file'; "
                     "os.close(0); os.close(gate); print('transferred')")
@@ -25,7 +26,7 @@ class OwnedMediaGuards(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), b'transferred')
             with self.assertRaises(OSError): os.fstat(fd)
-    @unittest.skipUnless(os.name == 'posix', 'descriptor transfer uses an inherited Unix pipe')
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'descriptor transfer needs native inherited pipes')
     def test_preparation_transfer_closes_parent_on_spawn_failure_and_timeout(self):
         with tempfile.TemporaryFile() as source:
             fd = os.dup(source.fileno())

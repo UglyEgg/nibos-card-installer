@@ -12,24 +12,52 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: clippy
       - name: Compile the actual framework bridge and reject unbundled access
         run: |
-          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m tools/native/test_macos_service.m -framework Foundation -framework ServiceManagement -o bootstrap-smoke
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m src/platform/macos_authorization.m src/platform/macos_namespace.m src/platform/macos_code.m tools/native/test_macos_service.m -framework Foundation -framework ServiceManagement -framework Security -o bootstrap-smoke
           ./bootstrap-smoke
+      - name: Exercise operation cleanup without rights or device access
+        run: |
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_namespace.m src/platform/macos_code.m src/platform/macos_authorization.m tools/native/test_macos_operation.m -framework Foundation -framework ServiceManagement -framework Security -o operation-smoke
+          ./operation-smoke
       - name: Reject unbundled and unprivileged authorization without prompting
         run: |
           clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_authorization.m tools/native/test_macos_authorization.m -framework Foundation -framework Security -o authorization-smoke
           ./authorization-smoke
+      - name: Check installed namespace and ACL policy without installation
+        run: |
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 tools/native/test_macos_namespace.m -o namespace-smoke
+          ./namespace-smoke
+      - name: Observe only fixed namespace permission and identity predicates
+        run: ./namespace-smoke --inspect-fixed-prefix
+      - name: Validate native code pins and reject unsafe signed fixtures
+        run: |
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_namespace.m tools/native/test_macos_code.m -framework Foundation -framework Security -o code-smoke
+          ./code-smoke
+          python tools/native/build_macos_code_fixtures.py
+          ./code-smoke out/code-fixtures
+      - name: Test actual native Rust guards without attaching media
+        run: |
+          cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+          cargo clippy --locked --manifest-path tools/native-worker/Cargo.toml --all-targets -- -D warnings
+      - name: Compile and lint the actual staged operation adapter without GUI dependencies
+        run: |
+          cargo check --locked --no-default-features --features standalone-core --lib
+          cargo clippy --locked --no-default-features --features standalone-core --lib -- -D warnings
       - name: Observe cold managed-service status in an unregistered fixture bundle
         run: |
           mkdir -p target/debug crates/native-helper/target/debug
-          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m tools/native/inspect_macos_service.m -framework Foundation -framework ServiceManagement -o target/debug/nibos-card-installer
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m src/platform/macos_authorization.m src/platform/macos_namespace.m src/platform/macos_code.m tools/native/inspect_macos_service.m -framework Foundation -framework ServiceManagement -framework Security -o target/debug/nibos-card-installer
           cp bootstrap-smoke crates/native-helper/target/debug/nibos-card-helper
           python tools/build_macos_bootstrap.py --output out/macos-provider-fixture/nibos-card-installer.app
           out/macos-provider-fixture/nibos-card-installer.app/Contents/MacOS/nibos-card-installer

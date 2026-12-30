@@ -315,6 +315,7 @@ pub(crate) fn write_prepared<D: Read + Write + Seek>(
 
 pub use crate::platform::block::{probe_block, stream_backup_block_cancellable, write_block};
 
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn finish_with_cleanup(
     result: Result<()>,
     cleanup: impl FnOnce() -> Result<()>,

@@ -4,25 +4,108 @@ The macOS and Windows desktop card-writing actions are still disabled. The
 following shared components are implemented underneath those actions; they do
 not yet constitute an end-to-end native installer or hardware qualification.
 
+Desktop card discovery and `--list-devices` now use unprivileged native metadata.
+Windows lists USB/SD/MMC media only when all three system-disk flags are explicitly
+false. macOS lists media explicitly marked removable by IOKit. Internal and
+unclassified media are excluded. Every displayed observation is unavailable for
+writing, backup or eject; `--list-cards` remains empty on native previews. Listing
+does not open a raw device, request authorization or claim an insertion-bound
+identity. Native helper admission must still establish topology, occupancy and
+exclusive ownership before an operation can be enabled.
+
+The staged `native_backup` engine separates a retained read-only media capability
+from desktop archive paths. It bounds capture to the reviewed capacity, hashes
+raw bytes, and returns a summary only after releasing the source. Native adapters
+retain the existing admission and occupancy checks: macOS opens a read-only
+claimed descriptor; Windows requests read access on the raw disk while retaining
+the existing volume-control handles for locking. No writable API is exposed by
+the backup source wrapper. The original writable install adapter is unchanged.
+
+Desktop staging keeps the existing `.img.xz` and `nibos-card-backup-v1` manifest.
+It compares the raw capture digest with the helper summary and finishes that
+owned session before offline archive finalization. It then independently
+hashes/decompresses the archive before returning a publishable backup. Local
+capture failure must also cancel/finish the helper; a later offline failure
+needs no second privileged session or cleanup request. Source cancellation,
+short reads, changed identity, failed transport or release, missing completion,
+and digest/length disagreement cannot produce a completed backup.
+
+This backup composition has a bounded-pipe, read-only **64 MiB regular-file**
+roundtrip and failure controls. The backup operation has distinct protocol messages
+and a controller wired to both staged native services, using the existing authenticated operation owner.
+It cannot enter the writable install factory or accept an image upload. Archive
+paths stay on the desktop. Terminal outcomes, exact byte/digest agreement and
+owned-helper completion gate publication. The controller acknowledges and closes
+the privileged capture before offline archive finalization/verification; the
+helper's receipt timeout is not extended to cover slow decompression.
+
+The actual dispatcher/controller composition also has regular-file controls for
+source failure, cancellation during capture and offline verification, source
+release failure, helper-finish failure, malformed/contradictory receipts and
+trailing data. A further 64 MiB regular-file test exercises the actual anonymous
+socket framing, controller, dispatcher and archive pipeline, requiring helper
+completion before every offline phase. These use owned files and in-process
+peers; neither test channel qualifies OS peer authentication. Successful installed backup capture and actual-reader qualification remain
+pending. The owned Mac helper suite additionally requests only a fixed absent
+target and requires rejection, no data, receipt acknowledgement, same-owner
+finish and issuer revocation; it does not qualify capture or a physical reader. Native GUI card actions remain disabled pending admission and release qualification. No small-media
+exception is added to production admission.
+
+The desktop callbacks now use a typed card-operation layer. Linux keeps its
+existing v1 request/target fields; macOS keeps the IOMedia registry identity and
+Windows keeps its interface/media counter. A write plan freezes the verified
+source and selected identity without converting a native card to a Linux path.
+The native write/backup/eject adapters are connected behind the disabled capability
+gate; metadata-only rows still cannot become selectable targets. Native plans
+require explicit non-forced unmount consent, and unavailable eject support uses
+the desktop-file-manager instructions. Selection changes invalidate prior erase,
+backup and unmount acknowledgements. Unknown progress totals are indeterminate.
+
+Selectable native discovery has a separate staged producer behind that same gate.
+macOS compares each removable IOKit observation with fresh Disk Arbitration and
+IOMedia facts, including the full registry identity and capacity, then checks
+running-system backing and supported standalone layout. Missing system evidence,
+changed media, unknown writability and unsupported capacity produce unavailable
+rows. Cancellation discards the entire partial refresh. Windows uses its native
+storage inventory and zero-data-access identity handles, retaining interface path,
+media counter, capacity, unique ID and serial. Those handles are not opened by
+the currently disabled desktop producer. Diagnostic snapshots remain metadata
+only and cannot become selection authority. Neither producer creates a lease;
+the helper independently repeats admission before any unmount or data access.
+
+The nominal 16 GB–2 TB capacity rule is shared by desktop review, Mac intent
+validation and Windows native discovery/admission. Large-drive acknowledgement
+does not override eligibility. This is separate from the small regular-file and
+owned-media component tests; no miniature production-card exception is introduced.
+
 `PreparedInstall` receives an exactly bounded compressed stream into a private
 anonymous file. It independently checks the release filename, compressed digest,
 expanded digest and RG DS+ partition layout before device admission. No privileged
 source path is accepted. A small composition-test image is not an admissible
 production board image.
 
-`native_stream` protocol 2 carries one install per authenticated connection. Each
-direction has a strictly increasing sequence. Source chunks are at most 16 KiB;
+`native_stream` protocol 2 selects one install, read-only backup or terminal eject per authenticated
+connection. Each direction has a strictly increasing sequence. Install source
+chunks are at most 16 KiB;
 the receiver queues at most two. The explicit end message must follow exactly the
 declared byte count before the OS card factory runs. Uploads, validation and
 writing remain cancellable. A duplicate begin, source overrun, early confirmation
-or unknown field is rejected. Linux protocol 1 is unchanged.
+or unknown field is rejected. A rejected/cancelled source can still have valid
+upload frames in flight: the helper drains only that bounded original upload
+until receipt acknowledgement, without advancing the terminal operation or
+admitting media. Early/duplicate End and excess bytes remain invalid. Upload
+framing is tracked independently from the operation's terminal state. Linux
+protocol 1 is unchanged.
 
 The unprivileged `native_client` controller now owns the common upload, review,
 cancellation and receipt exchange. Its platform owner must supply an already
 authenticated channel and retain the exact helper until its completion is checked.
 Windows uses this controller through its existing launcher and admission producer.
-Mac still requires its authenticated operation owner; extracting shared behavior
-does not enable its bootstrap service or desktop card actions.
+The staged Mac adapter now connects it to an authenticated XPC operation owner,
+anonymous socket transport and native lease. The packaged Mac service still
+registers only the read-only bootstrap; neither native desktop card backend is
+enabled by this shared implementation. See [Mac operation authorization](macos-authorization.md)
+for the staged service boundary and outstanding qualification gates.
 
 The client confirms only an exact image/capacity review and refuses completion
 without that review. A complete receipt must also report successful cleanup, no
@@ -116,9 +199,11 @@ an unrelated token. Cancellation during the Windows consent dialog still waits
 for that owned launch to return before cleanup, rather than claiming the dialog
 can be dismissed programmatically.
 
-Remaining gates include installed operation integration tests, macOS
-card claims, desktop integration, native packaging and full official-image
-installation/readback on disposable virtual media. Native consent dialogs,
+Remaining gates include complete installed operation integration, valid Mac
+authorization and descriptor handoff, desktop integration, native backup/eject,
+native packaging and full official-image installation/readback. The currently
+authorized hosted destructive tests are limited to newly created 64 MiB media;
+no full-size official-image device test is claimed or authorized by those results. Native consent dialogs,
 removable readers, card removal and booting an actual handheld require external
 testers; hosted CI cannot qualify those behaviors.
 
@@ -271,3 +356,141 @@ same candidate. The Apple Silicon job remained queued at this checkpoint. See
 [run 52631840809](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52631840809).
 This qualifies those owned 64 MiB component controls, not production admission,
 the complete installed operation, native GUI writing or a physical reader.
+
+## Anonymous Unix stream (not yet exposed as a card backend)
+
+`native_unix::AnonymousStream` supplies the byte channel for the future Mac
+operation owner. It accepts only an unnamed connected Unix socket, uses
+nonblocking I/O and close-on-exec descriptors, and suppresses socket SIGPIPE on
+Mac. It has no pathname connector or identity assertion. Socketpair credentials
+can identify their creator instead of the sender: the retained XPC operation
+owner must establish both peers, bind the administrator right and own cleanup.
+
+Frames have a four-byte network-order length and at most 128 KiB of JSON.
+Serialization is bounded while writing to memory, before publishing a header.
+One send shares a 30-second no-progress budget across header and body; successful
+bytes reset that budget. Reads observe the shared two-hour install-session limit
+and reader stop flag, without treating a long active write as an idle controller.
+Any failed frame invalidates every alias and retires the single owned socket.
+Logical reader aliases cannot send or retain independent descriptor duplicates.
+Short read guards permit concurrent nonblocking I/O/poll and prevent descriptor
+closure/reuse during a syscall; failure closes after those guards drain. This
+does not depend on `shutdown` succeeding after a Darwin peer half-close.
+Dropping a finished reader releases its reference without closing the writer. User cancellation remains a protocol command;
+the reader stop flag ends transport ownership and is not a substitute for it.
+
+After the terminal receipt is acknowledged, closure requires actual incoming
+EOF, no trailing bytes and a bounded 15-second grace period. This grace starts
+after the shared transaction has completed and released its lease. It never
+interrupts an active flush or substitutes for the native owner's successful
+completion. The existing bootstrap probe's five-second timer is unrelated.
+
+Direct socket-pair tests use an independent byte peer for fragmented frames,
+malformed/oversized/truncated input, oversized output before header publication,
+quiet-reader stop, live unread-peer backpressure, shared alias invalidation,
+deadlines, trailing data, retained peer aliases and named-socket refusal.
+A separate composition test runs the actual controller and dispatcher over this
+channel with a fresh regular-file lease: write/readback/release, independent file
+prefix and gap verification, and upload cancellation preserving every byte.
+Its miniature source is a private test composition fixture; production RG DS+
+validation and native device admission are unchanged. These tests do not prove
+XPC descriptor transfer, native rights, actual card access or hardware behavior.
+
+## Staged installed Mac source-validation proof
+
+The owned-helper workflow now stages the actual compiled Rust helper with a
+GUI-free test controller in a matched, protected bundle. It executes this stage
+only after that runner passes the anonymous-byte authorization lifecycle tests.
+The tests send a wrong digest, an invalid XZ stream with its correct digest, and a
+partial upload followed by cancellation. The only target intent is a fixed
+nonexistent BSD name and registry identity. Both raw and buffered names must be
+absent before a right is requested. No board image or confirmation is supplied.
+
+The test controller uses the real bounded protocol with separate sequence counters
+for each direction. It requires the expected terminal receipt, known cleanup,
+no incomplete card, an acknowledgement, full endpoint close and the same owned
+helper's completion. An independent pipe protocol retains and then explicitly
+releases the test issuer's original authorization reference. Staging entries and
+the owned protected namespace must be cleaned up. The shared issuer utility accepts
+only pipes, never form paths or caller commands; it remains outside shipped code.
+
+This bounded stage passed on Intel and Apple Silicon in
+[run 52691295452](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52691295452)
+at `7810101`, including native strict lint and exact architecture checks.
+Its authorizations are root-created fixture inputs, not ordinary-user consent. It does not qualify native card
+admission, writing, readback, removal, eject, backup or the production GUI. The
+packaged Mac plist remains the read-only bootstrap and desktop card actions stay
+disabled. These tests neither open host block devices nor expand the separately
+authorized 64 MiB virtual-media scope.
+
+## Staged retained-capability eject
+
+The native sector adapter has a consuming eject operation. It checks the live
+adapter and native insertion binding before issuing `DKIOCEJECT` on macOS or
+`IOCTL_STORAGE_EJECT_MEDIA` on Windows, using the same retained descriptor. It
+does not reopen a disk name, remove a parent USB device, retry, or substitute a
+different eject mechanism. An unsupported reader returns an error. The descriptor
+closes on both success and failure; no subsequent I/O is possible through it.
+The Darwin request number is checked against the runner's SDK header.
+
+This is an internal primitive, not an enabled desktop feature. Its caller must
+independently admit the target, hold the appropriate native claim and volume
+locks, unmount without force, and complete any outstanding synchronization.
+The lease layer closes data and explicitly releases the Mac arbitration claim or
+Windows volume locks after the terminal operation, including driver refusal.
+Both primary and cleanup errors are retained. A shared transaction checks the
+live lease and lets cancellation win before its commit boundary. After commit,
+the terminal driver result wins over late cancellation. On any native eject
+error, cleanup remains conservatively unconfirmed; the GUI cannot treat that
+result as permission to remove the card.
+
+A distinct `eject` opening now routes through the authenticated operation
+dispatcher to a fresh read-only admitted lease. It accepts only card identity,
+the oversized-target acknowledgement and explicit non-forced unmount consent;
+it accepts no source image, destination path or erase command. Existing
+install/backup-only compositions explicitly reject eject without falling through
+to another factory. The staged platform controllers perform frontend checks
+before requesting a fresh native owner; the GUI remains unprivileged.
+
+The controller requires a consistent terminal receipt, sends its acknowledgement,
+closes every transport alias and finishes the same owned helper. The server
+requires that acknowledgement followed by EOF without trailing control bytes;
+its 15-second receipt grace begins after the terminal operation. Cancellation
+is cooperative during admission and cannot interrupt an active kernel control.
+There is no forced process termination, broader eject fallback or automatic retry.
+The native GUI capability gate stays disabled until installed and media
+qualification passes. The production Mac plist still uses the bootstrap service.
+Unit tests cover single attempt and descriptor disposal, driver refusal, changed
+geometry and previously invalidated adapters. These tests use in-memory devices;
+they do not establish reader support or physical removal safety. Transaction
+tests additionally cover cancellation before/during validation, failed release,
+changed identity, late cancellation and terminal driver failure without retry.
+Controller/dispatcher compositions cover success, cancellation, busy admission,
+driver refusal and owner-finish failure with in-memory leases. Real anonymous
+socket tests additionally exercise receipt acknowledgement, full closure,
+missing acknowledgement and trailing bytes. These are software protocol proofs;
+they do not establish actual driver ejection, consent dialogs or physical removal.
+
+## Owned-media eject fixture (pending native results)
+
+The separately approved virtual-media workflow adds another new 64 MiB image
+for eject testing. Its CI-only worker consumes the inherited raw capability,
+waits on a distinct pipe until the parent closes its copy, then performs one
+terminal eject without reopening a device path. The Windows test tool adds only
+the SDK console API feature needed to own inherited standard input; the shipped
+helper dependency graph is unchanged. Local tests cover transfer cleanup and
+reject incomplete or contradictory fixture results.
+
+The Mac fixture first requires busy rejection with a deliberate competing open.
+It then closes that contender and starts a separate fresh operation, requiring
+actual owned-image detachment and an unchanged backing-file hash. Cleanup
+refreshes the exact new image-to-device mapping rather than trusting an old BSD
+name. Windows uses another owned VHD, retains its virtual-disk owner handle, and
+checks whether its driver accepts eject or explicitly refuses it as unsupported.
+An unsupported-driver result proves failure propagation only. It cannot qualify
+physical eject, even when the rest of that fixture passes. Virtual-container
+cleanup is checked separately through its owning handle.
+
+These component tests do not bypass production capacity policy or admit a
+miniature board image. They do not qualify the installed eject transaction,
+ordinary-user prompts, a physical reader, unplug behavior or handheld boot.

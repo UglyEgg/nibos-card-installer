@@ -3,7 +3,7 @@
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import plistlib
 import shutil
 import struct
@@ -30,38 +30,63 @@ def macho_arch(path):
     return arch
 
 
+def inspect_dependencies(binary):
+    run = subprocess.run(['/usr/bin/otool', '-L', str(binary)], capture_output=True,
+                         text=True, check=True, timeout=60)
+    if len(run.stdout) > 1024 * 1024 or len(run.stderr) > 16384:
+        raise RuntimeError('native dependency report exceeded its limit')
+    lines = run.stdout.splitlines()
+    if len(lines) < 2 or lines[0] != str(binary) + ':':
+        raise RuntimeError('unrecognized native dependency report')
+    for line in lines[1:]:
+        dependency, separator, version = line.strip().partition(' (compatibility version ')
+        if not separator or not version.endswith(')') or '..' in PurePosixPath(dependency).parts:
+            raise RuntimeError('unrecognized native dependency entry')
+        if not dependency.startswith(('/usr/lib/', '/System/Library/Frameworks/')):
+            raise RuntimeError('bundle requires a non-system dynamic library; build with standalone-core')
+
+
 def build(profile, output):
     if sys.platform != 'darwin':
         raise RuntimeError('macOS bootstrap assembly requires native macOS tools')
     binary = ROOT / 'target' / profile / 'nibos-card-installer'
     helper = ROOT / 'crates/native-helper/target' / profile / 'nibos-card-helper'
+    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
+    return assemble(binary, helper, output, version)
+
+
+def assemble(binary, helper, output, version):
+    """Unprivileged assembly shared by the shipped build and native fixtures."""
+    if sys.platform != 'darwin':
+        raise RuntimeError('macOS bootstrap assembly requires native macOS tools')
     if macho_arch(binary) != macho_arch(helper):
         raise RuntimeError('application and helper architectures differ')
+    for executable in (binary, helper):
+        inspect_dependencies(executable)
     output = output.absolute()
     if output.suffix != '.app' or os.path.lexists(output):
         raise RuntimeError('choose a new .app output; existing paths are never replaced')
     output.parent.mkdir(parents=True, exist_ok=True)
-    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
     with tempfile.TemporaryDirectory(prefix='.nibos-macos-build-', dir=output.parent) as directory:
         bundle = Path(directory) / output.name
         executable_dir = bundle / 'Contents/MacOS'
         daemon_dir = bundle / 'Contents/Library/LaunchDaemons'
         executable_dir.mkdir(parents=True)
         daemon_dir.mkdir(parents=True)
-        shutil.copy2(binary, executable_dir / binary.name)
-        shutil.copy2(helper, executable_dir / helper.name)
-        info = {'CFBundleIdentifier': APP_ID, 'CFBundleExecutable': binary.name,
+        shutil.copy2(binary, executable_dir / 'nibos-card-installer')
+        shutil.copy2(helper, executable_dir / 'nibos-card-helper')
+        info = {'CFBundleIdentifier': APP_ID, 'CFBundleExecutable': 'nibos-card-installer',
                 'CFBundleName': 'nibOS Card Installer', 'CFBundlePackageType': 'APPL',
                 'CFBundleShortVersionString': version, 'CFBundleVersion': '1',
                 'LSMinimumSystemVersion': '13.0', 'NSHighResolutionCapable': True}
         daemon = {'Label': SERVICE_ID,
-                  'BundleProgram': 'Contents/MacOS/' + helper.name,
-                  'ProgramArguments': [helper.name, '--native-service'],
+                  'BundleProgram': 'Contents/MacOS/nibos-card-helper',
+                  'ProgramArguments': ['nibos-card-helper', '--native-service'],
                   'MachServices': {SERVICE_ID: True}, 'ProcessType': 'Background'}
         (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         (daemon_dir / (SERVICE_ID + '.plist')).write_bytes(plistlib.dumps(daemon))
-        for path, identifier in [(executable_dir / helper.name, SERVICE_ID), (bundle, APP_ID)]:
-            subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--identifier', identifier, str(path)], check=True, timeout=60)
+        for path, identifier in [(executable_dir / 'nibos-card-helper', SERVICE_ID), (bundle, APP_ID)]:
+            subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--options', 'runtime', '--identifier', identifier, str(path)], check=True, timeout=60)
         subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--deep', str(bundle)], check=True, timeout=60)
         # Reserve the destination exclusively before publishing this complete staging tree.
         output.mkdir()
