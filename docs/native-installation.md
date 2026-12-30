@@ -61,7 +61,11 @@ open a device or mount a filesystem. Its format interpretation follows the
 controls include a bad password, non-boot byte changes, duplicate/missing root
 files, broken long names, cyclic/bad chains and differing FAT copies. This is a
 targeted file observation, not a filesystem check or validation of all changed
-boot-partition metadata. Native provisioned-image results are pending.
+boot-partition metadata. The Windows run at `8f8a521` passed for both beta 5
+editions, including all three settings, unchanged non-boot bytes and VHD cleanup
+([run 52798612725](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52798612725)).
+Native Mac provisioned-image results remain pending. This result does not
+qualify the installed helper, production admission, consent or hardware.
 
 Backup, partition-arrival pressure, production admission, installed helper
 transport, native GUI and physical qualification remain separate gates.

@@ -134,7 +134,15 @@ pub fn run<L: native_backup::ReadLease>(
                         .is_some_and(|e| e.kind() == io::ErrorKind::UnexpectedEof)
                 }) =>
         {
-            return Err(error.context(nibos_card_installer::cancel::Cancelled));
+            // is_cancelled inspects the standard error source chain. An anyhow
+            // context tag is downcastable metadata, but is NOT a source in that
+            // chain. Produce the actual terminal Cancelled cause only after the
+            // producer's cancellation, explicit release and consumer EOF agree.
+            return Err(
+                anyhow::Error::new(nibos_card_installer::cancel::Cancelled).context(format!(
+                    "owned cancelled capture released its source; incomplete archive: {error:#}"
+                )),
+            );
         }
         other => other?,
     };
@@ -226,7 +234,15 @@ mod tests {
             let (lease, released) = source((!fail_release).then(|| token.clone()), fail_release);
             let error = run(lease, 32768, &output, &token).unwrap_err();
             if !fail_release {
-                assert!(nibos_card_installer::cancel::is_cancelled(&error));
+                assert!(
+                    nibos_card_installer::cancel::is_cancelled(&error),
+                    "{error:#}"
+                );
+            } else {
+                assert!(
+                    !nibos_card_installer::cancel::is_cancelled(&error),
+                    "{error:#}"
+                );
             }
             assert_eq!(released.load(Ordering::SeqCst), !fail_release);
             assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -238,7 +254,11 @@ mod tests {
         let output = directory.path().join("already.img.xz");
         fs::write(&output, b"FOREIGN").unwrap();
         let (lease, released) = source(None, false);
-        assert!(run(lease, 32768, &output, &Token::default()).is_err());
+        let error = run(lease, 32768, &output, &Token::default()).unwrap_err();
+        assert!(
+            !nibos_card_installer::cancel::is_cancelled(&error),
+            "{error:#}"
+        );
         assert!(released.load(Ordering::SeqCst));
         assert_eq!(fs::read(output).unwrap(), b"FOREIGN");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);

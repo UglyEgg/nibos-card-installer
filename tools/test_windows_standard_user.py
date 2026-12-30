@@ -15,6 +15,26 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
+    def test_new_user_access_observation_reverts_identity_without_acl_changes(self):
+        for allowed in (False,True):
+            native=self.control_native()
+            native.adv.ImpersonateLoggedOnUser.return_value=True
+            native.adv.RevertToSelf.return_value=True
+            native.kernel.CreateFileW.return_value=103 if allowed else fixture.PTR(-1).value
+            with patch.object(fixture.C,'get_last_error',return_value=5,create=True):
+                result=native.observer_access(1,Path('fixed-built-observer.exe'))
+            self.assertEqual(result['new_user_read_execute_access_verified'],allowed)
+            self.assertTrue(native.context_safe)
+            native.adv.RevertToSelf.assert_called_once_with()
+            native.kernel.CreateFileW.assert_called_once_with('fixed-built-observer.exe',0x1200a9,7,None,3,0x80,None)
+            if allowed: native.kernel.CloseHandle.assert_called_once_with(103)
+            else: native.kernel.CloseHandle.assert_not_called()
+        native=self.control_native(); native.adv.ImpersonateLoggedOnUser.return_value=True
+        native.adv.RevertToSelf.return_value=False; native.kernel.CreateFileW.return_value=103
+        with self.assertRaisesRegex(RuntimeError,'context restoration unknown'):
+            native.observer_access(1,Path('fixed-built-observer.exe'))
+        self.assertFalse(native.context_safe)
+
     def control_native(self,wait=0,identity=('owned-sid',False)):
         native=fixture.Native.__new__(fixture.Native)
         native.kernel=Mock(); native.adv=Mock(); native.token_identity=Mock(return_value=identity)
