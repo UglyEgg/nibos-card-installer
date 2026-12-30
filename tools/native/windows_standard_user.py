@@ -16,6 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 U32, PTR = C.c_uint32, C.c_void_p
 PROFILE_KEY = r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+PROFILE_PATH_CHARS = 260  # CreateProfile's RPC output bound, not the general NT path limit.
 
 
 class User1(C.Structure):
@@ -285,6 +286,8 @@ def probe():
     profiles, length = C.create_unicode_buffer(32768), U32(32768)
     native.check(native.userenv.GetProfilesDirectoryW(profiles, C.byref(length)), 'native profiles directory')
     expected_profile = Path(profiles.value) / name
+    if len(str(expected_profile)) >= PROFILE_PATH_CHARS:
+        raise RuntimeError('owned profile path exceeds the native CreateProfile bound')
     if os.path.lexists(expected_profile): raise RuntimeError('preserve an existing profile path')
     existing_accounts = native.accounts()
     existing_profiles = profile_namespaces(Path(profiles.value))
@@ -305,7 +308,7 @@ def probe():
         native.ensure_users_only(name, sid)
         native.check(native.adv.LogonUserW(name, '.', password, 2, 0, C.byref(token)), 'owned interactive logon')
         C.memset(C.addressof(password), 0, C.sizeof(password))
-        buffer = C.create_unicode_buffer(32768)
+        buffer = C.create_unicode_buffer(PROFILE_PATH_CHARS)
         profile_status = native.userenv.CreateProfile(sid, name, buffer, len(buffer))
         if profile_status < 0:
             raise RuntimeError('new owned profile creation failed; HRESULT '
