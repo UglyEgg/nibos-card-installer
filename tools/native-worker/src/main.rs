@@ -53,7 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 && args[0] == "--build-info" {
         println!(
             "{}",
-            serde_json::json!({"kind":"ci-only-opened-capability-worker","platform":std::env::consts::OS,"production_helper":false})
+            serde_json::json!({"kind":"ci-only-opened-capability-worker","platform":std::env::consts::OS,
+                "production_helper":false,"crt_static":cfg!(target_feature="crt-static")})
         );
         return Ok(());
     }

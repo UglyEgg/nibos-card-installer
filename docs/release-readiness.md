@@ -90,6 +90,20 @@ digest metadata belongs in a separately agreed upstream release-format change.
 
 ## Current software qualification checkpoint
 
+Candidate `8cb3a0e` subsequently passed all four native software/current-image
+targets in [run 52776949004](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52776949004),
+plus its AppImage and Windows MSI construction checks. Candidate `8fc1727`
+passed full-size owned-capability writes of both official beta 5 editions on
+Windows, Intel Mac and ARM Mac, with independent all-image-byte readback and
+verified virtual-media removal in
+[run 52795541143](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52795541143).
+Mac checks also matched backing-file bytes. The Windows and ARM Mac `8f8a521`
+stage additionally verified all three synthetic provisioning inputs through an
+independent FAT/TOML observation and unchanged non-boot bytes in
+[run 52798612725](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52798612725).
+These tests use owned adapters; they do not qualify production admission,
+installed transport, whole-card backup, normal consent or physical hardware.
+
 Candidate `976b4a1` passed the [four-platform software and current-image checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351666),
 including both official beta 5 editions and independent expanded-image checks.
 Its [AppImage construction and packaged CLI checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555)
@@ -114,11 +128,13 @@ owned-child exit at `ae9c00e` in
 That result does not qualify clicking the window-close control or a busy-operation close.
 
 The Windows GUI host preflight found no limited linked token on the elevated
-hosted runner; [its qualification limitation](windows-packaging.md) remains open.
-Native Windows/Mac card operations remain disabled. The next full
-image and external hardware gates are tracked in the
-[three-platform plan](platform-release-plan.md); no larger virtual-media test is
-authorized by the existing 64 MiB fixture approval.
+hosted runner. Its separately approved temporary standard-user context has not
+yet produced a working observer; [the startup limitation](windows-packaging.md)
+remains open. Native Windows/Mac card operations remain disabled. Remaining
+backup, installed-path, GUI and external hardware gates are tracked in the
+[three-platform plan](platform-release-plan.md). Full-image 8 GiB virtual tests
+have separate opt-in scope; the earlier 64 MiB fixture approval alone does not
+authorize larger media or any existing disk.
 
 ## Earlier native checkpoints
 

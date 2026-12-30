@@ -15,9 +15,50 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
+    def test_read_execute_access_does_not_imply_interactive_object_access(self):
+        for station,desktop in ((0,105),(104,0),(0,0)):
+            native=self.control_native()
+            native.adv.ImpersonateLoggedOnUser.return_value=True; native.adv.RevertToSelf.return_value=True
+            native.kernel.CreateFileW.return_value=103
+            native.user.OpenWindowStationW.return_value=station; native.user.OpenDesktopW.return_value=desktop
+            with patch.object(fixture.C,'get_last_error',return_value=5,create=True):
+                result=native.observer_access(1,Path('fixed-built-observer.exe'))
+            self.assertTrue(result['new_user_read_execute_access_verified'])
+            self.assertEqual(result['new_user_station_metadata_access_verified'],bool(station))
+            self.assertEqual(result['new_user_desktop_window_access_verified'],bool(desktop))
+            self.assertTrue(native.context_safe)
+            native.user.OpenWindowStationW.assert_called_once_with('WinSta0',False,3)
+            native.user.OpenDesktopW.assert_called_once_with('Default',0,False,0x87)
+            if station: native.user.CloseWindowStation.assert_called_once_with(station)
+            else: native.user.CloseWindowStation.assert_not_called()
+            if desktop: native.user.CloseDesktop.assert_called_once_with(desktop)
+            else: native.user.CloseDesktop.assert_not_called()
+
+    def test_new_user_access_observation_reverts_identity_without_acl_changes(self):
+        for allowed in (False,True):
+            native=self.control_native()
+            native.adv.ImpersonateLoggedOnUser.return_value=True
+            native.adv.RevertToSelf.return_value=True
+            native.kernel.CreateFileW.return_value=103 if allowed else fixture.PTR(-1).value
+            with patch.object(fixture.C,'get_last_error',return_value=5,create=True):
+                result=native.observer_access(1,Path('fixed-built-observer.exe'))
+            self.assertEqual(result['new_user_read_execute_access_verified'],allowed)
+            self.assertTrue(native.context_safe)
+            native.adv.RevertToSelf.assert_called_once_with()
+            native.kernel.CreateFileW.assert_called_once_with('fixed-built-observer.exe',0x1200a9,7,None,3,0x80,None)
+            if allowed: native.kernel.CloseHandle.assert_called_once_with(103)
+            else: native.kernel.CloseHandle.assert_not_called()
+        native=self.control_native(); native.adv.ImpersonateLoggedOnUser.return_value=True
+        native.adv.RevertToSelf.return_value=False; native.kernel.CreateFileW.return_value=103
+        with self.assertRaisesRegex(RuntimeError,'context restoration unknown'):
+            native.observer_access(1,Path('fixed-built-observer.exe'))
+        self.assertFalse(native.context_safe)
+
     def control_native(self,wait=0,identity=('owned-sid',False)):
         native=fixture.Native.__new__(fixture.Native)
-        native.kernel=Mock(); native.adv=Mock(); native.token_identity=Mock(return_value=identity)
+        native.kernel=Mock(); native.adv=Mock(); native.user=Mock(); native.token_identity=Mock(return_value=identity)
+        native.desktop_names=Mock(return_value=('WinSta0','Default'))
+        native.user.OpenWindowStationW.return_value=104; native.user.OpenDesktopW.return_value=105
         def created(*arguments):
             process=arguments[-1]._obj; process.process=101; process.thread=102
             return True
@@ -56,12 +97,12 @@ class StandardUserTests(unittest.TestCase):
             self.assertEqual(fixture.startup_observation(path),{'state':'absent'})
             for count in range(1,len(fixture.STARTUP_STAGES)+1):
                 data='\n'.join(fixture.STARTUP_STAGES[:count])+'\n'
-                path.write_text(data)
+                path.write_bytes(data.encode('ascii'))
                 self.assertEqual(fixture.startup_observation(path),{'state':'observed','last_stage':fixture.STARTUP_STAGES[count-1]})
-                path.write_text(data+'partially-written')
+                path.write_bytes((data+'partially-written').encode('ascii'))
                 self.assertEqual(fixture.startup_observation(path)['last_stage'],fixture.STARTUP_STAGES[count-1])
             for value in ('arbitrary-sensitive-content\n','own-token-verified\n','X'*1025):
-                path.write_text(value)
+                path.write_bytes(value.encode('ascii'))
                 self.assertEqual(fixture.startup_observation(path),{'state':'invalid'})
             path.unlink(); path.symlink_to(Path(temporary)/'elsewhere')
             self.assertEqual(fixture.startup_observation(path),{'state':'invalid'})
@@ -88,6 +129,7 @@ class StandardUserTests(unittest.TestCase):
 
     def test_host_without_visible_station_cannot_reach_account_apis(self):
         with patch.object(fixture, 'host_guard'), patch.dict(os.environ, {'NIBOS_CI_STANDARD_USER_APPROVED':'true'}), \
+             patch.object(fixture,'host_build_preflight'), \
              patch.object(fixture, 'host_station_preflight', side_effect=RuntimeError('no station')), patch.object(fixture, 'Native') as native:
             with self.assertRaisesRegex(RuntimeError, 'no station'): fixture.probe()
             native.assert_not_called()
@@ -102,6 +144,18 @@ class StandardUserTests(unittest.TestCase):
         result = subprocess.CompletedProcess([], 1, json.dumps(report).encode(), b'')
         with patch.object(fixture.subprocess,'run',return_value=result):
             self.assertEqual(fixture.host_station_preflight(),report)
+
+    def test_dynamic_crt_or_overclaimed_binary_is_rejected_before_any_account(self):
+        good={'kind':'ci-only-opened-capability-worker','platform':'windows','production_helper':False,'crt_static':True}
+        for key,value in [('crt_static',False),('crt_static',1),('production_helper',True),('platform','linux')]:
+            bad=good|{key:value}
+            result=subprocess.CompletedProcess([],0,json.dumps(bad).encode(),b'')
+            with patch.object(fixture.subprocess,'run',return_value=result),self.assertRaisesRegex(RuntimeError,'no account created'):
+                fixture.host_build_preflight()
+        with patch.object(fixture,'host_guard'),patch.dict(os.environ,{'NIBOS_CI_STANDARD_USER_APPROVED':'true'}), \
+                patch.object(fixture,'host_build_preflight',side_effect=RuntimeError('wrong build')),patch.object(fixture,'Native') as native:
+            with self.assertRaisesRegex(RuntimeError,'wrong build'): fixture.probe()
+            native.assert_not_called()
 
     def test_wrong_identity_failure_or_excessive_claim_is_not_a_preflight_pass(self):
         value = self.receipt()

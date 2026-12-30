@@ -48,7 +48,10 @@ prevents detach and removal. Known cleanup requires the original ownership and
 registry identity, one non-forced detach, native absence and unchanged backing
 identity before deleting the owned file. The first ARM Mac run completed both
 beta 5 editions, with independent raw-device and backing-file hashes and verified
-removal. The initial Intel Mac run is still pending at this checkpoint.
+removal. The Intel Mac run subsequently passed the same two-edition checks.
+Windows, Intel Mac and ARM Mac all passed at `8fc1727` in
+[run 52795541143](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52795541143).
+This is owned-capability integration, not an installed-helper or hardware claim.
 
 The next stage reuses that same image for a second write of each edition with
 synthetic Wi-Fi name, password and SSH public key. Python independently compares
@@ -61,10 +64,43 @@ open a device or mount a filesystem. Its format interpretation follows the
 controls include a bad password, non-boot byte changes, duplicate/missing root
 files, broken long names, cyclic/bad chains and differing FAT copies. This is a
 targeted file observation, not a filesystem check or validation of all changed
-boot-partition metadata. Native provisioned-image results are pending.
+boot-partition metadata. Windows and ARM Mac at `8f8a521` passed for both beta 5
+editions, including all three settings, unchanged non-boot bytes and VHD cleanup
+([run 52798612725](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52798612725)).
+The ARM run additionally matched the provisioned backing-file view. The Intel
+Mac job was cancelled without step evidence, so its provisioning result remains
+pending. These results do not
+qualify the installed helper, production admission, consent or hardware.
 
 Backup, partition-arrival pressure, production admission, installed helper
 transport, native GUI and physical qualification remain separate gates.
+
+### Prepared whole-card backup integration
+
+The next owned-media stage captures the entire 8 GiB card after installation
+through a kernel read-only capability. It composes the product's `ReadLease`
+capture and archive staging through a bounded standard-library pipe, retaining
+the existing `nibos-card-backup-v1` XZ/manifest format. A capture-result handshake
+and independently observed successful lease release precede publication. There
+is no raw 8 GiB scratch copy. The destination is one fixed, newly created CI
+namespace; there is no arbitrary privileged destination argument.
+
+The parent independently hashes the whole card, checks the compressed checksum,
+strict XZ expansion, manifest, full capacity and raw digest, then removes only
+the verified owned pair. A second read-only attempt requests interruption after
+1 MiB and requires successful source release and no staged archive or manifest.
+A final whole-card hash must remain unchanged. Unknown child/cleanup outcomes
+prevent media detach or archive deletion. The ordinary prerequisite controls
+also cover wrong manifests, valid compressed hashes with wrong/trailing/short
+expansions, changed namespace identities and insufficient space.
+
+This stage requires the product's measured capacity-plus-1-GiB headroom after
+image writes. It fails without starting capture if that space is unavailable;
+it does not reduce the fixture or relax backup policy. The
+`native-backup-compile` branch runs only media-free native compilation and
+regular-file Rust composition tests. Actual full-size native backup results
+remain pending. This composition does not qualify the installed helper's
+authenticated transport, normal OS consent or a physical card reader.
 
 ## Staged product transaction
 

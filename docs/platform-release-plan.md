@@ -20,6 +20,7 @@ OTA and preserving an existing installation remain outside scope.
 | Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Fresh native checks and composed lease producer; native admission qualification pending |
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed dispatcher/controller and rejection/cancellation tests implemented | Installed rejection tests on both architectures; development bundle selects operation service, managed activation pending |
 | Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Both architectures passed scoped media/eject fixtures; earlier intermittent teardown cause remains unexplained |
+| Full official-image owned-capability integration | Existing Linux writer and hardware observations | Both beta 5 editions passed full writes, independent all-byte readback and VHD cleanup; synthetic three-input provisioning also passed | Both architectures passed full writes of both beta 5 editions, independent raw-device/backing-file hashes and image cleanup; ARM also passed three-input provisioning; Intel provisioning remains pending |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending |
 | Distribution | AppImage construction/default-runtime CLI and refreshed Flatpak build/export/isolated-install/document-image checks passed; desktop/helper/card qualification remains | Unsigned x64 MSI construction and owned install/trust/shortcut-target/peer-refusal/repair/uninstall passed; interactive consent/signing pending | Both architectures passed unsigned PKG construction, owned install/source/window/normal-quit/cleanup; signing and ordinary consent pending |
 
@@ -47,6 +48,9 @@ it is not a test report.
 3. Exercise the complete installed Windows and Mac write/flush/provision/readback
    transaction through their real entry points on disposable virtual media. Do not
    weaken shipped validation to admit a tiny test image as a production board image.
+   The full-size owned-capability adapters have now passed both official images
+   on Windows and both Mac architectures. They deliberately leave production
+   admission, installed helper transport and normal consent unqualified.
 4. Qualify the connected native card selection/review, optional backup,
    cancellation/results and eject callbacks. Replace disabled operations only
    after their required gates pass. Add package installation/removal, Mac service
@@ -68,10 +72,14 @@ a passing result.
 ## Execution constraints and external gates
 
 The owner has no Mac or Windows machine. Hosted runners provide native compilation,
-file/process tests and separately authorized owned-media/helper tests. Current
-destructive hosted-media approval covers newly created **64 MiB** virtual disks;
-larger media require separate approval. Full production-image integration may need
-that additional approval. No existing host device is an acceptable fixture.
+file/process tests and separately authorized owned-media/helper tests. The opt-in
+full-image jobs have separate approval for **one new 8 GiB virtual disk per
+native job**, reused between cases, while the earlier 64 MiB component suites
+retain their original scope. The separate Windows GUI preflight may create one
+fresh standard account/profile with memory-held synthetic credentials and exact
+SID/profile cleanup. Ordinary development pushes do not authorize these actions.
+Production capacity rules and virtual-media rejection remain unchanged. No
+existing host device is an acceptable fixture.
 
 Ordinary-user consent UI, package installation, real removable readers,
 unplug/reinsert, power interruption, hardware flushing and handheld boot need

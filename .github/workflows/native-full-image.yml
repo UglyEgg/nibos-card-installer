@@ -1,7 +1,7 @@
 name: Owned full-image integration (separate approval required)
 on:
   push:
-    branches: [native-full-image-approved]
+    branches: [native-full-image-approved, native-backup-compile]
   workflow_dispatch:
     inputs:
       confirm_full_image:
@@ -32,6 +32,7 @@ jobs:
           toolchain: 1.96.0
           components: rustfmt
       - name: Compile the real shared source/transaction/native I/O without a GUI or device
+        shell: bash
         run: |
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
@@ -65,9 +66,11 @@ jobs:
           toolchain: 1.96.0
           components: rustfmt
       - name: Require source, scope, cleanup and independent-readback controls before creating media
+        shell: bash
         run: |
           python -m unittest discover -s tools -p 'test_full_image_probe.py'
           python -m unittest discover -s tools -p 'test_fat_provision_observer.py'
+          python -m unittest discover -s tools -p 'test_full_backup_probe.py'
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml
@@ -109,6 +112,7 @@ jobs:
         run: |
           python -m unittest discover -s tools -p 'test_*full_image_probe.py'
           python -m unittest discover -s tools -p 'test_fat_provision_observer.py'
+          python -m unittest discover -s tools -p 'test_full_backup_probe.py'
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml

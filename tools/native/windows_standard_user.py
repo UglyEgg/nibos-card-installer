@@ -86,6 +86,18 @@ def host_station_preflight():
     return report
 
 
+def host_build_preflight():
+    worker=ROOT/'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+    result=subprocess.run([str(worker),'--build-info'],capture_output=True,timeout=15)
+    if result.returncode or len(result.stdout)>4096 or len(result.stderr)>4096:
+        raise RuntimeError('fixed observer build preflight failed before account creation')
+    report=json.loads(result.stdout)
+    if (not isinstance(report,dict) or report.get('kind')!='ci-only-opened-capability-worker'
+            or report.get('platform')!='windows' or report.get('production_helper') is not False
+            or report.get('crt_static') is not True):
+        raise RuntimeError('observer must match the static-CRT package contract; no account created')
+
+
 def registry_value(sid):
     import winreg
     try:
@@ -128,6 +140,8 @@ class Native:
         self.adv = C.WinDLL('advapi32', use_last_error=True)
         self.kernel = C.WinDLL('kernel32', use_last_error=True)
         self.userenv = C.WinDLL('userenv', use_last_error=True)
+        self.user = C.WinDLL('user32', use_last_error=True)
+        self.context_safe = True
         signatures = [
             (self.net, 'NetUserGetInfo', [W.LPCWSTR, W.LPCWSTR, U32, C.POINTER(PTR)], U32),
             (self.net, 'NetUserAdd', [W.LPCWSTR, U32, PTR, C.POINTER(U32)], U32),
@@ -143,6 +157,17 @@ class Native:
             (self.adv, 'OpenProcessToken', [PTR, U32, C.POINTER(PTR)], W.BOOL),
             (self.adv, 'GetTokenInformation', [PTR, U32, PTR, U32, C.POINTER(U32)], W.BOOL),
             (self.adv, 'CreateProcessWithTokenW', [PTR, U32, W.LPCWSTR, W.LPWSTR, U32, PTR, W.LPCWSTR, C.POINTER(Startup), C.POINTER(Process)], W.BOOL),
+            (self.adv, 'ImpersonateLoggedOnUser', [PTR], W.BOOL),
+            (self.adv, 'RevertToSelf', [], W.BOOL),
+            (self.kernel, 'CreateFileW', [W.LPCWSTR,U32,U32,PTR,U32,U32,PTR], PTR),
+            (self.kernel, 'GetCurrentThreadId', [], U32),
+            (self.user, 'GetProcessWindowStation', [], PTR),
+            (self.user, 'GetThreadDesktop', [U32], PTR),
+            (self.user, 'GetUserObjectInformationW', [PTR,C.c_int,PTR,U32,C.POINTER(U32)], W.BOOL),
+            (self.user, 'OpenWindowStationW', [W.LPCWSTR,W.BOOL,U32], PTR),
+            (self.user, 'OpenDesktopW', [W.LPCWSTR,U32,W.BOOL,U32], PTR),
+            (self.user, 'CloseWindowStation', [PTR], W.BOOL),
+            (self.user, 'CloseDesktop', [PTR], W.BOOL),
             (self.kernel, 'GetCurrentProcess', [], PTR),
             (self.kernel, 'CloseHandle', [PTR], W.BOOL),
             (self.kernel, 'LocalFree', [PTR], PTR),
@@ -229,6 +254,51 @@ class Native:
                 self.kernel.WaitForSingleObject(process.process,5000)
             for handle in (process.thread,process.process):
                 if handle: self.kernel.CloseHandle(handle)
+
+    def observer_access(self,token,worker):
+        """Observe exact new-user read/execute access, without changing any ACL."""
+        station_name,desktop_name=self.desktop_names()
+        self.check(self.adv.ImpersonateLoggedOnUser(token),'owned observer access impersonation')
+        self.context_safe=False
+        try:
+            # FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, OPEN_EXISTING. This
+            # observation neither writes nor launches the artifact as root.
+            handle=self.kernel.CreateFileW(str(worker),0x1200a9,7,None,3,0x80,None)
+            if handle==PTR(-1).value:
+                return {'new_user_read_execute_access_verified':False,'os_status':C.get_last_error()}
+            self.check(self.kernel.CloseHandle(handle),'owned observer access handle close')
+            result={'new_user_read_execute_access_verified':True,'os_status':0}
+            station=self.user.OpenWindowStationW(station_name,False,3)  # ENUMDESKTOPS | READATTRIBUTES
+            result['new_user_station_metadata_access_verified']=bool(station)
+            result['station_status']=0 if station else C.get_last_error()
+            if station: self.check(self.user.CloseWindowStation(station),'owned station metadata handle close')
+            # Request only the capabilities needed by a normal window owner.
+            # Opening checks access; no window is created and no station/desktop
+            # is switched or modified, nor is any DACL changed.
+            desktop=self.user.OpenDesktopW(desktop_name,0,False,0x87)  # READOBJECTS | CREATEWINDOW | CREATEMENU | WRITEOBJECTS
+            result['new_user_desktop_window_access_verified']=bool(desktop)
+            result['desktop_status']=0 if desktop else C.get_last_error()
+            if desktop: self.check(self.user.CloseDesktop(desktop),'owned desktop metadata handle close')
+            return result
+        finally:
+            self.context_safe=bool(self.adv.RevertToSelf())
+            if not self.context_safe:
+                raise RuntimeError('original thread context restoration unknown; no account cleanup or child launch')
+
+    def desktop_names(self):
+        # Borrowed current objects: do not close, switch or change permissions.
+        station=self.user.GetProcessWindowStation()
+        desktop=self.user.GetThreadDesktop(self.kernel.GetCurrentThreadId())
+        names=[]
+        for handle in (station,desktop):
+            if not handle: raise RuntimeError('current interactive object identity unavailable')
+            buffer=C.create_unicode_buffer(256); length=U32()
+            self.check(self.user.GetUserObjectInformationW(handle,2,buffer,C.sizeof(buffer),C.byref(length)),
+                       'current interactive object name')
+            if not 2<=length.value<=C.sizeof(buffer) or not buffer.value or '\\' in buffer.value:
+                raise RuntimeError('current interactive object name is outside its bound')
+            names.append(buffer.value)
+        return tuple(names)
 
     def users_group(self):
         sid = PTR()
@@ -352,6 +422,7 @@ def probe():
     host_guard()
     if os.environ.get('NIBOS_CI_STANDARD_USER_APPROVED') != 'true':
         raise RuntimeError('separate standard-account fixture approval is required')
+    host_build_preflight()
     host_station_preflight()
     native = Native()
     if not native.token_identity(native.kernel.GetCurrentProcess())[1]:
@@ -414,6 +485,10 @@ def probe():
         worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
         if worker.is_symlink() or not worker.is_file() or worker.stat().st_file_attributes & 0x400:
             raise RuntimeError('fixed native observer is missing or aliased')
+        access=native.observer_access(token,worker)
+        print('OWNED_OBSERVER_ACCESS='+json.dumps(access,sort_keys=True),file=sys.stderr)
+        if access['new_user_read_execute_access_verified'] is not True:
+            raise RuntimeError('new user cannot read/execute the fixed built observer; no observer launched')
         arguments = subprocess.list2cmdline([str(worker), '--ci-gui-host-preflight-file'])
         if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
         command = C.create_unicode_buffer(arguments)
@@ -426,6 +501,13 @@ def probe():
         settled = False
         if native.token_identity(info.process) != (sid, False):
             raise RuntimeError('actual suspended child has the wrong SID or elevation')
+        # Native creation may grant inherited interactive-object access. Observe
+        # AFTER that documented transition, still BEFORE any child instruction.
+        interactive=native.observer_access(token,worker)
+        print('OWNED_OBSERVER_SUSPENDED_ACCESS='+json.dumps(interactive,sort_keys=True),file=sys.stderr)
+        if any(interactive.get(k) is not True for k in ('new_user_read_execute_access_verified',
+                'new_user_station_metadata_access_verified','new_user_desktop_window_access_verified')):
+            raise RuntimeError('new user lacks inherited interactive-object access; suspended observer not resumed')
         if native.kernel.ResumeThread(info.thread) != 1: raise RuntimeError('owned child resume failed')
         resumed = True
         wait = native.kernel.WaitForSingleObject(info.process, 60000)
@@ -459,6 +541,7 @@ def probe():
             if handle: native.kernel.CloseHandle(handle)
         if created:
             try:
+                if not native.context_safe: raise RuntimeError('thread context is unknown; preserve VM without account cleanup')
                 if sid is None or profile is None or identity is None: raise RuntimeError('owned account/profile setup incomplete; preserve VM for disposal')
                 cleanup(native, name, sid, profile, identity, settled)
                 if native.accounts() != existing_accounts or profile_namespaces(Path(profiles.value)) != existing_profiles:

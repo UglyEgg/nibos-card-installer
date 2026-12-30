@@ -3,6 +3,9 @@
 use anyhow::{Result, ensure};
 
 #[cfg(any(windows, target_os = "macos", test))]
+mod backup_pipeline;
+
+#[cfg(any(windows, target_os = "macos", test))]
 const CAPACITY: u64 = 8 * 1024 * 1024 * 1024;
 
 #[cfg(target_os = "macos")]
@@ -167,7 +170,7 @@ mod owned {
         Ok(())
     }
 
-    fn device(file: File, token: Token) -> Result<Owned> {
+    fn device(file: File, token: Token, writable: bool) -> Result<Owned> {
         #[cfg(target_os = "macos")]
         {
             use nibos_card_installer::platform::{
@@ -181,13 +184,17 @@ mod owned {
                 &name,
                 CAPACITY,
                 registry,
-                DataAccess::ReadWrite,
+                if writable {
+                    DataAccess::ReadWrite
+                } else {
+                    DataAccess::ReadOnly
+                },
                 claim,
             )?))
         }
         #[cfg(windows)]
         {
-            let _ = token;
+            let _ = (token, writable); // Windows parent transfers a kernel read-only backup handle.
             Ok(Owned(
                 nibos_card_installer::platform::native_io::NativeFile::from_opened(file, CAPACITY)?,
             ))
@@ -196,6 +203,12 @@ mod owned {
 
     pub fn run(arguments: &[std::ffi::OsString]) -> Result<()> {
         guard()?;
+        if arguments.len() == 1
+            && (arguments[0] == "--owned-backup-complete"
+                || arguments[0] == "--owned-backup-interrupt")
+        {
+            return backup(arguments[0] == "--owned-backup-interrupt");
+        }
         ensure!(
             arguments.len() == 5 && arguments[0] == "--owned-supported-image",
             "fixed owned-image mode required"
@@ -240,7 +253,7 @@ mod owned {
         let image = source.review();
         let file = take_capability()?;
         parent_closed()?;
-        let lease = device(file, token)?;
+        let lease = device(file, token, true)?;
         let settings = if case == "complete-no-provision" {
             None
         } else {
@@ -270,6 +283,110 @@ mod owned {
             "receipt":receipt,"phases":phases,"source_and_transaction_implementation":"product-library",
             "production_admission_tested":false,"installed_helper_used":false,
             "physical_reader_qualified":false,"normal_user_consent_qualified":false})
+        );
+        Ok(())
+    }
+
+    struct ReadOwned {
+        data: Owned,
+        read: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        released: std::sync::Arc<AtomicBool>,
+        cancel: Token,
+        interrupt: bool,
+    }
+    impl Read for ReadOwned {
+        fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+            use std::sync::atomic::Ordering;
+            let count = self.data.read(data)?;
+            let total = self.read.fetch_add(count as u64, Ordering::SeqCst) + count as u64;
+            if self.interrupt && total >= 1024 * 1024 {
+                self.cancel.request();
+            }
+            Ok(count)
+        }
+    }
+    impl Seek for ReadOwned {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.data.seek(position)
+        }
+    }
+    impl nibos_card_installer::native_backup::ReadLease for ReadOwned {
+        fn capacity(&self) -> u64 {
+            CAPACITY
+        }
+        fn revalidate(&mut self) -> Result<()> {
+            self.data.revalidate()
+        }
+        fn release(self) -> Result<()> {
+            self.data.release()?;
+            self.released
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    fn backup(interrupt: bool) -> Result<()> {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
+        ensure!(
+            !nibos_card_installer::platform::physical_cards_available(),
+            "native GUI gate must remain disabled"
+        );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        // Fixed exclusive fixture namespace from the compiled candidate, never a
+        // caller destination or a generic privileged path-writing command.
+        let directory = root.join("out/native-full-image-backup");
+        std::fs::create_dir(&directory)?;
+        let output = directory.join("card.img.xz");
+        nibos_card_installer::backup::check_destination(&output, CAPACITY)?;
+        let token = Token::default();
+        let file = take_capability()?;
+        parent_closed()?;
+        let data = device(file, token.clone(), false)?;
+        let read = Arc::new(AtomicU64::new(0));
+        let released = Arc::new(AtomicBool::new(false));
+        let source = ReadOwned {
+            data,
+            read: read.clone(),
+            released: released.clone(),
+            cancel: token.clone(),
+            interrupt,
+        };
+        let result = super::backup_pipeline::run(source, CAPACITY, &output, &token);
+        ensure!(
+            released.load(Ordering::SeqCst),
+            "backup source release not confirmed"
+        );
+        let digest = if interrupt {
+            let error = result.expect_err("controlled backup cancellation must not publish");
+            ensure!(
+                nibos_card_installer::cancel::is_cancelled(&error),
+                "unexpected backup failure: {error:#}"
+            );
+            ensure!(
+                read.load(Ordering::SeqCst) == 1024 * 1024,
+                "controlled backup stopped at unexpected boundary"
+            );
+            ensure!(
+                std::fs::read_dir(&directory)?.next().is_none(),
+                "interrupted backup left staged or completed files"
+            );
+            None
+        } else {
+            Some(result?)
+        };
+        println!(
+            "{}",
+            serde_json::json!({"kind":"owned-native-whole-card-backup","owned_virtual_bytes":CAPACITY,
+            "case":if interrupt {"interrupted"} else {"complete"},"captured_bytes":read.load(Ordering::SeqCst),
+            "raw_sha256":digest,"source_release_completed":true,"archive_published":!interrupt,
+            "format":"nibos-card-backup-v1","read_only_capability":true,
+            "installed_helper_used":false,"production_admission_tested":false,"hardware_qualified":false})
         );
         Ok(())
     }
