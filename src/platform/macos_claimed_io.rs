@@ -221,13 +221,24 @@ mod tests {
     #[test]
     #[ignore = "requires a mounted idle filesystem on the owned 64 MiB stdin capability"]
     fn owned_mounted_preparation_binds_fresh_data() -> io::Result<()> {
-        mounted_preparation(false)
+        mounted_preparation(false, false)
     }
 
     #[test]
     #[ignore = "requires the owned 64 MiB whole disk with exactly one mounted s1 FAT child"]
     fn owned_partition_preparation_binds_exclusive_whole_data() -> io::Result<()> {
-        mounted_preparation(true)
+        mounted_preparation(true, false)
+    }
+
+    #[test]
+    #[ignore = "requires a separate owned 64 MiB mounted filesystem, not the positive lease fixture"]
+    fn owned_nonexclusive_whole_writer_control() -> io::Result<()> {
+        mounted_preparation(false, true)
+    }
+    #[test]
+    #[ignore = "requires a separate owned 64 MiB image with one mounted s1 FAT child"]
+    fn owned_partition_nonexclusive_whole_writer_control() -> io::Result<()> {
+        mounted_preparation(true, true)
     }
 
     fn close_transferred_preparation() -> io::Result<()> {
@@ -264,7 +275,7 @@ mod tests {
         Ok(())
     }
 
-    fn mounted_preparation(partitioned: bool) -> io::Result<()> {
+    fn mounted_preparation(partitioned: bool, writer_control_only: bool) -> io::Result<()> {
         use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
         assert_eq!(
@@ -334,15 +345,23 @@ mod tests {
         if partitioned {
             assert!(super::super::native_io::macos_binding::child_service_present(&filesystem)?);
         }
-        // A whole-disk writer is also admitted by the deficient capability.
-        // Its close may asynchronously reprobe children; that is not exclusivity.
-        drop(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                .open(raw_path(&name)?)?,
-        );
+        if writer_control_only {
+            // This known-bad writer can tear down/reprobe partition services
+            // even without data writes. Keep it on a separate image: closing it
+            // immediately before an exclusive-open test contaminates that test
+            // with asynchronous reprobe opens. Do not mask EBUSY with retries.
+            drop(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                    .open(raw_path(&name)?)?,
+            );
+            drop(ordinary);
+            claim.release()?;
+            println!("NIBOS_NONEXCLUSIVE_WHOLE_WRITER_CONTROL=opened,released");
+            return Ok(());
+        }
         drop(ordinary);
         let mut data =
             ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim).map_err(

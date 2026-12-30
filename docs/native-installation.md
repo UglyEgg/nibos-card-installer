@@ -494,3 +494,19 @@ cleanup is checked separately through its owning handle.
 These component tests do not bypass production capacity policy or admit a
 miniature board image. They do not qualify the installed eject transaction,
 ordinary-user prompts, a physical reader, unplug behavior or handheld boot.
+
+The first Windows result at `d80416d` accepted the eject control and confirmed
+separate owned-container cleanup; the VHD container itself remained attached
+after the control. This is not physical-reader qualification. The Mac campaign
+is still unresolved: Apple Silicon stopped in the earlier partition exclusivity
+fixture, while Intel reached eject and returned a terminal error without a raw
+OS code. Fixture diagnostics now retain that bounded error without accepting it
+as a successful or qualified result.
+
+Nonexclusive whole-writer controls use separate new images from the positive
+exclusive-open tests. Even opening and closing an ordinary whole-disk writer can
+tear down and asynchronously reprobe partition services. A positive test must
+not immediately reuse that contaminated state. The ordinary read-contender
+controls, exclusive raw/block/child rejection, mount rejection, read-only write
+refusal and sentinel verification remain required; no retry or sleep substitutes
+for a successful exclusive transition.

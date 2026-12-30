@@ -36,6 +36,19 @@ class OwnedEjectGuards(unittest.TestCase):
                 probe.validate_result(self.result() | {'eject_succeeded': False, 'os_error': error})
         self.assertEqual(probe.validate_result(self.result() | {'eject_succeeded': False, 'os_error': 16})['os_error'], 16)
 
+    def test_cleanup_diagnostic_is_retained_without_accepting_an_unqualified_result(self):
+        import tempfile
+        from unittest.mock import patch
+        packet = self.result() | {'eject_succeeded': False, 'error_detail': 'fixture claim was lost'}
+        with tempfile.TemporaryFile() as source:
+            fd = os.dup(source.fileno())
+            def control(command, capability):
+                os.close(capability)
+                return subprocess.CompletedProcess(command, 0, json.dumps(packet).encode(), b'')
+            with patch.object(Path, 'is_file', return_value=True), patch.object(probe.media, '_control_with_transferred_stdin', side_effect=control):
+                with self.assertRaisesRegex(RuntimeError, 'fixture claim was lost'):
+                    probe.eject_worker(fd)
+
     def test_cli_rejects_existing_targets_and_unapproved_execution(self):
         script = Path(__file__).parent / 'native/owned_eject_probe.py'
         env = {k: v for k, v in os.environ.items() if k not in ('GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT')}

@@ -440,11 +440,12 @@ def validate_mac_mount(metadata, device, mount, mounted, native=None, whole_devi
         raise RuntimeError('unmounted owned filesystem still reports a mount point')
 
 
-def mac_busy_probe(directory, partitioned=False):
+def mac_busy_probe(directory, partitioned=False, writer_control_only=False):
     """A second, new 64 MiB image. No existing image/device is accepted."""
     import fcntl
     import struct
-    scratch = directory / ('partitioned-volume' if partitioned else 'busy-volume')
+    scratch = directory / (('partitioned-volume' if partitioned else 'busy-volume')
+                           + ('-nonexclusive-writer' if writer_control_only else ''))
     scratch.mkdir()  # Exclusive ownership; preserve any unexpected existing directory.
     image = scratch / 'owned.dmg'
     mount = scratch / 'mount'
@@ -533,25 +534,37 @@ def mac_busy_probe(directory, partitioned=False):
         os.close(fd)
         fd = None
         fd = open_owned_observer()
-        test = ('owned_partition_preparation_binds_exclusive_whole_data' if partitioned
-                else 'owned_mounted_preparation_binds_fresh_data')
+        if writer_control_only:
+            test = ('owned_partition_nonexclusive_whole_writer_control' if partitioned
+                    else 'owned_nonexclusive_whole_writer_control')
+            marker = b'NIBOS_NONEXCLUSIVE_WHOLE_WRITER_CONTROL=opened,released'
+        else:
+            test = ('owned_partition_preparation_binds_exclusive_whole_data' if partitioned
+                    else 'owned_mounted_preparation_binds_fresh_data')
+            marker = b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released'
         preparation, fd = fd, None  # The control consumes and closes this handle even on failure.
-        owned_control(preparation, 'macos_claimed_io::tests::' + test,
-                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released',
-                      transfer_preparation=True)
-        observe_mount(False)
-        mount_owned()
-        if sentinel.read_bytes() != payload:
-            raise RuntimeError('sentinel did not survive unmount and remount')
-        result = {'busy_unmount_rejected': True, 'mounted_state_preserved_while_busy': True,
-                  'nonexclusive_control_allows_contenders': True,
-                  'exclusive_data_open': True, 'raw_and_block_contenders_rejected': True,
-                  'mount_rejected_while_data_open': True,
-                  'readonly_write_denied': True, 'readonly_rejection_keeps_exclusivity': True,
-                  'readonly_first_sector_unchanged': True,
-                  'unmounted_after_busy_file_closed': True, 'sentinel_verified_after_remount': True,
-                  'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0,
-                  'partitioned_child_filesystem': partitioned}
+        owned_control(preparation, 'macos_claimed_io::tests::' + test, marker, transfer_preparation=True)
+        if writer_control_only:
+            # The deliberately deficient writer may trigger asynchronous child
+            # reprobes. This image proves only that control; detach it instead
+            # of using its transient state as the next positive lease oracle.
+            result = {'nonexclusive_whole_writer_open': True, 'claim_released': True,
+                      'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0,
+                      'partitioned_child_filesystem': partitioned}
+        else:
+            observe_mount(False)
+            mount_owned()
+            if sentinel.read_bytes() != payload:
+                raise RuntimeError('sentinel did not survive unmount and remount')
+            result = {'busy_unmount_rejected': True, 'mounted_state_preserved_while_busy': True,
+                      'nonexclusive_control_allows_contenders': True,
+                      'exclusive_data_open': True, 'raw_and_block_contenders_rejected': True,
+                      'mount_rejected_while_data_open': True,
+                      'readonly_write_denied': True, 'readonly_rejection_keeps_exclusivity': True,
+                      'readonly_first_sector_unchanged': True,
+                      'unmounted_after_busy_file_closed': True, 'sentinel_verified_after_remount': True,
+                      'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0,
+                      'partitioned_child_filesystem': partitioned}
     except Exception as error:
         failures.append(error)
     finally:
@@ -675,6 +688,8 @@ def main():
     if sys.platform == 'darwin' and args.rust_worker:
         result['busy_volume'] = mac_busy_probe(directory)
         result['partitioned_volume'] = mac_busy_probe(directory, partitioned=True)
+        result['nonexclusive_whole_writer'] = mac_busy_probe(directory, writer_control_only=True)
+        result['partitioned_nonexclusive_whole_writer'] = mac_busy_probe(directory, partitioned=True, writer_control_only=True)
     shutil.rmtree(directory)
     print(json.dumps(result | {'platform': sys.platform, 'commit': os.environ.get('GITHUB_SHA'), 'physical_usb_qualified': False}))
 

@@ -99,9 +99,13 @@ pub(super) fn run() -> io::Result<serde_json::Value> {
     };
     #[cfg(windows)]
     let result = crate::native_io::NativeFile::from_opened(file, super::SIZE)?.eject();
+    let error_detail = result
+        .as_ref()
+        .err()
+        .map(|error| error.to_string().chars().take(256).collect::<String>());
     Ok(
         serde_json::json!({"owned_virtual_bytes":super::SIZE,"terminal_capability_consumed":true,
-        "eject_succeeded":result.is_ok(),"os_error":result.err().and_then(|e|e.raw_os_error()),"raw_bytes_written":0,
+        "eject_succeeded":result.is_ok(),"os_error":result.err().and_then(|e|e.raw_os_error()),"error_detail":error_detail,"raw_bytes_written":0,
         "production_admission_tested":false,"physical_reader_qualified":false}),
     )
 }

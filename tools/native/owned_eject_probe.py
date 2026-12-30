@@ -42,7 +42,16 @@ def eject_worker(fd):
     run = media._control_with_transferred_stdin([str(worker), '--owned-eject-capability'], fd)
     if run.returncode or len(run.stdout) > 16384:
         raise RuntimeError('owned eject worker failed: ' + run.stderr.decode(errors='replace')[-8192:])
-    return validate_result(json.loads(run.stdout))
+    result = json.loads(run.stdout)
+    try:
+        return validate_result(result)
+    except RuntimeError:
+        # A native cleanup error may have no raw errno. Preserve its bounded
+        # fixture-only diagnostic without treating it as a qualified OS result.
+        detail = result.get('error_detail') if isinstance(result, dict) else None
+        if isinstance(detail, str) and len(detail) <= 256:
+            raise RuntimeError('owned eject result rejected: ' + detail) from None
+        raise
 
 
 def mac_probe(directory):
