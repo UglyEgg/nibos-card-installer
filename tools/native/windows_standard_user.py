@@ -285,23 +285,37 @@ class Native:
             if not self.context_safe:
                 raise RuntimeError('original thread context restoration unknown; no account cleanup or child launch')
 
-    def child_observer_access(self,process,worker,sid):
-        """Additional read-only observation of the exact owned suspended child.
+    def token_session_id(self,token):
+        value,length=U32(),U32()
+        self.check(self.adv.GetTokenInformation(token,12,C.byref(value),C.sizeof(value),C.byref(length)),
+                   'token session query')
+        if length.value!=C.sizeof(value):
+            raise RuntimeError('token session response size is invalid')
+        return value.value
 
-        A native launch may use a different logon context. Do not infer the
-        child's access from the original LogonUser token, or alter either DACL.
-        This diagnostic does not replace the existing launch refusal gate.
+    def process_session_id(self,process):
+        token=PTR()
+        self.check(self.adv.OpenProcessToken(process,0x8,C.byref(token)), 'process session token open')
+        try:
+            return self.token_session_id(token)
+        finally:
+            self.check(self.kernel.CloseHandle(token),'process session token close')
+
+    def child_token_context(self,process,logon_token,sid):
+        """Query session metadata only; no impersonation or access-grant claim.
+
+        TOKEN_DUPLICATE is not available in every runner context. This requires
+        only the TOKEN_QUERY access already used for the child's SID/elevation.
+        The original desktop access checks still decide whether to resume.
         """
         if self.token_identity(process)!=(sid,False):
-            raise RuntimeError('refuse access observation for a foreign or elevated child')
-        token=PTR()
-        # TOKEN_QUERY | TOKEN_DUPLICATE, required to impersonate a primary token
-        # for read-only access checks. No privilege or token adjustment rights.
-        self.check(self.adv.OpenProcessToken(process,0xa,C.byref(token)), 'owned child access token open')
-        try:
-            return self.observer_access(token,worker)
-        finally:
-            self.check(self.kernel.CloseHandle(token),'owned child access token close')
+            raise RuntimeError('refuse session observation for a foreign or elevated child')
+        caller=self.process_session_id(self.kernel.GetCurrentProcess())
+        child=self.process_session_id(process)
+        original=self.token_session_id(logon_token)
+        return {'caller_token_session_id':caller,'child_token_session_id':child,
+                'original_token_session_id':original,'child_in_caller_session':child==caller,
+                'original_and_child_session_match':original==child}
 
     def desktop_names(self):
         # Borrowed current objects: do not close, switch or change permissions.
@@ -523,8 +537,8 @@ def probe():
         # AFTER that documented transition, still BEFORE any child instruction.
         interactive=native.observer_access(token,worker)
         print('OWNED_OBSERVER_SUSPENDED_ACCESS='+json.dumps(interactive,sort_keys=True),file=sys.stderr)
-        actual_child=native.child_observer_access(info.process,worker,sid)
-        print('OWNED_ACTUAL_CHILD_ACCESS='+json.dumps(actual_child,sort_keys=True),file=sys.stderr)
+        context=native.child_token_context(info.process,token,sid)
+        print('OWNED_TOKEN_SESSION_CONTEXT='+json.dumps(context,sort_keys=True),file=sys.stderr)
         if any(interactive.get(k) is not True for k in ('new_user_read_execute_access_verified',
                 'new_user_station_metadata_access_verified','new_user_desktop_window_access_verified')):
             raise RuntimeError('new user lacks inherited interactive-object access; suspended observer not resumed')

@@ -15,34 +15,57 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
-    def test_actual_child_access_uses_only_the_owned_unelevated_child_token(self):
+    def test_actual_child_context_queries_sessions_without_impersonation(self):
         native=self.control_native()
-        native.observer_access=Mock(return_value={'new_user_desktop_window_access_verified':False})
+        native.kernel.GetCurrentProcess.return_value=303
+        native.process_session_id=Mock(side_effect=[4,4]); native.token_session_id=Mock(return_value=0)
+        native.observer_access=Mock()
+        result=native.child_token_context(101,201,'owned-sid')
+        self.assertEqual(result,{'caller_token_session_id':4,'child_token_session_id':4,
+            'original_token_session_id':0,'child_in_caller_session':True,'original_and_child_session_match':False})
+        self.assertEqual([c.args for c in native.process_session_id.call_args_list],[(303,),(101,)])
+        native.token_session_id.assert_called_once_with(201)
+        native.token_identity.assert_called_once_with(101)
+        native.observer_access.assert_not_called(); native.adv.ImpersonateLoggedOnUser.assert_not_called()
+
+    def test_process_session_query_requires_no_duplicate_or_adjustment_access(self):
+        native=self.control_native(); native.token_session_id=Mock(return_value=4)
         def opened(process,rights,result):
             result._obj.value=202
             return True
         native.adv.OpenProcessToken.side_effect=opened
-        result=native.child_observer_access(101,Path('fixed-built-observer.exe'),'owned-sid')
-        self.assertFalse(result['new_user_desktop_window_access_verified'])
-        native.token_identity.assert_called_once_with(101)
-        self.assertEqual(native.adv.OpenProcessToken.call_args.args[:2],(101,0xa))
-        actual_token=native.observer_access.call_args.args[0]
+        self.assertEqual(native.process_session_id(101),4)
+        self.assertEqual(native.adv.OpenProcessToken.call_args.args[:2],(101,0x8))
+        actual_token=native.token_session_id.call_args.args[0]
         self.assertEqual(actual_token.value,202)
         native.kernel.CloseHandle.assert_called_once_with(actual_token)
-        native.observer_access.side_effect=RuntimeError('context restoration unknown')
+        native.token_session_id.side_effect=RuntimeError('query unavailable')
         native.kernel.CloseHandle.reset_mock()
-        with self.assertRaisesRegex(RuntimeError,'context restoration unknown'):
-            native.child_observer_access(101,Path('fixed-built-observer.exe'),'owned-sid')
+        with self.assertRaisesRegex(RuntimeError,'query unavailable'):
+            native.process_session_id(101)
         native.kernel.CloseHandle.assert_called_once()
 
-    def test_foreign_or_elevated_child_never_reaches_access_impersonation(self):
+    def test_token_session_query_requires_exact_native_dword_response(self):
+        for returned in (0,2,4,8):
+            native=self.control_native()
+            def information(token,kind,value,size,length):
+                self.assertEqual((token,kind,size),(201,12,4))
+                value._obj.value=7; length._obj.value=returned
+                return True
+            native.adv.GetTokenInformation.side_effect=information
+            if returned==4:self.assertEqual(native.token_session_id(201),7)
+            else:
+                with self.assertRaisesRegex(RuntimeError,'response size'):
+                    native.token_session_id(201)
+
+    def test_foreign_or_elevated_child_never_reaches_session_observation(self):
         for identity in [('foreign-sid',False),('owned-sid',True)]:
             native=self.control_native(identity=identity)
-            native.observer_access=Mock()
+            native.process_session_id=Mock(); native.token_session_id=Mock()
             with self.assertRaisesRegex(RuntimeError,'foreign or elevated'):
-                native.child_observer_access(101,Path('fixed-built-observer.exe'),'owned-sid')
+                native.child_token_context(101,201,'owned-sid')
             native.adv.OpenProcessToken.assert_not_called()
-            native.observer_access.assert_not_called()
+            native.process_session_id.assert_not_called(); native.token_session_id.assert_not_called()
 
     def test_read_execute_access_does_not_imply_interactive_object_access(self):
         for station,desktop in ((0,105),(104,0),(0,0)):

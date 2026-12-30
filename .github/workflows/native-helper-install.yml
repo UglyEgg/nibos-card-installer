@@ -120,9 +120,9 @@ jobs:
           cargo test --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Build this candidate's isolated helper and standalone GUI without host dependency installation
         run: |
-          cargo build --locked --features standalone-core --bin nibos-card-installer
-          cargo build --locked --manifest-path crates/native-helper/Cargo.toml
-          python tools/build_macos_bootstrap.py --output out/macos-package-input/nibos-card-installer.app
+          cargo build --release --locked --features standalone-core --bin nibos-card-installer
+          cargo build --release --locked --manifest-path crates/native-helper/Cargo.toml
+          python tools/build_macos_bootstrap.py --profile release --output out/macos-package-input/nibos-card-installer.app
           python tools/build_macos_package.py --bundle out/macos-package-input/nibos-card-installer.app --output out/macos-package-fixture
       - name: Install only the new owned app/helper package, inspect it and remove its owned payload and receipts
         run: python tools/native/macos_package_probe.py --run-owned-package-fixture --confirm-disposable-host > package-lifecycle-result.json
@@ -142,6 +142,7 @@ jobs:
           assert result['commit']==os.environ['GITHUB_SHA']
           assert digest==report['sha256']==result['package_sha256']
           assert all(result[k] is True for k in ('native_package_installed','installed_payload_verified','owned_payload_and_receipts_removed'))
+          assert result['debug_payload'] is False
           PY
       - uses: actions/upload-artifact@v4
         if: success()

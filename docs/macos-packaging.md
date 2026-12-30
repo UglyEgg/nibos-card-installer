@@ -57,6 +57,14 @@ guard and does not qualify that guard or any installation/consent/hardware flow.
 
 ## Owned package lifecycle fixture
 
+The owned package workflow builds the GUI and isolated helper in release mode.
+After successful installation, startup and cleanup, its
+`macos-lifecycle-development-package-*` artifact retains that exact tested
+package, its checksum report and its lifecycle result. The upload guard requires
+matching package digests, the same source commit, confirmed cleanup and a
+non-debug GUI. These remain unsigned development artifacts; signing, ordinary
+consent and card-operation qualification are separate gates.
+
 The separately approved disposable helper workflow now includes a package fixture.
 Ordinary development pushes still only build/audit packages. The owned fixture
 requires a new application namespace, absent Finder launcher and absent component
