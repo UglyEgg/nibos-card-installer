@@ -595,16 +595,29 @@ mod tests {
             .unwrap();
         ready_receive.recv_timeout(Duration::from_secs(5)).unwrap();
         let start = Instant::now();
+        let initial = endpoint.send_with_idle_timeout(&true, Duration::from_millis(250));
         let payload = vec![7u8; 16384];
         let mut failure = None;
         // The fixed pipe quota must fill long before this bounded total.
         for _ in 0..64 {
-            if let Err(error) = endpoint.send_with_idle_timeout(&payload, Duration::from_millis(50))
+            if initial.is_err() {
+                break;
+            }
+            if let Err(error) =
+                endpoint.send_with_idle_timeout(&payload, Duration::from_millis(250))
             {
                 failure = Some(error);
                 break;
             }
         }
+        // Independent backpressure observation: this deliberately invalidated
+        // test channel still cannot accept even one raw byte. A mere scheduler
+        // delay before a write must not satisfy the full-pipe timeout oracle.
+        let full = match endpoint.file.write(&[0]) {
+            Ok(0) => true,
+            Err(error) => error.raw_os_error() == Some(ERROR_NO_DATA as i32),
+            Ok(_) => false,
+        };
         let invalidated = endpoint
             .send(&true)
             .err()
@@ -613,6 +626,11 @@ mod tests {
         drop(endpoint);
         let _ = close_send.send(());
         client.join().unwrap().unwrap();
+        assert!(
+            initial.is_ok(),
+            "healthy initial frame did not fit: {initial:?}"
+        );
+        assert!(full, "timeout did not correspond to a full pipe");
         let error = failure.expect("unread peer accepted more than the pipe quota");
         assert!(
             error.chain().any(|cause| cause

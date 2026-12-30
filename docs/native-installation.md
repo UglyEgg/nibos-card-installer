@@ -63,7 +63,14 @@ cancellation so device flush/release can finish before the helper exits. A lost
 receipt still cannot mean success. The new ordinary native pipe regression keeps
 an authenticated peer alive without reading, fills the fixed quota, and requires
 the shorter stall error and immediate rejection of a subsequent frame. Its
-native result is pending; this test opens no device or privileged helper.
+initial native result passed at `928f811` in
+[run 52649632443](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52649632443),
+Windows job 162931453445 (51 ordinary tests passed, two media tests ignored).
+A stronger control now requires a healthy initial frame and an independent
+single-byte write to show the pipe is full at timeout, while its peer remains
+alive. That control's native result is pending. This test opens no device or
+privileged helper; the run's separately approved owned-media results are not
+complete installed-path or hardware qualification.
 
 Elevated Windows source staging uses an anonymous, non-shared file under the
 verified protected helper directory, with a source-size-plus-1-GiB free-space
