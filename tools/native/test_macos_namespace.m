@@ -32,10 +32,42 @@ static acl_t entry_acl(acl_tag_t tag, acl_permset_mask_t mask) {
     assert(acl_set_permset_mask_np(entry, mask) == 0);
     return acl;
 }
+static void diagnose_namespace(int status) {
+    fprintf(stderr, "NIBOS_NAMESPACE_META={\"namespace_status\":%d}\n", status);
+    int parent = -1;
+    for (size_t i = 0; i < NODE_COUNT; ++i) {
+        int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+        int fd = i == 0 ? open("/", flags) : openat(parent, Components[i - 1], flags);
+        if (fd < 0) {
+            fprintf(stderr, "NIBOS_NAMESPACE_META={\"component\":%zu,\"open_status\":%d}\n", i, errno);
+            break;
+        }
+        struct stat metadata = {0}, entry = {0};
+        int code = protected_directory(fd, &metadata);
+        int match = i == 0 || (fstatat(parent, Components[i - 1], &entry, AT_SYMLINK_NOFOLLOW) == 0
+            && entry.st_dev == metadata.st_dev && entry.st_ino == metadata.st_ino);
+        // Fixed system components, numeric modes and predicates only. Never
+        // export directory names, node IDs, ACL subjects or signing information.
+        fprintf(stderr, "NIBOS_NAMESPACE_META={\"component\":%zu,\"protection_status\":%d,\"root_owned\":%d,\"mode\":%u,\"entry_matches_open\":%d}\n",
+            i, code, metadata.st_uid == 0, (unsigned)(metadata.st_mode & 0777), match);
+        if (parent >= 0) assert(close(parent) == 0);
+        parent = fd;
+        if (code) break;
+    }
+    if (parent >= 0) assert(close(parent) == 0);
+}
 int main(int argc, const char **argv) {
     assert(geteuid() != 0);
     assert(argc == 1 || (argc == 2 && (!strcmp(argv[1], "--expect-available")
-        || !strcmp(argv[1], "--expect-rejected") || !strcmp(argv[1], "--hold-replacement"))));
+        || !strcmp(argv[1], "--expect-rejected") || !strcmp(argv[1], "--hold-replacement")
+        || !strcmp(argv[1], "--inspect-fixed-prefix"))));
+    if (argc == 2 && !strcmp(argv[1], "--inspect-fixed-prefix")) {
+        void *owner = NULL;
+        int code = nibos_macos_namespace_open(&owner);
+        if (owner) assert(nibos_macos_namespace_release(owner) == 0);
+        diagnose_namespace(code);
+        return 0; // Diagnostic, not successful installed-namespace qualification.
+    }
     if (argc == 2 && !strcmp(argv[1], "--hold-replacement")) {
         void *owner = NULL;
         assert(nibos_macos_namespace_open(&owner) == 0 && owner);
@@ -92,7 +124,10 @@ int main(int argc, const char **argv) {
         if (attempt == 1) before = descriptor_count();
         void *owner = NULL;
         int code = nibos_macos_namespace_open(&owner);
-        if (argc == 2 && !strcmp(argv[1], "--expect-available")) assert(code == 0);
+        if (argc == 2 && !strcmp(argv[1], "--expect-available")) {
+            if (code) diagnose_namespace(code);
+            assert(code == 0);
+        }
         if (argc == 2 && !strcmp(argv[1], "--expect-rejected")) assert(code == EACCES);
         if (code == 0) {
             assert(owner && nibos_macos_namespace_revalidate(owner) == 0);

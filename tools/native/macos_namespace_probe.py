@@ -21,6 +21,11 @@ DRIVER = ROOT / 'out/native-owned-namespace/namespace-smoke'
 def command(*args):
     run = subprocess.run(list(map(str, args)), capture_output=True, timeout=30)
     if run.returncode or len(run.stdout) > 16384 or len(run.stderr) > 16384:
+        if Path(str(args[0])) == DRIVER and len(run.stderr) <= 16384:
+            diagnostic = [json.loads(line.split(b'=', 1)[1]) for line in run.stderr.splitlines()
+                          if line.startswith(b'NIBOS_NAMESPACE_META=')]
+            if diagnostic:
+                raise RuntimeError('owned namespace predicate failed: ' + json.dumps(diagnostic))
         raise RuntimeError(f'owned namespace command {Path(str(args[0])).name} failed')
     return run
 
