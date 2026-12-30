@@ -60,7 +60,19 @@ arbitrary child-open error never passes. After release, the test waits within a
 fixed deadline for the exact child service and both nodes to return; the outer
 fixture then remounts it and checks the sentinel. These assertions concern the
 owned fixture only; no production admission predicate or data opener is relaxed.
-The revised child control still requires a native result.
+The revised child control passed on Intel and Apple Silicon at `da5001c` in
+[run 52653373273](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52653373273)
+(jobs 162943802497 and 162943802438). Both jobs also passed the whole-filesystem,
+busy-volume, read-only rejection, remount/sentinel and raw-I/O/readback controls.
+Windows passed its separate owned VHD checks in the same run. These are bounded
+64 MiB virtual-media component results, not positive production-card admission,
+installed full-image transactions, GUI consent, a removable reader or boot.
+
+The test-only service observer distinguishes a failed query from successful
+absence. Apple's [IOKitLib header](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.h)
+allows a successful matching query to return a null iterator when nothing matches;
+that is accepted only as no matching child service. Nonzero status, ambiguous
+matches or invalidated iterators remain errors.
 
 The mounted tests transfer their preparation descriptor to a dedicated child
 process. A pipe acknowledges that the parent closed its alias; the child then

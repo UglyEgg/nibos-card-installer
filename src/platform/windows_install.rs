@@ -5,6 +5,7 @@ use super::{
     windows_media::{Choice, Lease},
 };
 use crate::{
+    native_client::Upload,
     native_install::PreparedInstall,
     native_stream::{self, Channel},
 };
@@ -89,18 +90,21 @@ pub fn run() -> std::io::Result<()> {
     }
 }
 
-struct Responses {
-    stop: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<Result<()>>>,
-}
-impl Drop for Responses {
-    fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+impl crate::native_client::SelectionIntent for Choice {
+    fn capacity(&self) -> u64 {
+        self.capacity
     }
 }
+impl crate::native_client::OperationOwner for super::windows_launcher::Installation {
+    type Connection = Endpoint;
+    fn channel(&mut self) -> Result<Endpoint> {
+        Self::channel(self)
+    }
+    fn finish(self) -> Result<()> {
+        Self::finish(self)
+    }
+}
+
 /// Runs on an operation worker after the UI's explicit erase confirmation.
 /// A helper review is confirmed only when every source field and the held
 /// capacity still match that approved intent. No changed review is auto-accepted.
@@ -138,219 +142,15 @@ pub fn install(
     transfer(image, intent, cancel, progress, upload, owner)
 }
 
-struct Upload {
-    file: std::fs::File,
-    length: u64,
-    name: String,
-}
-impl Upload {
-    fn open(image: &crate::image::CheckedImage) -> Result<Self> {
-        let file = crate::platform::open_regular(&image.path)?;
-        let length = file.metadata()?.len();
-        ensure!(
-            length > 0 && length <= 32 * 1024 * 1024 * 1024,
-            "invalid source length"
-        );
-        let name = image
-            .path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .context("source filename is invalid")?
-            .to_owned();
-        Ok(Self { file, length, name })
-    }
-    fn intent(
-        &self,
-        image: &crate::image::CheckedImage,
-        card: Choice,
-        settings: Option<crate::provision::Settings>,
-        large_target_acknowledged: bool,
-        allow_unmount: bool,
-    ) -> crate::native_stream::Intent<Choice> {
-        crate::native_stream::Intent {
-            source: crate::native_stream::Source {
-                name: self.name.clone(),
-                compressed_sha256: image.compressed_sha256.clone(),
-                compressed_bytes: self.length,
-            },
-            card,
-            settings,
-            large_target_acknowledged,
-            allow_unmount,
-        }
-    }
-}
-
 fn transfer(
     image: &crate::image::CheckedImage,
     intent: crate::native_stream::Intent<Choice>,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(&str, u64, u64),
+    progress: impl FnMut(&str, u64, u64),
     upload: Upload,
-    mut owner: super::windows_launcher::Installation,
+    owner: super::windows_launcher::Installation,
 ) -> Result<crate::native_transaction::Receipt> {
-    use crate::{
-        native_stream::{Command, Event, Wire},
-        native_transaction::Outcome,
-    };
-    use std::{
-        io::Read,
-        sync::{atomic::Ordering, mpsc},
-        time::{Duration, Instant},
-    };
-    let Upload {
-        file: mut source,
-        length,
-        ..
-    } = upload;
-    let channel = owner.channel()?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let mut reader = Wire::new(channel.operation_reader(stop.clone())?);
-    let terminal = Arc::new(AtomicBool::new(false));
-    let reader_terminal = terminal.clone();
-    let (send, receive) = mpsc::sync_channel(2);
-    let reader_stop = stop.clone();
-    let worker = std::thread::spawn(move || -> Result<()> {
-        loop {
-            let event: Event = reader.receive()?;
-            let done = matches!(event, Event::Result { .. });
-            if done {
-                reader_terminal.store(true, Ordering::SeqCst);
-            }
-            let mut pending = event;
-            loop {
-                ensure!(
-                    !reader_stop.load(Ordering::SeqCst),
-                    "controller stopped reading responses"
-                );
-                match send.try_send(pending) {
-                    Ok(()) => break,
-                    Err(mpsc::TrySendError::Full(event)) => {
-                        pending = event;
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => return Err(error).context("controller response receiver closed"),
-                }
-            }
-            if done {
-                return Ok(());
-            }
-        }
-    });
-    let mut writer = Wire::new(channel);
-    let responses = Responses {
-        stop,
-        worker: Some(worker),
-    };
-    let result = (|| -> Result<crate::native_transaction::Receipt> {
-        let capacity = intent.card.capacity;
-        writer.send(Command::Begin { intent })?;
-        let mut left = length;
-        let mut buffer = vec![0; native_stream::SOURCE_CHUNK];
-        let mut primary = None;
-        let mut last = Instant::now() - Duration::from_secs(1);
-        while left > 0 && !cancel.load(Ordering::SeqCst) && !terminal.load(Ordering::SeqCst) {
-            let n = left.min(buffer.len() as u64) as usize;
-            if let Err(error) = source.read_exact(&mut buffer[..n]) {
-                primary = Some(anyhow::Error::new(error).context("read approved source"));
-                break;
-            }
-            writer.send(Command::<Choice>::Chunk {
-                bytes: buffer[..n].to_vec(),
-            })?;
-            left -= n as u64;
-            if last.elapsed() >= Duration::from_millis(250) {
-                progress("Sending verified image", length - left, length);
-                last = Instant::now();
-            }
-        }
-        let mut cancel_sent = false;
-        if !terminal.load(Ordering::SeqCst) {
-            if left == 0 && !cancel.load(Ordering::SeqCst) {
-                writer.send(Command::<Choice>::End {})?;
-            } else {
-                writer.send(Command::<Choice>::Cancel {})?;
-                cancel_sent = true;
-            }
-        }
-        let mut reviewed = false;
-        loop {
-            if cancel.load(Ordering::SeqCst) && !cancel_sent && !terminal.load(Ordering::SeqCst) {
-                writer.send(Command::<Choice>::Cancel {})?;
-                cancel_sent = true;
-            }
-            let event = match receive.recv_timeout(Duration::from_millis(50)) {
-                Ok(event) => event,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(error) => {
-                    return Err(error).context(
-                        "helper terminal receipt is unavailable; card outcome is unknown",
-                    );
-                }
-            };
-            match event {
-                Event::Checking { phase, done, total } | Event::Progress { phase, done, total } => {
-                    progress(&phase, done, total)
-                }
-                Event::Ready { review } => {
-                    ensure!(
-                        !reviewed && left == 0 && primary.is_none(),
-                        "helper review arrived outside the expected state"
-                    );
-                    reviewed = true;
-                    let same = review.protocol == native_stream::PROTOCOL
-                        && review.capacity == capacity
-                        && review.image.edition == image.edition.label()
-                        && review.image.version == image.version
-                        && review.image.compressed_sha256 == image.compressed_sha256
-                        && review.image.raw_sha256 == image.raw_sha256
-                        && review.image.raw_bytes == image.raw_bytes
-                        && review.image.minimum_capacity == image.data_start + 1024 * 1024
-                        && review.confirmation.len() == 64;
-                    if !same {
-                        primary = Some(anyhow::anyhow!(
-                            "helper review differs from the approved image/card; no confirmation sent"
-                        ));
-                    }
-                    if cancel_sent {
-                        continue;
-                    }
-                    if primary.is_some() || cancel.load(Ordering::SeqCst) {
-                        writer.send(Command::<Choice>::Cancel {})?;
-                        cancel_sent = true;
-                    } else {
-                        writer.send(Command::<Choice>::Confirm {
-                            confirmation: review.confirmation,
-                        })?;
-                    }
-                }
-                Event::Result { receipt } => {
-                    ensure!(
-                        receipt.outcome != Outcome::Complete || reviewed,
-                        "helper claimed completion without an approved review"
-                    );
-                    writer.send(Command::<Choice>::Acknowledge {})?;
-                    if let Some(primary) = primary {
-                        return Err(primary.context(format!(
-                            "helper cleanup completed: {}; card may be incomplete: {}",
-                            receipt.cleanup_completed, receipt.card_may_be_incomplete
-                        )));
-                    }
-                    return Ok(receipt);
-                }
-            }
-        }
-    })();
-    drop(responses); // Stop and close the response duplicate before closing the controller.
-    drop(writer);
-    let completion = owner.finish();
-    match (result, completion) {
-        (Ok(receipt), Ok(())) => Ok(receipt),
-        (Err(primary), Err(cleanup)) => {
-            Err(primary.context(format!("helper completion also failed: {cleanup:#}")))
-        }
-        (Err(error), _) | (_, Err(error)) => Err(error),
-    }
+    crate::native_client::transfer(image, intent, cancel, progress, upload, owner)
 }
 
 #[cfg(test)]

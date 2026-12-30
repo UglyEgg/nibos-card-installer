@@ -28,3 +28,6 @@ pub mod media_policy;
 pub mod native_transaction;
 
 pub mod native_stream;
+
+#[cfg(any(windows, test))]
+pub(crate) mod native_client;

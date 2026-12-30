@@ -17,6 +17,22 @@ declared byte count before the OS card factory runs. Uploads, validation and
 writing remain cancellable. A duplicate begin, source overrun, early confirmation
 or unknown field is rejected. Linux protocol 1 is unchanged.
 
+The unprivileged `native_client` controller now owns the common upload, review,
+cancellation and receipt exchange. Its platform owner must supply an already
+authenticated channel and retain the exact helper until its completion is checked.
+Windows uses this controller through its existing launcher and admission producer.
+Mac still requires its authenticated operation owner; extracting shared behavior
+does not enable its bootstrap service or desktop card actions.
+
+The client confirms only an exact image/capacity review and refuses completion
+without that review. A complete receipt must also report successful cleanup, no
+possibly incomplete card and no error. Contradictory completion is rejected before
+acknowledgement; channel aliases close before the owned helper is joined. A
+receipt alone cannot override a failed helper exit. Ordinary protocol-peer tests
+exercise changed reviews, partial-upload cancellation, missing reviews,
+contradictory completion and unsuccessful helper exit using temporary files and
+memory channels. Installed helper and physical-reader qualification are separate.
+
 The OS factory must independently discover and protect system backing, establish
 stable identity, obtain the required volume claims and retain the opened card.
 Intent metadata is never a device capability. Windows admission currently checks

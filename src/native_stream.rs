@@ -87,6 +87,9 @@ pub struct Wire<T> {
     sequence: u64,
 }
 impl<T: Channel> Wire<T> {
+    pub(crate) fn await_controller_close(&self) -> Result<()> {
+        self.channel.await_controller_close()
+    }
     pub fn new(channel: T) -> Self {
         Self {
             channel,
@@ -475,21 +478,21 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
             Err(error) => return Err(error).context("native receipt was not acknowledged"),
         }
     }
-    output.channel.await_controller_close()
+    output.await_controller_close()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
-    struct Memory {
+    pub(crate) struct Memory {
         send: mpsc::SyncSender<Vec<u8>>,
         receive: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
         stop: Option<Arc<AtomicBool>>,
         until: Instant,
     }
     impl Memory {
-        fn pair() -> (Self, Self) {
+        pub(crate) fn pair() -> (Self, Self) {
             let (a, b) = mpsc::sync_channel(2);
             let (c, d) = mpsc::sync_channel(2);
             let until = Instant::now() + Duration::from_secs(5);
