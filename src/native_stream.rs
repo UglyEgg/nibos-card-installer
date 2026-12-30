@@ -192,15 +192,19 @@ impl Read for Input {
 }
 fn enqueue(send: &mpsc::SyncSender<Upload>, mut data: Upload, state: &State) -> Result<()> {
     loop {
-        state.check()?;
         ensure!(!state.stop.load(Ordering::SeqCst), "native session stopped");
+        // A rejected/cancelled source may still have bounded upload frames in
+        // flight. Drain them without feeding a stopped validator or losing Ack.
+        if state.token.is_requested() {
+            return Ok(());
+        }
         match send.try_send(data) {
             Ok(()) => return Ok(()),
             Err(mpsc::TrySendError::Full(value)) => {
                 data = value;
                 thread::sleep(Duration::from_millis(5));
             }
-            Err(mpsc::TrySendError::Disconnected(_)) => bail!("source receiver stopped"),
+            Err(mpsc::TrySendError::Disconnected(_)) => return Ok(()),
         }
     }
 }
@@ -236,7 +240,7 @@ fn pump<C: DeserializeOwned, T: Channel>(
             }
             Command::Chunk { bytes } => {
                 ensure!(
-                    state.phase.load(Ordering::SeqCst) == 0
+                    upload.is_some()
                         && !bytes.is_empty()
                         && bytes.len() <= SOURCE_CHUNK
                         && bytes.len() as u64 <= remaining,
@@ -251,17 +255,25 @@ fn pump<C: DeserializeOwned, T: Channel>(
             }
             Command::End {} => {
                 ensure!(
-                    remaining == 0
-                        && state
-                            .phase
-                            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
-                            .is_ok(),
+                    remaining == 0 && upload.is_some(),
                     "source ended at an unexpected boundary"
                 );
+                // Upload framing belongs to this pump. A source validation error
+                // can publish its terminal receipt before an already-sent End
+                // is scheduled; that End must not restart/advance the operation.
+                match state
+                    .phase
+                    .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+                {
+                    Ok(_) => {
+                        uploaded
+                            .try_send(())
+                            .context("source completion was not expected")?;
+                    }
+                    Err(4) => (),
+                    Err(_) => bail!("source ended at an unexpected boundary"),
+                }
                 drop(upload.take());
-                uploaded
-                    .try_send(())
-                    .context("source completion was not expected")?;
             }
             Command::Confirm { confirmation } => {
                 ensure!(
@@ -749,6 +761,106 @@ pub(crate) mod tests {
                 Event::Progress { .. } | Event::Checking { .. } => (),
                 Event::Ready { .. } => panic!("unexpected second review"),
             }
+        }
+    }
+    #[test]
+    fn rejected_source_accepts_its_in_flight_end_before_receipt_ack() {
+        for early_rejection in [false, true] {
+            let (client, server) = Memory::pair();
+            let worker = thread::spawn(move || {
+                serve::<u32, Device, _>(server, |_, _, _, _, _| -> Result<Device> {
+                    panic!("invalid source reached media admission")
+                })
+            });
+            let (mut response, mut command) = Wire::new(client)
+                .split(Arc::new(AtomicBool::new(false)))
+                .unwrap();
+            command
+                .send(Command::Begin {
+                    intent: Intent {
+                        source: Source {
+                            name: if early_rejection {
+                                "invalid.img.xz"
+                            } else {
+                                "dslot-test-rg-ds-plus.img.xz"
+                            }
+                            .into(),
+                            compressed_sha256: "00".repeat(32),
+                            compressed_bytes: 1,
+                        },
+                        card: 1_u32,
+                        large_target_acknowledged: false,
+                        allow_unmount: true,
+                        settings: None,
+                    },
+                })
+                .unwrap();
+            if !early_rejection {
+                command
+                    .send(Command::<u32>::Chunk { bytes: vec![0] })
+                    .unwrap();
+            }
+            // Force rejection BEFORE the remaining valid upload tail arrives;
+            // do not depend on the scheduler to reproduce the Windows ordering.
+            let receipt = receive_result(&mut response);
+            assert_eq!(receipt.outcome, Outcome::Failed);
+            assert!(receipt.cleanup_completed && !receipt.card_may_be_incomplete);
+            if early_rejection {
+                command
+                    .send(Command::<u32>::Chunk { bytes: vec![0] })
+                    .unwrap();
+            }
+            command.send(Command::<u32>::End {}).unwrap();
+            command.send(Command::<u32>::Acknowledge {}).unwrap();
+            drop(command);
+            drop(response);
+            worker.join().unwrap().unwrap();
+        }
+    }
+    #[test]
+    fn terminal_upload_drain_still_rejects_overrun_early_end_and_duplicate_end() {
+        for fault in ["overrun", "early_end", "duplicate_end"] {
+            let (client, server) = Memory::pair();
+            let worker = thread::spawn(move || {
+                serve::<u32, Device, _>(server, |_, _, _, _, _| -> Result<Device> {
+                    panic!("rejected source reached media admission")
+                })
+            });
+            let (mut response, mut command) = Wire::new(client)
+                .split(Arc::new(AtomicBool::new(false)))
+                .unwrap();
+            command
+                .send(Command::Begin {
+                    intent: Intent {
+                        source: Source {
+                            name: "invalid.img.xz".into(),
+                            compressed_sha256: "00".repeat(32),
+                            compressed_bytes: 1,
+                        },
+                        card: 1_u32,
+                        large_target_acknowledged: false,
+                        allow_unmount: true,
+                        settings: None,
+                    },
+                })
+                .unwrap();
+            assert_eq!(receive_result(&mut response).outcome, Outcome::Failed);
+            match fault {
+                "overrun" => command
+                    .send(Command::<u32>::Chunk { bytes: vec![0; 2] })
+                    .unwrap(),
+                "early_end" => command.send(Command::<u32>::End {}).unwrap(),
+                _ => {
+                    command
+                        .send(Command::<u32>::Chunk { bytes: vec![0] })
+                        .unwrap();
+                    command.send(Command::<u32>::End {}).unwrap();
+                    command.send(Command::<u32>::End {}).unwrap();
+                }
+            }
+            drop(command);
+            drop(response);
+            assert!(worker.join().unwrap().is_err(), "{fault}");
         }
     }
     #[test]

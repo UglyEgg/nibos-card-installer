@@ -63,7 +63,12 @@ chunks are at most 16 KiB;
 the receiver queues at most two. The explicit end message must follow exactly the
 declared byte count before the OS card factory runs. Uploads, validation and
 writing remain cancellable. A duplicate begin, source overrun, early confirmation
-or unknown field is rejected. Linux protocol 1 is unchanged.
+or unknown field is rejected. A rejected/cancelled source can still have valid
+upload frames in flight: the helper drains only that bounded original upload
+until receipt acknowledgement, without advancing the terminal operation or
+admitting media. Early/duplicate End and excess bytes remain invalid. Upload
+framing is tracked independently from the operation's terminal state. Linux
+protocol 1 is unchanged.
 
 The unprivileged `native_client` controller now owns the common upload, review,
 cancellation and receipt exchange. Its platform owner must supply an already
