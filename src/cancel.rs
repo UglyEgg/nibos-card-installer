@@ -105,18 +105,14 @@ impl<R: Read + crate::platform::PipeRead> Read for Reader<R> {
             return Ok(0);
         }
         loop {
-            if self.cancel.is_requested() {
-                return Err(io::Error::other(Cancelled));
-            }
+            self.cancel.check_io()?;
             let ready = match self.inner.wait_readable() {
                 Ok(ready) => ready,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             };
             if ready {
-                if self.cancel.is_requested() {
-                    return Err(io::Error::other(Cancelled));
-                }
+                self.cancel.check_io()?;
                 return self.inner.read(buffer);
             }
         }
