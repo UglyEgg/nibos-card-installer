@@ -8,7 +8,9 @@ It does not validate executable files, code signatures or callers, and is not
 used to enable GUI card actions or add a bootstrap method.
 
 Each directory must be root-owned, lack group/other write bits and have a
-retrievable valid native ACL. Deny entries and read/search grants are allowed;
+successful native metadata/security snapshot. An explicitly absent extended ACL
+is allowed; a present ACL must be valid. Retrieval errors remain failures. Deny
+entries and read/search grants are allowed;
 ACL grants to change data, children, attributes, security or ownership are
 rejected. Unknown grant permissions and oversized ACLs also reject. A restrictive
 POSIX mode alone cannot conceal an ACL write grant.
@@ -48,3 +50,12 @@ old holder to remain invalid while fresh inspection succeeds. Cleanup checks
 owned identities and uses empty-directory removal, never recursive deletion.
 These remain namespace tests: no application payload, signature, authorization,
 service or device is supplied by this fixture.
+
+ACL absence is obtained from `fstatx_np` followed by
+`filesec_query_property(FILESEC_ACL)`, on the retained descriptor. It is never
+inferred by accepting an `acl_get_fd_np` error. Apple's
+[ACL retrieval implementation](https://github.com/apple-oss-distributions/Libc/blob/main/posix1e/acl_file.c)
+uses the same metadata snapshot and its
+[property accessor](https://github.com/apple-oss-distributions/Libc/blob/main/gen/filesec.c)
+returns `ENOENT` for an absent property; the convenience API alone cannot
+distinguish that case from an unsuccessful metadata lookup.

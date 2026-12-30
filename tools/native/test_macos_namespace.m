@@ -92,6 +92,14 @@ int main(int argc, const char **argv) {
     assert(nibos_macos_namespace_revalidate(broken) == EBADF);
     assert(nibos_macos_namespace_revalidate(broken) == ESTALE);
     assert(nibos_macos_namespace_release(broken) == 0);
+    // Exercise native property absence separately from a populated write ACL.
+    filesec_t security = filesec_init();
+    assert(security && readonly_security(security) == 0);
+    acl_t granted = entry_acl(ACL_EXTENDED_ALLOW, ACL_WRITE_DATA);
+    assert(filesec_set_property(security, FILESEC_ACL, &granted) == 0);
+    assert(readonly_security(security) == EACCES);
+    assert(acl_free(granted) == 0);
+    filesec_free(security);
     acl_t empty = acl_init(0);
     assert(empty && readonly_acl(empty) == 0);
     assert(acl_free(empty) == 0);

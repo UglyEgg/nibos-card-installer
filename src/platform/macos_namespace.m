@@ -35,13 +35,26 @@ static int readonly_acl(acl_t acl) {
     }
     return E2BIG;
 }
-static int protected_directory(int fd, struct stat *metadata) {
-    if (fstat(fd, metadata) != 0) return errno;
-    if (!S_ISDIR(metadata->st_mode) || metadata->st_uid != 0 || (metadata->st_mode & 022)) return EACCES;
-    acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
-    if (!acl) return errno ? errno : EIO;
+static int readonly_security(filesec_t security) {
+    int present = 0;
+    if (filesec_query_property(security, FILESEC_ACL, &present) != 0) return errno ? errno : EIO;
+    // A successful fstatx snapshot can explicitly contain no extended ACL.
+    // Do not confuse this with an ACL retrieval failure (including ENOENT).
+    if (!present) return 0;
+    acl_t acl = NULL;
+    if (filesec_get_property(security, FILESEC_ACL, &acl) != 0) return errno ? errno : EIO;
     int code = readonly_acl(acl);
-    if (acl_free(acl) != 0) return EIO;
+    if (acl && acl_free(acl) != 0) return EIO;
+    return code;
+}
+static int protected_directory(int fd, struct stat *metadata) {
+    filesec_t security = filesec_init();
+    if (!security) return errno ? errno : ENOMEM;
+    int code = 0;
+    if (fstatx_np(fd, metadata, security) != 0) code = errno ? errno : EIO;
+    else if (!S_ISDIR(metadata->st_mode) || metadata->st_uid != 0 || (metadata->st_mode & 022)) code = EACCES;
+    else code = readonly_security(security);
+    filesec_free(security);
     return code;
 }
 int nibos_macos_namespace_release(void *raw) {
