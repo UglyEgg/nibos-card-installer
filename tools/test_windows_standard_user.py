@@ -30,20 +30,20 @@ class StandardUserTests(unittest.TestCase):
         positive = {'success', 'children_settled', 'normal_user_token_verified', 'visible_window_station_verified'}
         negative = {'cli_no_window_rejected', 'stable_visible_window', 'event_loop_responded',
                     'normal_close_exit_zero', 'physical_device_opened', 'standard_user_consent_qualified', 'pixels_or_interaction_qualified'}
-        return {'sid':'owned-sid', 'nonce':'owned-nonce', 'worker_returncode':0,
+        return {'sid':'owned-sid', 'nonce':'owned-nonce', 'pid':123, 'worker_returncode':0,
                 'report':dict.fromkeys(positive, True) | dict.fromkeys(negative, False) | {'width':0,'height':0,'error':None}}
 
     def test_wrong_identity_failure_or_excessive_claim_is_not_a_preflight_pass(self):
         value = self.receipt()
-        self.assertEqual(fixture.validate_receipt(value, 'owned-sid', 'owned-nonce'), value['report'])
-        for key, changed in [('sid','foreign'), ('nonce','old'), ('worker_returncode',False), ('worker_returncode',1)]:
+        self.assertEqual(fixture.validate_receipt(value, 'owned-sid', 'owned-nonce',123), value['report'])
+        for key, changed in [('sid','foreign'), ('nonce','old'), ('pid',124), ('pid',True), ('worker_returncode',False), ('worker_returncode',1)]:
             bad = copy.deepcopy(value); bad[key] = changed
-            with self.assertRaises(RuntimeError): fixture.validate_receipt(bad,'owned-sid','owned-nonce')
+            with self.assertRaises(RuntimeError): fixture.validate_receipt(bad,'owned-sid','owned-nonce',123)
         for key, changed in [('success',False), ('children_settled',False), ('visible_window_station_verified',False),
                              ('normal_user_token_verified',1), ('physical_device_opened',True),
                              ('stable_visible_window',True), ('width',False), ('height',788), ('error','failed')]:
             bad = copy.deepcopy(value); bad['report'][key] = changed
-            with self.assertRaises(RuntimeError): fixture.validate_receipt(bad,'owned-sid','owned-nonce')
+            with self.assertRaises(RuntimeError): fixture.validate_receipt(bad,'owned-sid','owned-nonce',123)
 
     def test_unknown_child_never_queries_or_deletes_an_account_or_profile(self):
         native = Mock()

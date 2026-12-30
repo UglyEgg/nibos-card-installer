@@ -152,6 +152,9 @@ Users-only membership, logs on with a random memory-held password, and clears
 the password buffer. It binds the suspended child to the new SID and native
 unelevated token before resuming it. The native window-station preflight runs
 under that account with a minimal user environment and no workflow credentials.
+The retained child is the native observer itself, with no interpreter trampoline.
+It writes a bounded exclusive receipt carrying its own PID and the parent's
+nonce; the parent obtains the SID and exit status from the kernel process handle.
 No existing account, UAC rule or system authorization policy is modified.
 
 This workflow requires either its explicit default-false dispatch approval or a

@@ -26,9 +26,9 @@ use windows_sys::Win32::{
         GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
     },
     System::Threading::{
-        CREATE_SUSPENDED, CreateProcessWithTokenW, GetCurrentProcess, GetExitCodeProcess,
-        OpenProcessToken, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess,
-        WaitForSingleObject,
+        CREATE_SUSPENDED, CreateProcessWithTokenW, GetCurrentProcess, GetCurrentProcessId,
+        GetExitCodeProcess, OpenProcessToken, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
+        TerminateProcess, WaitForSingleObject,
     },
     UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
@@ -423,7 +423,7 @@ fn observe(child: &mut Child, control: bool, report: &mut Report) -> Result<()> 
     }
 }
 
-fn host_preflight(report: &mut Report) -> Result<OwnedHandle> {
+fn host_context() -> Result<()> {
     ensure!(
         std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
@@ -433,6 +433,10 @@ fn host_preflight(report: &mut Report) -> Result<OwnedHandle> {
         std::env::var_os("SLINT_BACKEND").is_none() && std::env::var_os("SLINT_RENDERER").is_none(),
         "renderer overrides are not allowed"
     );
+    Ok(())
+}
+fn host_preflight(report: &mut Report) -> Result<OwnedHandle> {
+    host_context()?;
     let token = normal_user_token()?;
     report.normal_user_token_verified = true;
     visible_station()?;
@@ -484,6 +488,38 @@ pub fn run(preflight_only: bool) -> Report {
     report
 }
 
+fn record_nonce(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The account owner launches THIS native observer directly. No interpreter or
+/// inherited console is needed in the new logon. Only an actual unelevated
+/// process may publish its bounded, exclusive receipt in its own user temp dir.
+pub fn record_preflight() -> Result<bool> {
+    use std::io::Write;
+    host_context()?;
+    unelevated(&token(unsafe { GetCurrentProcess() })?)?;
+    let nonce = std::env::var("NIBOS_STANDARD_USER_NONCE")?;
+    ensure!(record_nonce(&nonce), "invalid standard-user receipt nonce");
+    let report = run(true);
+    let success = report.success;
+    let data = serde_json::to_vec(&serde_json::json!({
+        "nonce":nonce,"pid":unsafe { GetCurrentProcessId() },"report":report
+    }))?;
+    ensure!(
+        data.len() <= 16384,
+        "standard-user receipt exceeds its bound"
+    );
+    let path = std::env::temp_dir().join(format!("nibos-standard-user-{nonce}.json"));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(&data)?;
+    file.sync_all()?;
+    Ok(success)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,5 +529,19 @@ mod tests {
             assert!(!suitable(width, height));
         }
         assert!(suitable(860, 788));
+    }
+    #[test]
+    fn receipt_nonce_cannot_redirect_a_file_write() {
+        assert!(record_nonce(&"a0".repeat(16)));
+        for value in [
+            "",
+            "../other",
+            "C:\\other",
+            &"a".repeat(31),
+            &"A".repeat(32),
+            &"a".repeat(33),
+        ] {
+            assert!(!record_nonce(value));
+        }
     }
 }
