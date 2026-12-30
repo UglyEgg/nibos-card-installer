@@ -1,5 +1,31 @@
 # Native installation transaction
 
+## Prepared full-image owned-capability worker
+
+`tools/full-image-worker` is a separate, non-shipped integration executable for
+explicitly approved, newly created 8 GiB virtual media on disposable native
+runners. It calls the product library's `PreparedInstall`, `Ready` transaction,
+fresh writer, provisioning and readback code. The only device input is a
+parent-transferred handle; there is no target-path argument or production
+admission override. Source validation precedes consuming that capability, and
+the parent must close its preparation alias before data access.
+
+On Mac it uses the existing registry-binding, claim and exclusive-data
+constructors. On Windows it exercises the native byte adapter on the owned raw
+handle; this does **not** qualify production volume admission or its claims.
+The fixture size remains below the nominal 16 GB production-card threshold.
+The receipt is reported only after the shared transaction releases its lease.
+Wrong-confirmation and pre-write cancellation cases use that same transaction.
+
+The current `native-full-image.yml` stage compiles the worker, tests its guard
+and capacity separation, and requires refusal without explicit media approval.
+It creates no media. The parent creation/identity/independent readback controller
+and native runs are still pending; the worker is not yet a passing full-image
+test. Native GUI card gates, ordinary consent and physical-reader qualification
+remain unchanged.
+
+## Staged product transaction
+
 The macOS and Windows desktop card-writing actions are still disabled. The
 following shared components are implemented underneath those actions; they do
 not yet constitute an end-to-end native installer or hardware qualification.

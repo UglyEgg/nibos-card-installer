@@ -1,0 +1,44 @@
+name: Owned full-image worker compile gate (no media)
+on:
+  push:
+    branches: [native-full-image-approved]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: 1
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt
+      - name: Compile the real shared source/transaction/native I/O without a GUI or device
+        run: |
+          cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
+          cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
+          cargo build --locked --manifest-path tools/full-image-worker/Cargo.toml
+      - name: Missing explicit media approval must stop before any source or device access
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os,pathlib,subprocess
+          name='nibos-owned-full-image-worker'+('.exe' if os.name=='nt' else '')
+          binary=pathlib.Path('tools/full-image-worker/target/debug')/name
+          env={k:v for k,v in os.environ.items() if k!='NIBOS_FULL_IMAGE_APPROVED'}
+          result=subprocess.run([str(binary)],env=env,capture_output=True,timeout=10)
+          assert result.returncode!=0 and result.stdout==b''
+          assert b'separately approved disposable 8 GiB' in result.stderr
+          PY
