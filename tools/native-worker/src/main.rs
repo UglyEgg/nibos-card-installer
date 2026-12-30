@@ -69,6 +69,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--ci-gui-host-preflight-file" {
+        if !windows_gui::record_preflight()? {
+            return Err(io::Error::other(
+                "owned standard-user preflight failed; consult bounded receipt",
+            )
+            .into());
+        }
+        return Ok(());
+    }
+    #[cfg(windows)]
     if args.len() == 1
         && (args[0] == "--ci-installed-gui-window" || args[0] == "--ci-gui-host-preflight")
     {

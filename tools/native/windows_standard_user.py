@@ -6,7 +6,6 @@ from ctypes import wintypes as W
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import stat
 import subprocess
@@ -211,8 +210,9 @@ class Native:
             raise RuntimeError('owned account is not exclusively in the built-in Users group')
 
 
-def validate_receipt(receipt, sid, nonce):
-    if not isinstance(receipt, dict) or receipt.get('sid') != sid or receipt.get('nonce') != nonce:
+def validate_receipt(receipt, sid, nonce, pid):
+    if (not isinstance(receipt, dict) or receipt.get('sid') != sid or receipt.get('nonce') != nonce
+            or type(receipt.get('pid')) is not int or receipt['pid'] != pid):
         raise RuntimeError('owned child receipt identity mismatch')
     report = receipt.get('report')
     positive = {'success', 'children_settled', 'normal_user_token_verified', 'visible_window_station_verified'}
@@ -225,7 +225,9 @@ def validate_receipt(receipt, sid, nonce):
             or any(report.get(key) is not False for key in negative)
             or any(type(report.get(key)) is not int or report[key] != 0 for key in ('width','height'))
             or report.get('error') is not None):
-        raise RuntimeError('standard-user host preflight was not qualified')
+        detail = report.get('error') if isinstance(report, dict) else None
+        raise RuntimeError('standard-user host preflight was not qualified'
+                           + (': ' + detail[:512] if isinstance(detail, str) else ''))
     return report
 
 
@@ -256,22 +258,6 @@ def cleanup(native, name, sid, profile, identity, settled):
     status = native.net.NetUserDel(None, name)
     if status or native.account_sid(name) is not None:
         raise RuntimeError('owned account removal was not confirmed')
-
-
-def child(nonce):
-    host_guard()
-    if not re.fullmatch('[a-f0-9]{32}', nonce): raise RuntimeError('invalid receipt nonce')
-    native = Native()
-    sid, elevated = native.token_identity(native.kernel.GetCurrentProcess())
-    if elevated: raise RuntimeError('the actual child is elevated')
-    worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
-    result = subprocess.run([str(worker), '--ci-gui-host-preflight'], capture_output=True, timeout=45)
-    if len(result.stdout) > 16384 or len(result.stderr) > 16384:
-        raise RuntimeError('bounded preflight output exceeded')
-    report = {'sid': sid, 'nonce': nonce, 'worker_returncode': result.returncode,
-              'report': json.loads(result.stdout)}
-    output = Path(os.environ['TEMP']) / ('nibos-standard-user-' + nonce + '.json')
-    with output.open('x', encoding='utf-8') as stream: json.dump(report, stream)
 
 
 def probe():
@@ -326,30 +312,39 @@ def probe():
             'PATH': str(Path(system) / 'System32') + ';' + system,
             'USERPROFILE': str(profile), 'USERNAME': name, 'APPDATA': str(profile / 'AppData/Roaming'),
             'LOCALAPPDATA': str(profile / 'AppData/Local'), 'TEMP': str(temporary), 'TMP': str(temporary),
-            'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted'}
+            'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+            'NIBOS_STANDARD_USER_NONCE': nonce}
         block = C.create_unicode_buffer('\0'.join(k + '=' + v for k,v in sorted(environment.items())) + '\0\0')
-        arguments = subprocess.list2cmdline([sys.executable, '-I', str(Path(__file__).resolve()), '--child-preflight', nonce])
+        worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+        if worker.is_symlink() or not worker.is_file() or worker.stat().st_file_attributes & 0x400:
+            raise RuntimeError('fixed native observer is missing or aliased')
+        arguments = subprocess.list2cmdline([str(worker), '--ci-gui-host-preflight-file'])
         if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
         command = C.create_unicode_buffer(arguments)
         startup = Startup(cb=C.sizeof(Startup))  # Inherit station; native API grants only this logon access.
-        native.check(native.adv.CreateProcessWithTokenW(token, 1, sys.executable, command, 0x404,
+        native.check(native.adv.CreateProcessWithTokenW(token, 1, str(worker), command, 0x404,
             block, system, C.byref(startup), C.byref(info)), 'owned suspended child creation')
         settled = False
         if native.token_identity(info.process) != (sid, False):
             raise RuntimeError('actual suspended child has the wrong SID or elevation')
         if native.kernel.ResumeThread(info.thread) != 1: raise RuntimeError('owned child resume failed')
         resumed = True
-        if native.kernel.WaitForSingleObject(info.process, 60000) != 0:
-            raise RuntimeError('owned preflight child did not complete; no concurrent cleanup')
+        wait = native.kernel.WaitForSingleObject(info.process, 60000)
+        if wait != 0:
+            raise RuntimeError('owned preflight child did not complete; wait status '
+                               + str(wait) + '; no concurrent cleanup')
         settled = True
         code = U32()
         native.check(native.kernel.GetExitCodeProcess(info.process, C.byref(code)), 'owned child exit')
-        if code.value: raise RuntimeError('owned preflight child failed; exit ' + str(code.value))
         path = temporary / ('nibos-standard-user-' + nonce + '.json')
         if path.is_symlink() or path.stat().st_file_attributes & 0x400 or not path.is_file() or path.stat().st_size > 16384:
             raise RuntimeError('owned child receipt is aliased, missing or oversized')
-        receipt = json.loads(path.read_bytes())
-        validate_receipt(receipt, sid, nonce)
+        data = json.loads(path.read_bytes())
+        if not isinstance(data, dict) or set(data) != {'nonce','pid','report'}:
+            raise RuntimeError('unexpected native observer receipt schema')
+        # SID and exit code come from the retained kernel child, never its file.
+        receipt = data | {'sid':sid, 'worker_returncode':code.value}
+        validate_receipt(receipt, sid, nonce, info.pid)
     except Exception as error:
         failures.append(error)
     finally:
@@ -377,12 +372,8 @@ def probe():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-approved-standard-user-preflight', action='store_true')
-    parser.add_argument('--child-preflight')
     args = parser.parse_args()
-    if args.child_preflight:
-        if args.run_approved_standard_user_preflight: parser.error('choose exactly one mode')
-        child(args.child_preflight)
-    elif args.run_approved_standard_user_preflight:
+    if args.run_approved_standard_user_preflight:
         print(json.dumps(probe(), sort_keys=True))
     else: parser.error('explicit separate standard-user preflight approval is required')
 
