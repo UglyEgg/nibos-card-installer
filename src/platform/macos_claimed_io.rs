@@ -355,8 +355,58 @@ mod tests {
         data.read_exact(&mut [0; 512])?;
         data.flush()?;
         data.release()?;
+        readonly_control(&name, size, identity)?;
         println!(
-            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released"
+            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released"
+        );
+        Ok(())
+    }
+
+    fn readonly_control(name: &str, capacity: u64, identity: u64) -> io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let observe = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                .open(raw_path(name)?)
+        };
+        // A separate read-only preparation, before any data work for this
+        // operation. No writer is being reopened or resumed after a failure.
+        let preparation = observe()?;
+        let claim = Claim::acquire(
+            &preparation,
+            capacity,
+            identity,
+            true,
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        drop(preparation);
+        let mut backup =
+            ClaimedIo::open_prepared(name, capacity, identity, DataAccess::ReadOnly, claim)?;
+        let mut before = [0; 512];
+        backup.read_exact(&mut before)?;
+        backup.rewind()?;
+        // A would-be writer must fail even when this hosted process is root.
+        // This is newly owned scratch media; a broken mode would fail the test
+        // and remain contained to its disposable image.
+        assert!(
+            backup.write(&[0xa5; 512]).is_err(),
+            "read-only capability accepted a write"
+        );
+        let busy = observe()
+            .err()
+            .expect("failed read-only write released exclusivity");
+        assert_eq!(busy.raw_os_error(), Some(libc::EBUSY), "{busy}");
+        backup.release()?;
+        // Independent observer after explicit release, still bound to the exact
+        // owned IOMedia. This is not production recovery/reopen behavior.
+        let mut observer =
+            SectorIo::new(NativeFile::from_selected(observe()?, capacity, identity)?)?;
+        let mut after = [0; 512];
+        observer.read_exact(&mut after)?;
+        assert_eq!(
+            before, after,
+            "read-only rejection changed the first sector"
         );
         Ok(())
     }

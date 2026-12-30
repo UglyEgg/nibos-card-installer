@@ -31,6 +31,11 @@ one `s1` FAT child, requires the same whole-disk ownership, and adds read/write
 contenders and a remount attempt for that child. Attachment correlation and
 child-to-parent metadata must agree; any unexpected entity rejects the fixture.
 This variant is prepared; native results remain pending.
+The first Intel attempt at `7808507` stopped at attachment/image ownership
+correlation before the child control ran (run `52643423218`, job `162910596755`).
+The two projections are now compared by exact entity set and count rather than
+order, with bounded mismatch diagnostics. Unexpected or mounted entities still
+reject. This correction needs a new native result.
 
 The mounted tests transfer their preparation descriptor to a dedicated child
 process. A pipe acknowledges that the parent closed its alias; the child then
@@ -42,6 +47,14 @@ coverage remain additional gates.
 This primitive does not establish target eligibility, running-system protection,
 cross-disk volume ownership or authenticated operation dispatch. Native GUI
 installation remains disabled until those gates and full transaction tests pass.
+
+An additional read-only control prepares a separate claim after the first data
+operation has released. It reads the first sector through a read-only exclusive
+descriptor, requires a write attempt to fail even as the hosted privileged user,
+and checks that failure retains exclusivity until explicit cleanup. A separately
+bound observer compares the first sector after release. The outer filesystem
+fixture also checks its sentinel after remount. This qualifies the access mode
+only; complete backup archive publication remains a separate integration gate.
 
 At `eedd1d1`, the exclusive transition and its rejection/release controls passed
 on Intel Mac in [run 52641563491](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52641563491),

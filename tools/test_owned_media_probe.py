@@ -98,6 +98,8 @@ class OwnedMediaGuards(unittest.TestCase):
             attached = {'system-entities': [whole, child]}
             info = {'images': [{'image-path': str(image.resolve()), 'system-entities': [whole, child]}]}
             self.assertEqual(probe.mac_device(attached, info, image, True), '/dev/disk7')
+            reversed_info = {'images': [info['images'][0] | {'system-entities': [child, whole]}]}
+            self.assertEqual(probe.mac_device(attached, reversed_info, image, True), '/dev/disk7')
             for nodes in [[whole], [whole, whole], [whole, child, child],
                           [whole, {'dev-entry': '/dev/disk70s1'}],
                           [whole, {'dev-entry': '/dev/disk7s2'}],

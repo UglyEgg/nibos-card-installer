@@ -48,8 +48,16 @@ def mac_device(attached, info, image, partitioned=False):
             or (partitioned and set(nodes) != {whole[0], whole[0] + 's1'})):
         raise RuntimeError('unexpected owned-image attachment topology')
     owned = [e.get('dev-entry') for e in matches[0].get('system-entities', [])]
-    if owned != nodes or any(e.get('mount-point') for e in entities):
-        raise RuntimeError('ambiguous or mounted owned image')
+    # The two native projections need not order whole/child entities alike.
+    # Require the same exact set and count; never accept a missing, duplicate or
+    # foreign entity merely because one expected node happens to be present.
+    mapping_equal = (len(owned) == len(nodes) and all(isinstance(n, str) for n in owned)
+                     and set(owned) == set(nodes))
+    mounted = any(e.get('mount-point') for e in entities)
+    if not mapping_equal or mounted:
+        detail = {'attachment_entities': len(nodes), 'image_entities': len(owned),
+                  'exact_mapping_matches': mapping_equal, 'attachment_has_mount_point': bool(mounted)}
+        raise RuntimeError('ambiguous or mounted owned image: ' + json.dumps(detail))
     return whole[0]
 
 
@@ -504,7 +512,7 @@ def mac_busy_probe(directory, partitioned=False):
                 else 'owned_mounted_preparation_binds_fresh_data')
         preparation, fd = fd, None  # The control consumes and closes this handle even on failure.
         owned_control(preparation, 'macos_claimed_io::tests::' + test,
-                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released',
+                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released',
                       transfer_preparation=True)
         observe_mount(False)
         mount_owned()
@@ -514,6 +522,8 @@ def mac_busy_probe(directory, partitioned=False):
                   'nonexclusive_control_allows_contenders': True,
                   'exclusive_data_open': True, 'raw_and_block_contenders_rejected': True,
                   'mount_rejected_while_data_open': True,
+                  'readonly_write_denied': True, 'readonly_rejection_keeps_exclusivity': True,
+                  'readonly_first_sector_unchanged': True,
                   'unmounted_after_busy_file_closed': True, 'sentinel_verified_after_remount': True,
                   'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0,
                   'partitioned_child_filesystem': partitioned}
