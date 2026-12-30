@@ -1,9 +1,16 @@
 # Native topology and resource ownership
 
-Status: topology assessment, metadata-only source collectors and a read-only
+This document records the earlier topology and regular-file ownership stage.
+Topology assessment, metadata-only source collectors and a read-only
 regular-file ownership proof are implemented. A hosted read-only smoke step now exercises native collection and diagnostic replay;
 its results require an exact passing candidate. Physical collector coverage remains
-unqualified. Installed-helper authentication and native device leases are not implemented.
+unqualified. Subsequent work adds a Windows authenticated operation dispatcher
+and native admission producer, plus a composed Mac media lease. See the current
+[native installation status](native-installation.md),
+[Windows helper trust](windows-helper-trust.md) and
+[Mac admission status](macos-admission.md) for their separate implementation and
+qualification boundaries. The generic diagnostic graph described here never
+becomes operation authority.
 The [local-session stage](native-session.md) adds same-user IPC and a read-only
 regular-file session, without installed-service authorization. macOS/Windows writing,
 backup and eject remain disabled. Nothing in this stage changes the existing Linux helper protocol 1.
@@ -128,7 +135,7 @@ need volume claims, an exclusively retained native handle and media-change/remov
 checks. A file ID, registry ID, disk number, UUID or serial alone cannot prove an
 unchanged insertion.
 
-## Proposed native helper contract — not yet an executable protocol
+## Contract established by this stage
 
 1. The GUI remains unprivileged and prepares only an intent. The helper independently
    validates the image, board/layout, capacity and source snapshot. Images/setup

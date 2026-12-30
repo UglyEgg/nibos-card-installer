@@ -4,8 +4,9 @@ Status: Linux remains the only enabled GUI physical-card backend. The
 `native-install-stream` checkpoint `8fc46a5` passed all four software build jobs,
 the macOS helper bridge checks, the Windows helper checks, and explicitly
 approved disposable-media probes. The Windows install transport/admission
-components exist; macOS production claims and both native desktop integrations
-remain incomplete. See [native installation](native-installation.md) for the
+components exist; macOS now has a composed admission/claim producer, while its
+authenticated operation dispatcher and both native desktop integrations remain
+incomplete. See [Mac admission](macos-admission.md) for the exact current scope. See [native installation](native-installation.md) for the
 current boundary. Earlier stages below are retained as qualified history.
 No macOS or Windows release or physical-card-support claim is made. The owner has
 neither native machine; hosted-runner checks run on `native-install-stream`.

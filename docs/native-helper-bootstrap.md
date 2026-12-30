@@ -74,8 +74,11 @@ The shipped native helper has its own minimal crate, `crates/native-helper`.
 It shares the actual platform entry points with the app but links no Slint UI.
 On Windows, build it with `RUSTFLAGS="-C target-feature=+crt-static"` and
 `--target x86_64-pc-windows-msvc`. Its version report must confirm the static CRT
-before the launcher can request elevation. This is a bootstrap prototype, with no
-card-operation dispatcher.
+before the launcher can request elevation. The Mac helper still accepts only its
+bootstrap probe. The Windows helper additionally implements the bounded
+[installation dispatcher](native-installation.md); its desktop card actions are
+still disabled pending integration and qualification. Bootstrap success alone
+does not establish that either platform can install a card.
 
 `tools/native/helper_install_probe.py` and the opt-in
 `native-helper-install-approved` workflow implement the separately approved disposable-VM check.

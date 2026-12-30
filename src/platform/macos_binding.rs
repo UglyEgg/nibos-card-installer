@@ -197,9 +197,16 @@ pub(crate) fn child_service_present(name: &str) -> io::Result<bool> {
         return Err(io::Error::other("cannot allocate owned partition lookup"));
     }
     let mut raw = 0;
-    if unsafe { IOServiceGetMatchingServices(0, matching.cast_const(), &mut raw) } != 0 || raw == 0
-    {
-        return Err(io::Error::other("cannot query owned partition services"));
+    let status = unsafe { IOServiceGetMatchingServices(0, matching.cast_const(), &mut raw) };
+    if status != 0 {
+        return Err(io::Error::other(format!(
+            "cannot query owned partition services ({status})"
+        )));
+    }
+    // IOKitLib.h explicitly permits a null iterator on successful no-match.
+    // A nonzero status remains a query failure, never evidence of absence.
+    if raw == 0 {
+        return Ok(false);
     }
     let iterator = Object(raw);
     let first = unsafe { IOIteratorNext(iterator.0) };
