@@ -283,18 +283,27 @@ int nibos_macos_service_registration_preflight(void) {
     }
 }
 
-int nibos_macos_service_register(void) {
+int nibos_macos_service_register(uint32_t *completion) {
+    if (!completion) return EINVAL;
+    *completion = NibosRegistrationRejected;
     @autoreleasepool {
         int code = 0;
         NibosProbeCode *trust = registration_code(&code);
         if (!trust) return code; // No SMAppService object or setup attempt yet.
-        SMAppService *service = [SMAppService daemonServiceWithPlistName:ServicePlist];
-        if (service.status != SMAppServiceStatusEnabled && service.status != SMAppServiceStatusRequiresApproval) {
-            NSError *error = nil;
-            code = [service registerAndReturnError:&error] ? 0 : registration_error(error);
+        BOOL uncertain = NO;
+        @try {
+            SMAppService *service = [SMAppService daemonServiceWithPlistName:ServicePlist];
+            SMAppServiceStatus state = service.status;
+            if (state != SMAppServiceStatusEnabled && state != SMAppServiceStatusRequiresApproval) {
+                NSError *error = nil;
+                code = [service registerAndReturnError:&error] ? 0 : registration_error(error);
+            }
+        } @catch (NSException *exception) {
+            (void)exception; code = EPROTO; uncertain = YES;
         }
         int revalidated = nibos_macos_code_revalidate(trust.owner);
         int closed = [trust close];
+        *completion = uncertain || revalidated || closed ? NibosRegistrationUncertain : NibosRegistrationChecked;
         return revalidated || closed ? EIO : code;
     }
 }

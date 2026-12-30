@@ -440,13 +440,13 @@ def validate_mac_mount(metadata, device, mount, mounted, native=None, whole_devi
         raise RuntimeError('unmounted owned filesystem still reports a mount point')
 
 
-def mac_fixture_openers(mount):
-    """Bounded process names/PIDs for this owned filesystem only, never argv/data."""
+def mac_opener_query(arguments):
+    """Bounded process names/PIDs only; ignore file paths, argv and native stderr."""
     executable = Path('/usr/sbin/lsof')
     if not executable.is_file():
         return {'available': False, 'processes': []}
     try:
-        run = subprocess.run([str(executable), '-nP', '-Fpc', '+f', '--', str(mount)],
+        run = subprocess.run([str(executable), '-nP', '-Fpc', *arguments],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
         if len(run.stdout) > 16384:
             return {'available': True, 'output_truncated': True, 'processes': []}
@@ -463,13 +463,76 @@ def mac_fixture_openers(mount):
         return {'available': False, 'processes': []}
 
 
-def cleanup_mac_fixture(attached, image, device, partitioned, mount, verify_unmounted):
+def mac_fixture_openers(mount, device=None, partitioned=False):
+    report = {'filesystem': mac_opener_query(['+f', '--', str(mount)]),
+              'owned_devices': {'available': False, 'processes': []}}
+    # The caller must freshly prove image ownership. Never widen to all devices,
+    # parent buses, process arguments or a caller-supplied arbitrary pathname.
+    if device is not None and re.fullmatch(r'/dev/disk[0-9]+', device):
+        raw = '/dev/r' + device.removeprefix('/dev/')
+        nodes = [device, raw]
+        if partitioned:
+            nodes += [device + 's1', raw + 's1']
+        report['owned_devices'] = mac_opener_query(['--', *nodes])
+    return report
+
+
+def mac_kernel_busy_state(registry_id):
+    """Observe only the already-bound IOMedia; no open, probe, wait or state change."""
+    unavailable = {'available': False}
+    if type(registry_id) is not int or not 0 < registry_id <= 0xffffffffffffffff:
+        return unavailable
+    try:
+        library = C.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit')
+        signatures = {
+            'IORegistryEntryIDMatching': ([U64], PTR),
+            'IOServiceGetMatchingService': ([U32, PTR], U32),
+            'IORegistryEntryGetRegistryEntryID': ([U32, C.POINTER(U64)], C.c_int32),
+            'IOObjectConformsTo': ([U32, C.c_char_p], U32),
+            'IOServiceGetBusyState': ([U32, C.POINTER(U32)], C.c_int32),
+            'IOObjectRelease': ([U32], C.c_int32),
+        }
+        for name, (arguments, result) in signatures.items():
+            function = getattr(library, name)
+            function.argtypes, function.restype = arguments, result
+        matching = library.IORegistryEntryIDMatching(registry_id)
+        if not matching:
+            return unavailable
+        # MatchingService consumes the dictionary, including on failure.
+        service = library.IOServiceGetMatchingService(0, matching)
+    except Exception:
+        return unavailable
+    if not service:
+        return unavailable
+    observation = unavailable
+    try:
+        identity, busy = U64(), U32()
+        code = library.IORegistryEntryGetRegistryEntryID(service, C.byref(identity))
+        if code == 0 and identity.value == registry_id and library.IOObjectConformsTo(service, b'IOMedia'):
+            code = library.IOServiceGetBusyState(service, C.byref(busy))
+            observation = {'available': code == 0, 'status': code}
+            if code == 0:
+                observation.update(registry_id=registry_id, busy_count=busy.value)
+    except Exception:
+        observation = unavailable
+    finally:
+        try:
+            code = library.IOObjectRelease(service)
+            if code != 0:
+                observation = {'available': False, 'release_status': code}
+        except Exception:
+            observation = unavailable
+    return observation
+
+
+def cleanup_mac_fixture(attached, image, device, partitioned, mount, verify_unmounted, registry_id=None):
     """One non-forced unmount, verified idle mount state, one detach; no retry."""
     def info():
         value = plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist'))
         if not isinstance(value.get('images'), list):
             raise RuntimeError('owned image inventory is incomplete during cleanup')
         return value
+    before_detach = {'available': False}
     try:
         if mac_device(attached, info(), image, partitioned) != device:
             raise RuntimeError('owned filesystem mapping changed before unmount')
@@ -477,11 +540,27 @@ def cleanup_mac_fixture(attached, image, device, partitioned, mount, verify_unmo
         verify_unmounted()
         if mac_device(attached, info(), image, partitioned) != device:
             raise RuntimeError('owned filesystem mapping changed before detach')
+        before_detach = mac_kernel_busy_state(registry_id)
         command('/usr/bin/hdiutil', 'detach', device)
         if any(entry.get('image-path') == str(image.resolve()) for entry in info()['images']):
             raise RuntimeError('owned filesystem image remains attached after cleanup')
+        return {'kernel_before_detach': before_detach}
     except Exception as error:
-        detail = json.dumps(mac_fixture_openers(mount), separators=(',', ':'))
+        # A BSD name may have been replaced since the failure. Re-establish the
+        # exact owned-image mapping before observing any raw-device openers.
+        owned = None
+        try:
+            if mac_device(attached, info(), image, partitioned) == device:
+                owned = device
+        except Exception:
+            pass
+        # Capture the kernel state before slower lsof scans can obscure a
+        # short-lived registration/matching transition. Neither result gates
+        # detach or changes this failure into success.
+        kernel = mac_kernel_busy_state(registry_id if owned else None)
+        observations = mac_fixture_openers(mount, owned, partitioned)
+        observations.update(kernel_service=kernel, kernel_before_detach=before_detach)
+        detail = json.dumps(observations, separators=(',', ':'))
         raise RuntimeError(f'owned filesystem cleanup failed: {error}; owned_openers={detail}') from error
 
 
@@ -628,13 +707,13 @@ def mac_busy_probe(directory, partitioned=False, operation='write'):
             except Exception as error:
                 failures.append(error)
         try:
-            cleanup_mac_fixture(attached, image, device, partitioned, mount,
-                                lambda: observe_mount(False))
+            cleanup_observation = cleanup_mac_fixture(attached, image, device, partitioned, mount,
+                                                       lambda: observe_mount(False), kernel_identity)
         except Exception as error:
             failures.append(error)
     if failures:
         raise ExceptionGroup('owned Mac busy-volume proof or cleanup failed', failures)
-    return result | {'detached': True, 'operation': operation}
+    return result | {'detached': True, 'operation': operation, 'cleanup_observation': cleanup_observation}
 
 
 def windows_api():

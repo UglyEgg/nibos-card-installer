@@ -37,7 +37,7 @@ and a checksum report after successful compiler/linker validation. Existing
 output is never replaced. Builds perform no installation, elevation or media I/O.
 The CI artifact is a development test artifact; there is no GitHub Release action.
 
-The upgrade family has a fixed identifier. Downgrades are blocked, and a different
+The upgrade family has a fixed identifier. MSI authoring blocks downgrades, and a different
 package at the same three-part version must first be uninstalled. This avoids
 silently replacing one development candidate with another under the same version.
 Future version upgrades remove the old installation inside the MSI transaction
@@ -45,6 +45,14 @@ so Windows Installer can restore it if installation fails. Actual installation,
 repair, upgrade rollback and removal remain unqualified until tested on an owned
 disposable Windows runner. Code signing, a polished setup UI and supported Windows
 desktop baselines remain release gates.
+
+The native build at `4af5435` passed in
+[run 52726056706](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52726056706).
+The actual x64 release binaries passed the PE/subsystem, embedded manifest,
+version/static-CRT checks and WiX validation. The resulting MSI and its checksum
+report were independently downloaded and checked against the workflow artifact
+digest. This proves package construction; no installation, upgrade, removal,
+ordinary-user consent or physical reader was tested by that job.
 
 References: [WiX package scope](https://docs.firegiant.com/wix3/xsd/wix/package/),
 [transactional upgrades](https://docs.firegiant.com/wix3/xsd/wix/majorupgrade/),

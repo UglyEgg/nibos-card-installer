@@ -16,10 +16,23 @@ system approval; application startup, inventory and status never register a job.
 Registration additionally requires the protected installed app and its matching
 code/namespace checks before even querying Service Management for setup. A matching
 copy in a writable development directory is insufficient. The same trust owner
-is retained and revalidated through the registration call. Native CI checks are
-prepared for the protected path and a matching writable copy, without making an
-actual registration request; their results are pending. Managed registration and
+is retained and revalidated through the registration call. The Intel owned-code
+fixture at `a0cd05f` passed the protected path and a matching writable-copy refusal
+in [run 52727441683](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52727441683),
+without requesting managed registration. The Apple Silicon check and the later
+registration-outcome interface remain pending. Managed registration and
 its consent UI remain unqualified. Unregistration retains its existing cleanup path.
+The native registration reply distinguishes rejected source, checked completion
+and uncertain call/cleanup. Rust rejects unverified or unknown results before
+querying service state; an already-enabled service cannot mask those failures.
+Only a checked call may report a pending approval alongside its native error code.
+SDK exceptions become an uncertain result after retained-owner cleanup, rather
+than crossing the Rust FFI boundary.
+
+`--native-helper-registration-preflight` is a read-only CLI check for the installed
+app. It verifies protected source/code ownership and returns no registration or
+card authority. It neither queries Service Management nor activates a service.
+A development copy outside the installed namespace is expected to fail this check.
 The bootstrap diagnostic method remains a fixed-size, read-only challenge/response.
 It accepts four integers, not paths, files, commands, image data or device identifiers.
 The development bundle now selects `--native-operation-service`, which retains

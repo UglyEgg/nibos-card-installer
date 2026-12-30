@@ -46,5 +46,13 @@ bundle handling, upgrade rollback, removal, standard-user authorization, managed
 service activation, Finder launch or Gatekeeper behavior. Those tests remain
 pending. Release signing/notarization and the helper setup UX also remain open.
 
+Both native Mac builds at `4af5435` passed in
+[run 52726056819](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52726056819),
+including native package construction, independent archive expansion, exact
+component destinations, signature verification and executable hash checks.
+The downloaded artifact digest and package checksum also matched its report.
+This records build/audit evidence only; it predates the separate registration-source
+guard and does not qualify that guard or any installation/consent/hardware flow.
+
 Native tool references: [pkgbuild](https://keith.github.io/xcode-man-pages/pkgbuild.1.html)
 and [productbuild](https://keith.github.io/xcode-man-pages/productbuild.1.html).
