@@ -78,8 +78,8 @@ signatures are checked across architectures; current packages contain one native
 architecture. Running-process self checks and retained native requirement strings
 are available internally for the future authenticated XPC owner.
 
-This is not yet connected to registration or card operations. Current bootstrap
-bundles, which are not hardened installed payloads, cannot satisfy this policy.
+This is not yet connected to registration or card operations. Bootstrap
+bundles are not protected installed payloads and cannot satisfy this policy.
 Bundle resources/service configuration, native dependency isolation, protected
 installation, authenticated XPC transfer and operation lifetime still require
 integration. Static signature validation does not establish publisher trust or

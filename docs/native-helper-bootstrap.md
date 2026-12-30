@@ -38,17 +38,18 @@ same-user file session and Linux helper protocol retain their prior meanings.
 On a native Mac, build the two binaries and assemble a new bundle:
 
 ```sh
-cargo build --locked --bin nibos-card-installer
+cargo build --locked --features standalone-core --bin nibos-card-installer
 cargo build --locked --manifest-path crates/native-helper/Cargo.toml
 python3 tools/build_macos_bootstrap.py --output out/macos-bootstrap/nibos-card-installer.app
 out/macos-bootstrap/nibos-card-installer.app/Contents/MacOS/nibos-card-installer --native-helper-status
 ```
 
-The builder validates native architecture, embeds the fixed daemon plist, ad-hoc
+The builder validates native architecture, rejects non-system dynamic dependencies,
+embeds the fixed daemon plist, and ad-hoc
 signs and verifies its own staging bundle, and refuses to replace existing output.
-It performs no service activation or administrator action. This development fixture
-still relies on the build machine's dynamic libraries. It is not a distributable
-Mac package, Developer ID signature, notarization or release qualification.
+It performs no service activation or administrator action. The executable
+dependency audit permits only system libraries/frameworks. This is not a
+distributable Mac package, Developer ID signature, notarization or release qualification.
 
 Explicit CLI setup commands are `--register-native-helper` and
 `--unregister-native-helper`; `--probe-native-helper` checks an already available
@@ -107,3 +108,11 @@ SMAppService registration/approval UI, durable app installation and ordinary-use
 setup still need qualification. The development bundle is not a standalone
 signed/notarized distribution. Physical card admission, operations and USB behavior
 remain unimplemented or unqualified as described in the portability plan.
+
+The development bundle is signed with hardened-runtime options, without
+entitlements. The GUI's `standalone-core` build links xz statically; the isolated
+helper already selects this feature. Assembly inspects both executables with
+`otool -L` and rejects Homebrew, relative loader paths and unknown dependency
+reports. This is a build boundary, not notarization or distribution qualification.
+The [installed-code policy](macos-namespace.md) additionally needs protected
+installation, signature/role verification and authenticated operation integration.

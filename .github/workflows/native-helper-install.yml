@@ -90,7 +90,7 @@ jobs:
       - name: Build the actual macOS client and isolated helper
         if: runner.os == 'macOS'
         run: |
-          cargo build --locked --bin nibos-card-installer
+          cargo build --locked --features standalone-core --bin nibos-card-installer
           cargo build --locked --manifest-path crates/native-helper/Cargo.toml
           python tools/build_macos_bootstrap.py --output out/macos-helper-test/nibos-card-installer.app
       - name: Build Windows component driver
