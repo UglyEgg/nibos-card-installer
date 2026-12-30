@@ -32,6 +32,22 @@ jobs:
           python -m unittest discover -s tools -p 'test_windows_standard_user.py'
           cargo test --locked --manifest-path tools/native-worker/Cargo.toml
           cargo build --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Retain dynamic imports and match the shipped static-CRT build contract
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe')
+          if ($LASTEXITCODE -ne 0 -or $dumpbin.Count -ne 1) { throw 'A single native dependency inspector is required before account creation' }
+          $worker = 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+          & ($dumpbin[0]) /nologo /dependents $worker > observer-dynamic-imports.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dynamic observer import observation failed' }
+          cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Static observer tests failed' }
+          cargo build --locked --manifest-path tools/native-worker/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Static observer build failed' }
+          & ($dumpbin[0]) /nologo /dependents $worker > observer-static-imports.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Static observer import observation failed' }
       - name: Use only one fresh standard account and remove its exact profile and SID
         run: python tools/native/windows_standard_user.py --run-approved-standard-user-preflight > standard-user-preflight.json
       - uses: actions/upload-artifact@v4
@@ -40,3 +56,11 @@ jobs:
           name: windows-standard-user-preflight
           path: standard-user-preflight.json
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-observer-imports
+          path: |
+            observer-dynamic-imports.txt
+            observer-static-imports.txt
+          if-no-files-found: warn

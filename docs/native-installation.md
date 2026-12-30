@@ -46,10 +46,25 @@ bytes. Only bounded, unmounted children of the original whole image are accepted
 this does not qualify partition-arrival behavior. Unknown writer completion
 prevents detach and removal. Known cleanup requires the original ownership and
 registry identity, one non-forced detach, native absence and unchanged backing
-identity before deleting the owned file. Initial live Mac results are pending.
+identity before deleting the owned file. The first ARM Mac run completed both
+beta 5 editions, with independent raw-device and backing-file hashes and verified
+removal. The initial Intel Mac run is still pending at this checkpoint.
 
-Provisioning, backup, partition-arrival pressure, production admission, installed
-helper transport, native GUI and physical qualification remain separate gates.
+The next stage reuses that same image for a second write of each edition with
+synthetic Wi-Fi name, password and SSH public key. Python independently compares
+every byte outside the exact source boot partition, then reads `provision.toml`
+through a separate, read-only FAT16/32 parser and checks its parsed TOML against
+all three inputs. The parser supports bounded root-directory/file chains,
+matching FAT copies and long-name order/checksums; it does not import `fatfs`,
+open a device or mount a filesystem. Its format interpretation follows the
+[FAT directory and long-name layout](https://wiki.osdev.org/FAT16). Regular-file
+controls include a bad password, non-boot byte changes, duplicate/missing root
+files, broken long names, cyclic/bad chains and differing FAT copies. This is a
+targeted file observation, not a filesystem check or validation of all changed
+boot-partition metadata. Native provisioned-image results are pending.
+
+Backup, partition-arrival pressure, production admission, installed helper
+transport, native GUI and physical qualification remain separate gates.
 
 ## Staged product transaction
 

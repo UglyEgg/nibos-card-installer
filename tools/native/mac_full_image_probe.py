@@ -160,13 +160,25 @@ def probe():
             observations.append({'image':image['name'],'raw_bytes':image['raw_bytes'],'raw_sha256':digest,
                 'native_transaction_completed':True,'independent_all_image_bytes_matched':True,
                 'backing_file_bytes_matched':True,'fresh_data_markers_cleared':True,'shared_release_completed':True})
+            fd=opened(True); settled=False
+            receipt=full.validate_result(full.transferred_worker(worker,image,fd,'complete'),image,'complete')
+            settled=True
+            if receipt['outcome']!='complete' or receipt['card_may_be_incomplete'] or receipt.get('error') is not None:
+                raise RuntimeError('provisioned full-image transaction did not complete')
+            reader=opened(False)
+            try: observations[-1]['provisioning']=full.verify_provisioned(reader,image)
+            finally: os.close(reader)
+            backing_identity(backing,identity)
+            with backing.open('rb',buffering=0) as stream:
+                full.verify_provisioned(stream.fileno(),image)
+            observations[-1]['provisioning']['backing_file_matched']=True
     except Exception as error: failures.append(error)
     try: cleanup(ownership,kernel_identity,expected_registry,device,backing,identity,folder,settled)
     except Exception as error: failures.append(error)
     if failures: raise ExceptionGroup('owned Mac full-image transaction or cleanup failed',failures)
     return {'candidate':os.environ.get('GITHUB_SHA'),'release':document['release'],'owned_virtual_bytes':full.CAPACITY,
         'virtual_disks_created':1,'images':observations,'owned_raw_image_detached_and_removed':True,
-        'worker_sha256':hashlib.sha256(worker.read_bytes()).hexdigest(),'provisioning_tested':False,
+        'worker_sha256':hashlib.sha256(worker.read_bytes()).hexdigest(),'provisioning_tested':True,
         'backup_tested':False,'partition_arrival_qualified':False,'production_admission_tested':False,
         'installed_helper_used':False,'physical_reader_qualified':False,'hardware_qualified':False}
 

@@ -86,6 +86,18 @@ def host_station_preflight():
     return report
 
 
+def host_build_preflight():
+    worker=ROOT/'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+    result=subprocess.run([str(worker),'--build-info'],capture_output=True,timeout=15)
+    if result.returncode or len(result.stdout)>4096 or len(result.stderr)>4096:
+        raise RuntimeError('fixed observer build preflight failed before account creation')
+    report=json.loads(result.stdout)
+    if (not isinstance(report,dict) or report.get('kind')!='ci-only-opened-capability-worker'
+            or report.get('platform')!='windows' or report.get('production_helper') is not False
+            or report.get('crt_static') is not True):
+        raise RuntimeError('observer must match the static-CRT package contract; no account created')
+
+
 def registry_value(sid):
     import winreg
     try:
@@ -352,6 +364,7 @@ def probe():
     host_guard()
     if os.environ.get('NIBOS_CI_STANDARD_USER_APPROVED') != 'true':
         raise RuntimeError('separate standard-account fixture approval is required')
+    host_build_preflight()
     host_station_preflight()
     native = Native()
     if not native.token_identity(native.kernel.GetCurrentProcess())[1]:

@@ -88,6 +88,7 @@ class StandardUserTests(unittest.TestCase):
 
     def test_host_without_visible_station_cannot_reach_account_apis(self):
         with patch.object(fixture, 'host_guard'), patch.dict(os.environ, {'NIBOS_CI_STANDARD_USER_APPROVED':'true'}), \
+             patch.object(fixture,'host_build_preflight'), \
              patch.object(fixture, 'host_station_preflight', side_effect=RuntimeError('no station')), patch.object(fixture, 'Native') as native:
             with self.assertRaisesRegex(RuntimeError, 'no station'): fixture.probe()
             native.assert_not_called()
@@ -102,6 +103,18 @@ class StandardUserTests(unittest.TestCase):
         result = subprocess.CompletedProcess([], 1, json.dumps(report).encode(), b'')
         with patch.object(fixture.subprocess,'run',return_value=result):
             self.assertEqual(fixture.host_station_preflight(),report)
+
+    def test_dynamic_crt_or_overclaimed_binary_is_rejected_before_any_account(self):
+        good={'kind':'ci-only-opened-capability-worker','platform':'windows','production_helper':False,'crt_static':True}
+        for key,value in [('crt_static',False),('crt_static',1),('production_helper',True),('platform','linux')]:
+            bad=good|{key:value}
+            result=subprocess.CompletedProcess([],0,json.dumps(bad).encode(),b'')
+            with patch.object(fixture.subprocess,'run',return_value=result),self.assertRaisesRegex(RuntimeError,'no account created'):
+                fixture.host_build_preflight()
+        with patch.object(fixture,'host_guard'),patch.dict(os.environ,{'NIBOS_CI_STANDARD_USER_APPROVED':'true'}), \
+                patch.object(fixture,'host_build_preflight',side_effect=RuntimeError('wrong build')),patch.object(fixture,'Native') as native:
+            with self.assertRaisesRegex(RuntimeError,'wrong build'): fixture.probe()
+            native.assert_not_called()
 
     def test_wrong_identity_failure_or_excessive_claim_is_not_a_preflight_pass(self):
         value = self.receipt()
