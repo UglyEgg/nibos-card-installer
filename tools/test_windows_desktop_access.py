@@ -117,6 +117,20 @@ class DesktopAccessTests(unittest.TestCase):
         self.assertEqual(grant.report(), {'temporary_logon_sid_grant_used': True, 'original_descriptors_restored': True,
                                         'station_mask': 0x327, 'desktop_mask': 0xc7})
 
+    def test_child_assignment_requires_both_verified_current_grants_and_is_not_a_switch(self):
+        grant, current = self.grant()
+        with self.assertRaisesRegex(RuntimeError, 'complete current-object grant'):
+            grant.launch_desktop()
+        grant.apply()
+        self.assertEqual(grant.launch_desktop(), 'WinSta0\\Default')
+        current['desktop']['raw'] = b'changed'
+        with self.assertRaisesRegex(RuntimeError, 'before explicit child assignment'):
+            grant.launch_desktop()
+        self.assertEqual(grant.n.user.mock_calls, [])
+        grant.restored = True
+        with self.assertRaisesRegex(RuntimeError, 'complete current-object grant'):
+            grant.launch_desktop()
+
     def test_second_object_drift_blocks_every_grant_or_stale_restore(self):
         grant, current = self.grant()
         current['desktop']['raw'] = b'foreign'

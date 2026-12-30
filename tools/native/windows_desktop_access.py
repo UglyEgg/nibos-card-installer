@@ -292,6 +292,20 @@ class DesktopGrant:
                 raise RuntimeError('native grant differs from the bounded plan; preserve VM')
             state['expected'] = after['raw']
 
+    def launch_desktop(self):
+        """Name only the retained current objects, after the exact grant is verified.
+
+        This assigns the child to the caller's checked objects. It neither
+        switches the caller's desktop nor discovers/opens another session.
+        """
+        if self.restored or len(self.states) != 2 or any(s['expected'] is None for s in self.states):
+            raise RuntimeError('complete current-object grant is required before child launch')
+        for state in self.states:
+            self._identity(state)
+            if self._snapshot(state['handle'])['raw'] != state['expected']:
+                raise RuntimeError('interactive security changed before explicit child assignment')
+        return 'WinSta0\\Default'
+
     def restore(self, settled, context_safe):
         # Validate ALL objects before changing either; never partially roll back a foreign state.
         checks = []

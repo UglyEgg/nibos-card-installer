@@ -532,7 +532,9 @@ def probe():
         arguments = subprocess.list2cmdline([str(worker), '--ci-gui-host-preflight-file'])
         if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
         command = C.create_unicode_buffer(arguments)
-        startup = Startup(cb=C.sizeof(Startup))  # Inherit the checked current station/desktop.
+        # Explicitly bind to the exact objects retained and checked by the grant;
+        # do not rely on the secondary-logon service's default desktop assignment.
+        startup = Startup(cb=C.sizeof(Startup), desktop=grant.launch_desktop() if grant is not None else None)
         # File-reporting console worker needs no console host in the new logon.
         # This does not suppress the product GUI or relax visible-station checks.
         creation_flags = 0x08000000 | 0x400 | 0x4  # NO_WINDOW | UNICODE_ENVIRONMENT | SUSPENDED
