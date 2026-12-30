@@ -46,3 +46,27 @@ Linux formatting or source-only checks cannot establish those Mac behaviors.
 
 References: Apple's [Authorization Services interface](https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_authorization/lib/Authorization.h)
 and [XPC peer code-signing requirements](https://developer.apple.com/documentation/foundation/nsxpcconnection/setcodesigningrequirement(_:)).
+
+## Staged XPC operation owner
+
+The internal operation bridge transfers only an anonymous socket endpoint after
+both peers match the protected installed code and the helper claims the existing
+administrator right. The caller must acknowledge ownership of its descriptor
+copy before the helper starts I/O. Only one operation may reserve the helper at
+a time. This bridge is staged infrastructure: the shipped bootstrap service
+still registers no operation callbacks, and macOS card actions remain disabled.
+
+Connection loss signals cooperative cancellation. It does not close a card,
+release the right, free the worker or terminate the helper during active I/O.
+The worker reports completion after cleanup; only then may its operation slot,
+right and resources be released. The five-second bootstrap probe timer does not
+apply to a running operation. A fresh or unactivated session expires after
+30 seconds; completion waiting has a separate two-hour deadline. A timeout or
+lost completion is failure, never permission to retry a destructive operation.
+
+Native ownership tests exercise invalid arguments, late descriptor replies,
+pending-session cleanup, cancellation signaling and completion ordering without
+requesting a right, registering a service or opening media. These tests do not
+qualify a valid grant, an OS consent dialog, descriptor transfer through a live
+authorized XPC session, or a physical reader. Those remain separate gates before
+enabling the GUI's macOS card actions.

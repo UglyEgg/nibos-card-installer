@@ -21,6 +21,7 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(15);
 struct State {
     socket: RwLock<Option<UnixStream>>,
     valid: AtomicBool,
+    peer_lost: Arc<AtomicBool>,
     until: Instant,
 }
 struct FrameBuffer(Vec<u8>);
@@ -46,9 +47,22 @@ pub struct AnonymousStream {
 }
 impl AnonymousStream {
     pub fn from_anonymous_stream(socket: UnixStream) -> Result<Self> {
-        Self::with_lifetime(socket, SESSION_LIMIT)
+        Self::from_operation_stream(socket, Arc::new(AtomicBool::new(false)))
     }
+    /// A control owner signals loss without closing a data descriptor under I/O.
+    /// This flag is distinct from a user cancellation message on the byte stream.
+    pub fn from_operation_stream(socket: UnixStream, peer_lost: Arc<AtomicBool>) -> Result<Self> {
+        Self::with_owner(socket, SESSION_LIMIT, peer_lost)
+    }
+    #[cfg(test)]
     fn with_lifetime(socket: UnixStream, lifetime: Duration) -> Result<Self> {
+        Self::with_owner(socket, lifetime, Arc::new(AtomicBool::new(false)))
+    }
+    fn with_owner(
+        socket: UnixStream,
+        lifetime: Duration,
+        peer_lost: Arc<AtomicBool>,
+    ) -> Result<Self> {
         ensure!(
             !lifetime.is_zero() && lifetime <= SESSION_LIMIT,
             "invalid anonymous session lifetime"
@@ -58,6 +72,7 @@ impl AnonymousStream {
             state: Arc::new(State {
                 socket: RwLock::new(Some(socket)),
                 valid: AtomicBool::new(true),
+                peer_lost,
                 until: Instant::now()
                     .checked_add(lifetime)
                     .context("anonymous deadline overflow")?,
@@ -75,6 +90,10 @@ impl AnonymousStream {
         })
     }
     fn check(&self) -> Result<()> {
+        ensure!(
+            !self.state.peer_lost.load(Ordering::SeqCst),
+            "authenticated operation control connection lost"
+        );
         if self
             .stop
             .as_ref()
@@ -336,6 +355,28 @@ mod tests {
             peer,
         )
     }
+    #[test]
+    fn lost_control_revokes_quiet_transport_without_becoming_user_cancellation() {
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let lost = Arc::new(AtomicBool::new(false));
+        let owner = AnonymousStream::from_operation_stream(socket, lost.clone()).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut reader = owner.reader(stop.clone()).unwrap();
+        let thread = std::thread::spawn(move || {
+            let error = reader.receive::<serde_json::Value>().unwrap_err();
+            assert!(!cancel::is_cancelled(&error));
+            assert!(error.to_string().contains("control connection lost"));
+        });
+        lost.store(true, Ordering::SeqCst);
+        thread.join().unwrap();
+        assert!(!stop.load(Ordering::SeqCst));
+        // The byte peer remains alive. All logical aliases share a closed FD,
+        // rather than depending on the peer to disappear to wake the reader.
+        assert!(owner.state.socket.read().unwrap().is_none());
+        let mut byte = [0];
+        assert_eq!(peer.read(&mut byte).unwrap(), 0);
+    }
+
     #[test]
     fn independent_fragmented_peer_and_bounded_reply_use_actual_bytes() {
         let (mut channel, mut peer) = pair();

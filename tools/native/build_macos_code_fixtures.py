@@ -26,6 +26,7 @@ def build():
         run('/usr/bin/clang', '-fobjc-arc', '-fblocks', '-Werror', '-mmacosx-version-min=13.0',
             f'-DNIBOS_TEST_ROLE={role}', ROOT / 'src/platform/macos_namespace.m',
             ROOT / 'src/platform/macos_code.m', ROOT / 'src/platform/macos_service.m',
+            ROOT / 'src/platform/macos_authorization.m',
             ROOT / 'tools/native/macos_code_role_main.m',
             '-framework', 'Foundation', '-framework', 'Security', '-framework', 'ServiceManagement', '-o', OUTPUT / name)
     run('/usr/bin/clang', '-fobjc-arc', '-fblocks', '-Werror', '-mmacosx-version-min=13.0',

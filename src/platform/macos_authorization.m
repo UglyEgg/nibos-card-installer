@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
+#include "macos_authorization_internal.h"
 
 _Static_assert(sizeof(AuthorizationExternalForm) == 32, "Rust authorization form ABI");
 static const char CardRight[] = "system.privilege.admin";
