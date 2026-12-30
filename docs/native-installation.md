@@ -54,6 +54,17 @@ card intents travel over that authenticated stream. It advertises installation
 protocol 2 only in a static-CRT build. The desktop card-writing actions remain
 disabled until the native integration gates are complete.
 
+Outgoing Windows frames additionally have a 30-second no-progress budget shared
+across their length header and payload. Actual bytes written refresh that budget;
+the absolute session deadline remains in force. A stalled output fails and
+invalidates the channel rather than retaining a half-frame or holding a card
+until the two-hour deadline. A failed progress send requests transaction
+cancellation so device flush/release can finish before the helper exits. A lost
+receipt still cannot mean success. The new ordinary native pipe regression keeps
+an authenticated peer alive without reading, fills the fixed quota, and requires
+the shorter stall error and immediate rejection of a subsequent frame. Its
+native result is pending; this test opens no device or privileged helper.
+
 Elevated Windows source staging uses an anonymous, non-shared file under the
 verified protected helper directory, with a source-size-plus-1-GiB free-space
 check. Caller `TEMP` and `TMP` do not select an elevated staging directory.

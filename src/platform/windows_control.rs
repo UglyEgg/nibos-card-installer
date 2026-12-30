@@ -43,6 +43,33 @@ use windows_sys::Win32::{
 };
 const MAX_FRAME: usize = 4096;
 const OPERATION_FRAME: usize = 128 * 1024;
+const SEND_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct SendBudget {
+    timeout: Duration,
+    until: Instant,
+}
+impl SendBudget {
+    fn new(timeout: Duration) -> Result<Self> {
+        ensure!(
+            !timeout.is_zero() && timeout <= SEND_IDLE_TIMEOUT,
+            "invalid control send idle budget"
+        );
+        Ok(Self {
+            timeout,
+            until: Instant::now() + timeout,
+        })
+    }
+    fn check(&self) -> Result<()> {
+        if Instant::now() >= self.until {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "control output stalled").into());
+        }
+        Ok(())
+    }
+    fn progressed(&mut self) {
+        self.until = Instant::now() + self.timeout;
+    }
+}
 fn deadline(timeout: Duration, maximum: u64) -> Result<Instant> {
     ensure!(
         !timeout.is_zero() && timeout <= Duration::from_secs(maximum),
@@ -400,14 +427,18 @@ impl Endpoint {
         }
         Ok(())
     }
-    fn write_all(&mut self, mut bytes: &[u8]) -> Result<()> {
+    fn write_all(&mut self, mut bytes: &[u8], budget: &mut SendBudget) -> Result<()> {
         while !bytes.is_empty() {
             self.check()?;
+            budget.check()?;
             // Keep each synchronous syscall below the pipe's fixed quota;
             // framing may exceed it, but no individual transfer needs to.
             match self.file.write(&bytes[..bytes.len().min(4096)]) {
                 Ok(0) => pause(self.until)?,
-                Ok(n) => bytes = &bytes[n..],
+                Ok(n) => {
+                    bytes = &bytes[n..];
+                    budget.progressed();
+                }
                 Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) => pause(self.until)?,
                 Err(e) => return Err(e.into()),
             }
@@ -440,14 +471,18 @@ impl Endpoint {
         }
     }
     pub fn send<T: Serialize>(&mut self, frame: &T) -> Result<()> {
+        self.send_with_idle_timeout(frame, SEND_IDLE_TIMEOUT)
+    }
+    fn send_with_idle_timeout<T: Serialize>(&mut self, frame: &T, timeout: Duration) -> Result<()> {
         let result = (|| {
             let bytes = serde_json::to_vec(frame)?;
             ensure!(
                 !bytes.is_empty() && bytes.len() <= self.max_frame,
                 "control frame exceeds bound"
             );
-            self.write_all(&(bytes.len() as u32).to_be_bytes())?;
-            self.write_all(&bytes)
+            let mut budget = SendBudget::new(timeout)?;
+            self.write_all(&(bytes.len() as u32).to_be_bytes(), &mut budget)?;
+            self.write_all(&bytes, &mut budget)
         })();
         if result.is_err() {
             self.valid = false;
@@ -536,6 +571,61 @@ mod tests {
     use super::*;
     use std::os::windows::io::BorrowedHandle;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+    #[test]
+    fn unread_live_peer_expires_output_and_invalidates_partial_frame() {
+        let listener = Listener::bind().unwrap();
+        let nonce = listener.nonce().to_owned();
+        let pid = unsafe { GetCurrentProcessId() };
+        let process = unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess()) };
+        let created = creation_time(process).unwrap();
+        let (ready_send, ready_receive) = std::sync::mpsc::channel();
+        let (close_send, close_receive) = std::sync::mpsc::channel();
+        let client = std::thread::spawn(move || -> Result<()> {
+            let endpoint =
+                Endpoint::connect_inner(&nonce, pid, created, Duration::from_secs(10), true)?;
+            ready_send.send(())?;
+            // Deliberately retain a live authenticated endpoint without reading.
+            // A bounded fallback also lets the test clean up if its owner fails.
+            let _ = close_receive.recv_timeout(Duration::from_secs(5));
+            drop(endpoint);
+            Ok(())
+        });
+        let mut endpoint = listener
+            .accept_inner(process, Duration::from_secs(10), true)
+            .unwrap();
+        ready_receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        let start = Instant::now();
+        let payload = vec![7u8; 16384];
+        let mut failure = None;
+        // The fixed pipe quota must fill long before this bounded total.
+        for _ in 0..64 {
+            if let Err(error) = endpoint.send_with_idle_timeout(&payload, Duration::from_millis(50))
+            {
+                failure = Some(error);
+                break;
+            }
+        }
+        let invalidated = endpoint
+            .send(&true)
+            .err()
+            .is_some_and(|error| error.to_string().contains("control channel invalidated"));
+        let elapsed = start.elapsed();
+        drop(endpoint);
+        let _ = close_send.send(());
+        client.join().unwrap().unwrap();
+        let error = failure.expect("unread peer accepted more than the pipe quota");
+        assert!(
+            error.chain().any(|cause| cause
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut)),
+            "{error:#}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "output used session deadline instead of idle budget"
+        );
+        assert!(invalidated, "a partially published frame was reused");
+    }
     #[test]
     fn operation_channel_has_separate_bounds_and_its_reader_can_be_stopped() {
         let listener = Listener::bind().unwrap();
