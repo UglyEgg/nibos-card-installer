@@ -102,7 +102,9 @@ past the bootstrap's five-second timeout. Both cases require refusal of the old
 external form after the helper and original issuer references have been released.
 The receiver requires an explicit issuer-release notification and issuer pipe EOF
 before attempting reuse, matching the production owner’s final reference cleanup.
-A root issuer deliberately left alive is not treated as completed cleanup. These are staged test assertions pending native
-results, not claims about an ordinary user's grant, real card I/O, image
+A root issuer deliberately left alive is not treated as completed cleanup. These assertions passed on the owned Intel macOS runner in
+[run 52687779044](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52687779044)
+at `99b5eae`; Apple Silicon qualification for this fixture remains pending.
+This is not a claim about an ordinary user's grant, real card I/O, image
 installation or the production Rust worker. The packaged service remains the
 read-only bootstrap and macOS GUI card actions remain disabled.
