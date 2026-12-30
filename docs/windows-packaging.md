@@ -112,6 +112,10 @@ token must have the native limited type. The driver duplicates that token with
 the primary-token launch rights and checks `TokenElevation` on both it and the actual suspended
 child before resuming that child. The production GUI's privilege guard remains
 active. A host that cannot supply this token or a desktop session does not pass.
+When the observer already runs as a standard user, child creation uses ordinary
+`CreateProcessW` with inherited identity, avoiding an unnecessary impersonation
+privilege requirement. The administrator/limited-linked-token route retains
+`CreateProcessWithTokenW`. Both routes inspect the actual suspended child.
 The follow-up observer also requires the current window station's native
 `WSF_VISIBLE` flag: a window on an invisible service desktop is insufficient.
 This read-only check never switches stations or changes desktop permissions.
@@ -166,6 +170,9 @@ identity, followed by observed hive unload, native profile deletion and exact
 account removal. Shared account/profile namespace snapshots must agree after
 cleanup. Unknown completion or identity prevents deletion; the disposable VM is
 left for runner disposal. No guessed-path recursive removal is used.
+The current runner's visible-station observation must pass before account APIs
+are reached, independently of whether its administrator token is split. A
+service-only desktop cannot qualify a visible GUI through a different account.
 
 The first stage is prepared, not yet qualified. A passing host preflight would
 establish a usable actual standard-user context, not installed GUI startup,

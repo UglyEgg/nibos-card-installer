@@ -17,12 +17,25 @@ The fixture size remains below the nominal 16 GB production-card threshold.
 The receipt is reported only after the shared transaction releases its lease.
 Wrong-confirmation and pre-write cancellation cases use that same transaction.
 
-The current `native-full-image.yml` stage compiles the worker, tests its guard
-and capacity separation, and requires refusal without explicit media approval.
-It creates no media. The parent creation/identity/independent readback controller
-and native runs are still pending; the worker is not yet a passing full-image
-test. Native GUI card gates, ordinary consent and physical-reader qualification
-remain unchanged.
+The compile jobs in `native-full-image.yml` test the guard and capacity
+separation and require refusal without explicit media approval. They create no
+media. A separately approved Windows job additionally creates exactly one new
+8 GiB VHD and reuses it for both official editions with provisioning off. Its
+parent owns the VHD creation handle, checks the opened whole-device number and
+actual capacity before every transfer/read, and closes its data alias before
+allowing the worker to proceed. After the shared transaction reports release,
+Python independently reads and hashes every source-image byte and checks the
+fresh-data clearing regions. Source expansion is streamed; no expanded image
+file is needed.
+
+The VHD stays attached for VM disposal if writer completion or cleanup is
+unknown; a parent timeout never kills the writer and starts a concurrent detach.
+Known cleanup uses only non-forced removal of that exact VHD and its unchanged
+backing file. Ordinary development pushes create no media; this job requires its
+approved branch or explicit default-false dispatch input. The first live results
+are pending. Provisioning, backup, partition-arrival pressure, Mac full-image
+media, production admission, installed helper transport, native GUI and physical
+qualification remain separate gates.
 
 ## Staged product transaction
 

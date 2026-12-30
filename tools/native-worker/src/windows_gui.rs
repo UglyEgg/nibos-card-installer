@@ -26,9 +26,9 @@ use windows_sys::Win32::{
         GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
     },
     System::Threading::{
-        CREATE_SUSPENDED, CreateProcessWithTokenW, GetCurrentProcess, GetCurrentProcessId,
-        GetExitCodeProcess, OpenProcessToken, PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
-        TerminateProcess, WaitForSingleObject,
+        CREATE_SUSPENDED, CreateProcessW, CreateProcessWithTokenW, GetCurrentProcess,
+        GetCurrentProcessId, GetExitCodeProcess, OpenProcessToken, PROCESS_INFORMATION,
+        ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
     },
     UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
@@ -207,7 +207,7 @@ struct Child {
     settled: bool,
 }
 impl Child {
-    fn spawn(path: &Path, control: bool, token: &OwnedHandle) -> Result<Self> {
+    fn spawn(path: &Path, control: bool, launch_token: &OwnedHandle) -> Result<Self> {
         let application: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         ensure!(
             !application[..application.len() - 1].contains(&0),
@@ -230,12 +230,30 @@ impl Child {
             ..Default::default()
         };
         let mut info = PROCESS_INFORMATION::default();
-        // SAFETY: fixed installed executable, explicit application path, writable
-        // terminated command, no handle inheritance; child starts suspended.
-        ensure!(
-            unsafe {
+        // A genuine standard user needs no token-switch privilege to launch its
+        // own child. CreateProcessWithTokenW requires SeImpersonatePrivilege;
+        // reserve it for the administrator's own limited linked-token route.
+        // Both routes still inspect the actual suspended child before resume.
+        let current_is_normal = !elevated(&token(unsafe { GetCurrentProcess() })?)?;
+        // SAFETY: fixed application, terminated writable command, no inherited
+        // handles; the returned process/thread handles remain exactly owned.
+        let created = unsafe {
+            if current_is_normal {
+                CreateProcessW(
+                    application.as_ptr(),
+                    command.as_mut_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    0,
+                    CREATE_SUSPENDED,
+                    ptr::null(),
+                    ptr::null(),
+                    &startup,
+                    &mut info,
+                )
+            } else {
                 CreateProcessWithTokenW(
-                    token.as_raw_handle(),
+                    launch_token.as_raw_handle(),
                     0,
                     application.as_ptr(),
                     command.as_mut_ptr(),
@@ -245,7 +263,10 @@ impl Child {
                     &startup,
                     &mut info,
                 )
-            } != 0,
+            }
+        };
+        ensure!(
+            created != 0,
             "create owned suspended GUI: {}",
             io::Error::last_os_error()
         );
@@ -437,10 +458,10 @@ fn host_context() -> Result<()> {
 }
 fn host_preflight(report: &mut Report) -> Result<OwnedHandle> {
     host_context()?;
-    let token = normal_user_token()?;
-    report.normal_user_token_verified = true;
     visible_station()?;
     report.visible_window_station_verified = true;
+    let token = normal_user_token()?;
+    report.normal_user_token_verified = true;
     Ok(token)
 }
 fn probe(report: &mut Report) -> Result<()> {

@@ -49,6 +49,23 @@ def host_guard():
         raise RuntimeError('requires an explicitly approved disposable hosted Windows x64 VM')
 
 
+def host_station_preflight():
+    # Metadata-only observer in the current runner context, BEFORE account APIs.
+    # A missing split token is expected on some administrator runners; it cannot
+    # conceal the independently required visible-station observation.
+    worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+    result = subprocess.run([str(worker), '--ci-gui-host-preflight'], capture_output=True, timeout=15)
+    if len(result.stdout) > 16384 or len(result.stderr) > 16384:
+        raise RuntimeError('host station preflight exceeded its bound')
+    report = json.loads(result.stdout)
+    if (not isinstance(report, dict) or report.get('visible_window_station_verified') is not True
+            or report.get('physical_device_opened') is not False):
+        detail = report.get('error') if isinstance(report, dict) else None
+        raise RuntimeError('host has no qualified visible window station; no account created'
+                           + (': ' + detail[:512] if isinstance(detail, str) else ''))
+    return report
+
+
 def registry_value(sid):
     import winreg
     try:
@@ -209,6 +226,26 @@ class Native:
         if self.groups(name) != [group]:
             raise RuntimeError('owned account is not exclusively in the built-in Users group')
 
+    @staticmethod
+    def owned_window_classes(pid):
+        user = C.WinDLL('user32', use_last_error=True)
+        callback_type = C.WINFUNCTYPE(W.BOOL, PTR, C.c_ssize_t)
+        user.EnumWindows.argtypes, user.EnumWindows.restype = [callback_type, C.c_ssize_t], W.BOOL
+        user.GetWindowThreadProcessId.argtypes = [PTR, C.POINTER(U32)]
+        user.GetClassNameW.argtypes, user.GetClassNameW.restype = [PTR, W.LPWSTR, C.c_int], C.c_int
+        classes = []
+        @callback_type
+        def visit(window, _):
+            owner = U32()
+            user.GetWindowThreadProcessId(window, C.byref(owner))
+            if owner.value == pid and len(classes) < 8:
+                name = C.create_unicode_buffer(128)
+                if user.GetClassNameW(window,name,len(name)):
+                    classes.append(name.value if name.value in ('#32770','ConsoleWindowClass') else '<other>')
+            return True
+        if not user.EnumWindows(visit, 0): return ['<query-failed>']
+        return classes
+
 
 def validate_receipt(receipt, sid, nonce, pid):
     if (not isinstance(receipt, dict) or receipt.get('sid') != sid or receipt.get('nonce') != nonce
@@ -264,6 +301,7 @@ def probe():
     host_guard()
     if os.environ.get('NIBOS_CI_STANDARD_USER_APPROVED') != 'true':
         raise RuntimeError('separate standard-account fixture approval is required')
+    host_station_preflight()
     native = Native()
     if not native.token_identity(native.kernel.GetCurrentProcess())[1]:
         raise RuntimeError('requires the disposable VM administrator, never requests elevation')
@@ -322,7 +360,10 @@ def probe():
         if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
         command = C.create_unicode_buffer(arguments)
         startup = Startup(cb=C.sizeof(Startup))  # Inherit station; native API grants only this logon access.
-        native.check(native.adv.CreateProcessWithTokenW(token, 1, str(worker), command, 0x404,
+        # File-reporting console worker needs no console host in the new logon.
+        # This does not suppress the product GUI or relax visible-station checks.
+        creation_flags = 0x08000000 | 0x400 | 0x4  # NO_WINDOW | UNICODE_ENVIRONMENT | SUSPENDED
+        native.check(native.adv.CreateProcessWithTokenW(token, 1, str(worker), command, creation_flags,
             block, system, C.byref(startup), C.byref(info)), 'owned suspended child creation')
         settled = False
         if native.token_identity(info.process) != (sid, False):
@@ -332,7 +373,10 @@ def probe():
         wait = native.kernel.WaitForSingleObject(info.process, 60000)
         if wait != 0:
             raise RuntimeError('owned preflight child did not complete; wait status '
-                               + str(wait) + '; no concurrent cleanup')
+                               + str(wait) + '; own window classes='
+                               + json.dumps(native.owned_window_classes(info.pid))
+                               + '; receipt present=' + str(os.path.lexists(temporary / ('nibos-standard-user-' + nonce + '.json')))
+                               + '; no concurrent cleanup')
         settled = True
         code = U32()
         native.check(native.kernel.GetExitCodeProcess(info.process, C.byref(code)), 'owned child exit')

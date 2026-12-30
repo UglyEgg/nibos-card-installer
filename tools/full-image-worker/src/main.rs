@@ -204,7 +204,13 @@ mod owned {
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("invalid case"))?;
         ensure!(
-            ["complete", "wrong-confirmation", "cancel-before-write"].contains(&case),
+            [
+                "complete",
+                "complete-no-provision",
+                "wrong-confirmation",
+                "cancel-before-write"
+            ]
+            .contains(&case),
             "unknown case"
         );
         ensure!(
@@ -235,7 +241,11 @@ mod owned {
         let file = take_capability()?;
         parent_closed()?;
         let lease = device(file, token)?;
-        let settings = Settings::from_form("nibOS CI network", "synthetic-only-password", "")?;
+        let settings = if case == "complete-no-provision" {
+            None
+        } else {
+            Settings::from_form("nibOS CI network", "synthetic-only-password", "")?
+        };
         let transaction = Ready::prepare(source, lease, settings)?;
         let confirmation = if case == "wrong-confirmation" {
             "wrong-fixture-confirmation".into()
