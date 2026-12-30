@@ -17,7 +17,7 @@ OTA and preserving an existing installation remain outside scope.
 | Boundary | Linux | Windows | macOS |
 |---|---|---|---|
 | Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Portable build and common tests; native desktop qualification pending | Portable builds and common tests; native desktop qualification pending |
-| Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Read-only observations and conservative topology; production admission incomplete |
+| Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Fresh native checks and composed lease producer; native admission qualification pending |
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed helper/controller and rejection/cancellation tests implemented | Managed-helper bootstrap implemented; production install dispatcher/controller incomplete |
 | Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives and owned VHD tests | Descriptor/claim/mounted-volume components passed on both architectures; exclusive data transition under test |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Disabled; full native integration, backup and eject pending | Disabled; full native integration, backup and eject pending |
@@ -41,6 +41,8 @@ it is not a test report.
    read-only part of this gate; it does not establish target eligibility.
    [Fresh target facts and selection intents](macos-media-facts.md) separately
    check identity, capacity and known native media attributes; they are not leases.
+   The [composed Mac media lease](macos-admission.md) joins these components but
+   is not yet connected to authenticated dispatch or qualified for native GUI use.
 3. Exercise the complete installed Windows and Mac write/flush/provision/readback
    transaction through their real entry points on disposable virtual media. Do not
    weaken shipped validation to admit a tiny test image as a production board image.

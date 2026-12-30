@@ -11,3 +11,6 @@ pub(crate) mod metadata_process;
 pub mod topology;
 #[path = "../../../src/platform/topology_source/mod.rs"]
 pub mod topology_source;
+
+#[cfg(target_os = "macos")]
+pub use crate::{macos_claim, macos_claimed_io, macos_lease, macos_media, native_io};

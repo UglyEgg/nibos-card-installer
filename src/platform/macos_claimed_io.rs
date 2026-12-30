@@ -9,7 +9,6 @@ use super::{
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
-    sync::{Arc, atomic::AtomicBool},
 };
 
 #[derive(Clone, Copy)]
@@ -71,7 +70,7 @@ impl ClaimedIo {
         file: File,
         capacity: u64,
         selected_registry_id: u64,
-        cancel: Arc<AtomicBool>,
+        cancel: crate::cancel::Token,
     ) -> io::Result<Self> {
         // Convenience for an already admitted, unmounted data capability. A
         // mounted preparation handle must not become the data handle after
@@ -122,6 +121,9 @@ impl ClaimedIo {
         // release consumes self; no live caller can observe a missing adapter.
         self.io.as_ref().expect("live claimed adapter").geometry()
     }
+    pub fn revalidate(&mut self) -> io::Result<()> {
+        self.guarded(|io| io.revalidate())
+    }
     /// Attempts flush after a data failure without restoring SectorIo validity.
     /// A missing claim rejects even cleanup I/O; it is never silently bypassed.
     pub fn synchronize_incomplete(&mut self) -> io::Result<()> {
@@ -159,7 +161,6 @@ impl Seek for ClaimedIo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     #[test]
     fn data_path_rejects_aliases_partitions_and_overflow() {
@@ -187,8 +188,10 @@ mod tests {
     #[test]
     fn precancelled_constructor_rejects_without_data_io() {
         let file = tempfile::tempfile().unwrap();
+        let cancel = crate::cancel::Token::default();
+        cancel.request();
         assert_eq!(
-            ClaimedIo::from_admitted(file, 8192, 1, Arc::new(AtomicBool::new(true)))
+            ClaimedIo::from_admitted(file, 8192, 1, cancel)
                 .err()
                 .unwrap()
                 .kind(),
@@ -261,13 +264,7 @@ mod tests {
         if partitioned {
             contenders.extend([format!("/dev/r{filesystem}"), format!("/dev/{filesystem}")]);
         }
-        let claim = Claim::acquire(
-            &file,
-            size,
-            identity,
-            true,
-            Arc::new(AtomicBool::new(false)),
-        )?;
+        let claim = Claim::acquire(&file, size, identity, true, crate::cancel::Token::default())?;
         drop(file); // Preparation capability is not the future data capability.
         claim.check_binding(size, identity)?;
         assert!(claim.check_binding(size + 512, identity).is_err());
@@ -378,7 +375,7 @@ mod tests {
             capacity,
             identity,
             true,
-            Arc::new(AtomicBool::new(false)),
+            crate::cancel::Token::default(),
         )?;
         drop(preparation);
         let mut backup =
@@ -429,10 +426,10 @@ mod tests {
             identity + 1
         };
         assert!(NativeFile::from_selected(file.try_clone()?, size, wrong).is_err());
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = crate::cancel::Token::default();
         let mut owned =
             ClaimedIo::from_admitted(file.try_clone()?, size, identity, cancel.clone())?;
-        cancel.store(true, Ordering::SeqCst);
+        cancel.request();
         let mut before = [0; 512];
         owned.read_exact(&mut before)?;
         owned.flush()?; // Data cancellation must retain ownership for cleanup.
@@ -441,7 +438,7 @@ mod tests {
             size,
             identity,
             false,
-            Arc::new(AtomicBool::new(false)),
+            crate::cancel::Token::default(),
         )
         .err()
         .expect("wrapper released its claim after data cancellation");
@@ -451,11 +448,12 @@ mod tests {
             file.try_clone()?,
             size,
             identity,
-            Arc::new(AtomicBool::new(false)),
+            crate::cancel::Token::default(),
         )?;
         // Known-bad control: remove only the wrapper's claim, leaving an otherwise
         // valid data adapter. Every entry point must reject before using that adapter.
         owned.claim.take().unwrap().release()?;
+        assert!(owned.revalidate().is_err());
         assert!(owned.read(&mut [0; 1]).is_err());
         assert!(owned.write(&[0xff]).is_err());
         assert!(owned.seek(SeekFrom::Start(0)).is_err());

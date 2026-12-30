@@ -72,14 +72,16 @@ jobs:
         run: |
           cargo run --locked --manifest-path crates/native-helper/Cargo.toml --example macos-system-protection > system-protection.json
           python -c "import sys; sys.path.insert(0,'tools/native'); from read_only_smoke import protected_system_report; count=protected_system_report(open('system-protection.json','rb').read()); print({'protected_system_whole_disks':count,'raw_device_opened':False,'physical_operations_available':False})"
-      - name: Compile desktop and host-component entry points
-        run: cargo test --locked --all-targets --no-run
-      - name: Portable file, format, cancellation and disabled-backend tests
-        run: cargo test --locked --all-targets
+      - name: Native component tests before the desktop build
+        run: cargo test --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Compile capability-only native Rust worker
         run: cargo run --locked --manifest-path tools/native-worker/Cargo.toml -- --build-info
       - name: Compile owned-media probe without attaching a disk
         run: python tools/native/owned_media_probe.py --compile-check
+      - name: Compile desktop and host-component entry points
+        run: cargo test --locked --all-targets --no-run
+      - name: Portable file, format, cancellation and disabled-backend tests
+        run: cargo test --locked --all-targets
       - name: Read-only frontend identity
         run: cargo run --locked --bin nibos-card-installer -- --build-info > build-info.json
       - name: Require an explicit disabled card backend

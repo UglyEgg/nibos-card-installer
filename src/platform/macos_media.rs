@@ -117,6 +117,7 @@ mod tests {
     #[test]
     #[ignore = "requires the owned 64 MiB stdin capability on a hosted Mac"]
     fn owned_native_facts_match_without_admitting_virtual_media() -> Result<()> {
+        use anyhow::Context;
         use std::os::fd::AsFd;
         ensure!(
             std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
@@ -142,6 +143,20 @@ mod tests {
         ensure!(
             facts.selection_intent().is_err(),
             "virtual test medium became a production intent"
+        );
+        let factory_error = crate::platform::macos_lease::Lease::prepare(
+            &facts.choice,
+            8192,
+            true,
+            true,
+            crate::platform::macos_claimed_io::DataAccess::ReadWrite,
+            &crate::cancel::Token::default(),
+        )
+        .err()
+        .context("production factory admitted the tiny virtual fixture")?;
+        ensure!(
+            factory_error.to_string().contains("capacity"),
+            "factory did not reject the fixture at its pure capacity gate"
         );
         println!("NIBOS_MAC_FACTS_CONTROL=identity-matched,capacity-matched,virtual-not-admitted");
         Ok(())

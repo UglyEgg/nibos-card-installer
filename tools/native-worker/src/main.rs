@@ -10,6 +10,9 @@ pub mod macos_claim;
 #[path = "../../../src/platform/macos_claimed_io.rs"]
 pub mod macos_claimed_io;
 #[cfg(target_os = "macos")]
+#[path = "../../../src/platform/macos_lease.rs"]
+pub mod macos_lease;
+#[cfg(target_os = "macos")]
 #[path = "../../../src/platform/macos_media.rs"]
 pub mod macos_media;
 #[path = "../../../src/platform/native_io.rs"]
@@ -133,12 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let mut device = {
         let (_, identity) = native_io::macos_binding::identity(&file, SIZE, None)?;
-        macos_claimed_io::ClaimedIo::from_admitted(
-            file,
-            SIZE,
-            identity,
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        )?
+        macos_claimed_io::ClaimedIo::from_admitted(file, SIZE, identity, cancel::Token::default())?
     };
     #[cfg(not(target_os = "macos"))]
     let mut device = native_io::NativeFile::from_opened(file, SIZE)?;

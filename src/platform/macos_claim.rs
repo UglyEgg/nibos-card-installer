@@ -126,7 +126,7 @@ fn tick() -> io::Result<()> {
     Ok(())
 }
 fn interrupted() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "native claim cancelled")
+    io::Error::new(io::ErrorKind::Interrupted, crate::cancel::Cancelled)
 }
 
 // Every CF object and callback context stays on one short-lived OS thread.
@@ -215,13 +215,13 @@ impl Session {
     }
     fn wait(
         result: &Completion,
-        cancel: &AtomicBool,
+        cancel: &crate::cancel::Token,
         stop: &AtomicBool,
         phase: &str,
         deadline: Instant,
     ) -> io::Result<i32> {
         loop {
-            if cancel.load(Ordering::SeqCst) || stop.load(Ordering::SeqCst) {
+            if cancel.is_requested() || stop.load(Ordering::SeqCst) {
                 return Err(interrupted());
             }
             if result.done.get() {
@@ -236,8 +236,8 @@ impl Session {
             tick()?;
         }
     }
-    fn acquire(&mut self, cancel: &AtomicBool, stop: &AtomicBool) -> io::Result<()> {
-        if cancel.load(Ordering::SeqCst) || stop.load(Ordering::SeqCst) {
+    fn acquire(&mut self, cancel: &crate::cancel::Token, stop: &AtomicBool) -> io::Result<()> {
+        if cancel.is_requested() || stop.load(Ordering::SeqCst) {
             return Err(interrupted());
         }
         unsafe {
@@ -262,8 +262,8 @@ impl Session {
         }
         Ok(())
     }
-    fn unmount(&mut self, cancel: &AtomicBool, stop: &AtomicBool) -> io::Result<()> {
-        if cancel.load(Ordering::SeqCst) || stop.load(Ordering::SeqCst) {
+    fn unmount(&mut self, cancel: &crate::cancel::Token, stop: &AtomicBool) -> io::Result<()> {
+        if cancel.is_requested() || stop.load(Ordering::SeqCst) {
             return Err(interrupted());
         }
         // Whole disk, deliberately without kDADiskUnmountOptionForce.
@@ -307,9 +307,9 @@ impl Claim {
         capacity: u64,
         expected_registry_id: u64,
         unmount: bool,
-        cancel: Arc<AtomicBool>,
+        cancel: crate::cancel::Token,
     ) -> io::Result<Self> {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.is_requested() {
             return Err(interrupted());
         }
         if expected_registry_id == 0 {
@@ -347,7 +347,7 @@ impl Claim {
                         // registry identity before review/write confirmation.
                         session.check_identity(identity)?;
                     }
-                    if cancel.load(Ordering::SeqCst) || signal.load(Ordering::SeqCst) {
+                    if cancel.is_requested() || signal.load(Ordering::SeqCst) {
                         return Err(interrupted());
                     }
                     if unsafe { DADiskIsClaimed(session.disk) } == 0 {
@@ -464,23 +464,35 @@ mod tests {
     #[test]
     fn phase_waits_preserve_cancellation_deadline_and_dissenter_status() {
         let result = Completion::default();
-        let cancel = AtomicBool::new(false);
+        let cancel = crate::cancel::Token::default();
         let stop = AtomicBool::new(false);
         let wait = || Session::wait(&result, &cancel, &stop, "fixture", Instant::now());
         assert_eq!(wait().unwrap_err().kind(), io::ErrorKind::TimedOut);
         result.status.set(BUSY);
         result.done.set(true);
         assert_eq!(wait().unwrap(), BUSY);
-        cancel.store(true, Ordering::SeqCst);
+        cancel.request();
         assert_eq!(wait().unwrap_err().kind(), io::ErrorKind::Interrupted);
-        cancel.store(false, Ordering::SeqCst);
+        assert!(crate::cancel::is_cancelled(&interrupted().into()));
         stop.store(true, Ordering::SeqCst);
-        assert_eq!(wait().unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(
+            Session::wait(
+                &result,
+                &crate::cancel::Token::default(),
+                &stop,
+                "fixture",
+                Instant::now()
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::Interrupted
+        );
     }
     #[test]
     fn precancelled_and_ordinary_file_inputs_never_claim() {
         let file = tempfile::tempfile().unwrap();
-        let cancel = Arc::new(AtomicBool::new(true));
+        let cancel = crate::cancel::Token::default();
+        cancel.request();
         assert_eq!(
             Claim::acquire(&file, 8192, 1, false, cancel)
                 .err()
@@ -489,7 +501,7 @@ mod tests {
             io::ErrorKind::Interrupted
         );
         assert!(
-            Claim::acquire(&file, 8192, 1, false, Arc::new(AtomicBool::new(false)))
+            Claim::acquire(&file, 8192, 1, false, crate::cancel::Token::default())
                 .err()
                 .unwrap()
                 .to_string()
@@ -512,7 +524,7 @@ mod tests {
             64 * 1024 * 1024,
             identity,
             true,
-            Arc::new(AtomicBool::new(false)),
+            crate::cancel::Token::default(),
         )
         .err()
         .expect("busy filesystem was unmounted");
@@ -547,7 +559,7 @@ mod tests {
                 64 * 1024 * 1024,
                 identity,
                 unmount,
-                Arc::new(AtomicBool::new(false)),
+                crate::cancel::Token::default(),
             )
         };
         let wrong = Claim::acquire(
@@ -559,7 +571,7 @@ mod tests {
                 identity + 1
             },
             false,
-            Arc::new(AtomicBool::new(false)),
+            crate::cancel::Token::default(),
         )
         .err()
         .expect("changed selection was admitted");
@@ -569,12 +581,12 @@ mod tests {
                 .contains("selected registry identity changed"),
             "{wrong}"
         );
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = crate::cancel::Token::default();
         let first = Claim::acquire(&file, 64 * 1024 * 1024, identity, true, cancel.clone())?;
         // Once admitted, cancellation must not release ownership underneath
         // still-running data I/O or flush cleanup. The contender forces the
         // active run loop to respond after this signal has been set.
-        cancel.store(true, Ordering::SeqCst);
+        cancel.request();
         first.check()?;
         let error = make(false).err().expect("contending claim was accepted");
         let detail = error.to_string();

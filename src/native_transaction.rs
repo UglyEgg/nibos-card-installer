@@ -237,6 +237,22 @@ impl CardLease for crate::platform::windows_media::Lease {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl CardLease for crate::platform::macos_lease::Lease {
+    fn capacity(&self) -> u64 {
+        self.capacity()
+    }
+    fn revalidate(&mut self) -> Result<()> {
+        self.revalidate()
+    }
+    fn synchronize(&mut self) -> Result<()> {
+        self.synchronize_incomplete()
+    }
+    fn release(self) -> Result<()> {
+        self.release()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
