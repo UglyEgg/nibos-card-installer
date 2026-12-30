@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import plistlib
+import select
 from pathlib import Path
 import stat
 import subprocess
@@ -43,7 +44,8 @@ OPERATION_STAGES = frozenset({
     'authorization_right', 'authorization_external', 'form_write', 'form_read',
     'issuer_ack', 'authorization_items_release', 'authorization_release',
     'operation_begin', 'operation_activate', 'echo_read', 'operation_finish',
-    'operation_replay', 'monitor_release',
+    'operation_replay', 'monitor_release', 'issuer_release_request',
+    'issuer_release_sent', 'issuer_release_read',
 })
 
 
@@ -84,13 +86,23 @@ def authorized_byte_operation(executable, abandon):
             '--abandon-descriptor-operation' if abandon else '--descriptor-operation'],
             stdin=issuer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         issuer.stdout.close()  # Only the pinned receiver retains the read end.
+        # The receiver requests issuer revocation only after its helper session
+        # has completed. Read one public control byte, never the form pipe.
+        readable, _, _ = select.select([receiver.stdout], [], [], 30)
+        if not readable:
+            raise RuntimeError('owned descriptor receiver did not reach issuer cleanup')
+        request = receiver.stdout.read(1)
+        if request == b'R':
+            issuer.stdin.write(b'D'); issuer.stdin.flush()
+        elif request:
+            raise RuntimeError('unexpected owned descriptor control message')
         output, errors = receiver.communicate(timeout=30)
         metadata = operation_metadata(errors)
         if receiver.returncode or output:
             raise RuntimeError('owned descriptor receiver failed: ' + json.dumps({
                 'exit': receiver.returncode, 'observations': metadata}))
-        # Return acknowledgement only after receiver cleanup and replay refusal.
-        issuer.stdin.write(b'D'); issuer.stdin.flush()
+        if request != b'R':
+            raise RuntimeError('owned descriptor receiver skipped issuer cleanup')
     except Exception as error:
         failures.append(error)
     finally:
@@ -345,6 +357,7 @@ def probe():
             'authorized_descriptor_handoff_verified': True, 'activation_required_before_worker_io': True,
             'running_operation_survives_bootstrap_deadline': True, 'control_loss_cleanup_verified': True,
             'completed_and_abandoned_form_replay_rejected': True,
+            'issuer_reference_revoked_before_replay': True,
             'physical_operations_available': False, 'host_block_devices_opened': False}
 
 

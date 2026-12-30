@@ -79,6 +79,10 @@ cleanup:
     fixture_status("issuer_ack", result);
     if (granted && fixture_status("authorization_items_release", AuthorizationFreeItemSet(granted)) != errAuthorizationSuccess) result = EIO;
     if (authorization && fixture_status("authorization_release", AuthorizationFree(authorization, kAuthorizationFlagDestroyRights)) != errAuthorizationSuccess) result = EIO;
+    if (!result) {
+        uint8_t released = 'F';
+        result = fixture_status("issuer_release_sent", exact_bytes(STDOUT_FILENO, &released, 1, 1));
+    }
     return result;
 }
 typedef struct {
@@ -187,9 +191,18 @@ static void fixture_descriptor_operation(int abandon) {
         assert(fixture_status("operation_finish", nibos_macos_operation_finish(operation)) == 0);
     }
     assert(fixture_status("monitor_release", atomic_load(&monitor.released)) == 1);
-    // Claim destruction must make the same external form unusable. In the
-    // abandon case FD EOF can precede right/slot release, so wait for the live
-    // service to become available, never treating a timeout as proof of refusal.
+    // Model the production owner fully: it releases its original controller
+    // reference after helper finish. The root fixture issuer is a separate
+    // process, so request explicit revocation and wait for its notification AND
+    // pipe EOF (issuer exit) before testing the stale form. A still-live root
+    // issuer is not a completed one-operation authorization lifetime.
+    uint8_t request = 'R', released = 0;
+    assert(fixture_status("issuer_release_request", exact_bytes(STDOUT_FILENO, &request, 1, 1)) == 0);
+    assert(fixture_status("issuer_release_read", exact_bytes(STDIN_FILENO, &released, 1, 0)) == 0 && released == 'F');
+    uint8_t trailing;
+    assert(read(STDIN_FILENO, &trailing, 1) == 0);
+    // In the abandon case worker FD EOF can precede helper right/slot release.
+    // Only EBUSY may briefly precede explicit refusal; transport errors fail.
     for (unsigned attempt = 0; attempt < 100; ++attempt) {
         Monitor replay = {0}; void *again = NULL; int replay_fd = -1;
         int code = nibos_macos_operation_begin(form, sizeof(form),

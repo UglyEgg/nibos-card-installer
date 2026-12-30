@@ -1,6 +1,8 @@
 from pathlib import Path
 import sys
 import tempfile
+import subprocess
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +50,55 @@ class CodeGuardTests(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError):
                 probe.operation_metadata(raw)
+
+    @unittest.skipIf(sys.platform == 'win32', 'Unix pipe select is a Mac fixture requirement')
+    def test_real_child_pipes_revoke_origin_before_receiver_completes(self):
+        self._pipe_lifecycle(False)
+
+    @unittest.skipIf(sys.platform == 'win32', 'Unix pipe select is a Mac fixture requirement')
+    def test_receiver_failure_still_closes_issuer_and_does_not_echo_output(self):
+        self._pipe_lifecycle(True)
+
+    def _pipe_lifecycle(self, broken):
+        # Independent ordinary children model only pipe ownership/ordering.
+        # No sudo, Authorization Services, installed namespace or device access.
+        child = r"""
+import os, sys
+role = sys.argv[1]
+form = b'not-a-real-credential'.ljust(32, b'x')
+if role == 'issuer':
+    os.write(1, form)
+    if os.read(0, 1) != b'D':
+        sys.exit(5)
+    os.write(1, b'F')
+elif role == 'broken':
+    os.write(2, b'DO_NOT_ECHO_FAKE_CREDENTIAL')
+    sys.exit(3)
+else:
+    received = b''
+    while len(received) < 32:
+        part = os.read(0, 32-len(received))
+        assert part
+        received += part
+    assert received == form
+    os.write(1, b'R')
+    assert os.read(0, 1) == b'F'
+    assert os.read(0, 1) == b''
+"""
+        native_popen = subprocess.Popen
+        def ordinary_children(args, **kwargs):
+            role = 'issuer' if args[0] == probe.SUDO else ('broken' if broken else 'receiver')
+            return native_popen([sys.executable, '-c', child, role], **kwargs)
+        with patch.object(probe.subprocess, 'Popen', side_effect=ordinary_children):
+            if broken:
+                with self.assertRaises(ExceptionGroup) as raised:
+                    probe.authorized_byte_operation(Path('/fixture/controller'), False)
+                diagnostic = ''.join(traceback.format_exception(raised.exception))
+                self.assertIn('descriptor receiver failed', diagnostic)
+                self.assertIn('right issuer failed', diagnostic)
+                self.assertNotIn('DO_NOT_ECHO_FAKE_CREDENTIAL', diagnostic)
+            else:
+                probe.authorized_byte_operation(Path('/fixture/controller'), False)
 
     def test_fixture_builder_rejects_wrong_platform_before_output(self):
         with patch.object(fixtures.sys, 'platform', 'linux'), patch.object(Path, 'mkdir') as mkdir, patch.object(fixtures.subprocess, 'run') as run:
