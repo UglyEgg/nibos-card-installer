@@ -611,9 +611,11 @@ mod tests {
             }
         }
         // Independent backpressure observation: this deliberately invalidated
-        // test channel still cannot accept even one raw byte. A mere scheduler
-        // delay before a write must not satisfy the full-pipe timeout oracle.
-        let full = match endpoint.file.write(&[0]) {
+        // test channel cannot progress at the writer's actual 4 KiB quantum.
+        // Small spare capacity does not imply a full-sized request can progress.
+        // A mere scheduler delay must not satisfy the backpressure oracle.
+        let probe = endpoint.file.write(&[0; 4096]);
+        let full = match &probe {
             Ok(0) => true,
             Err(error) => error.raw_os_error() == Some(ERROR_NO_DATA as i32),
             Ok(_) => false,
@@ -630,7 +632,7 @@ mod tests {
             initial.is_ok(),
             "healthy initial frame did not fit: {initial:?}"
         );
-        assert!(full, "timeout did not correspond to a full pipe");
+        assert!(full, "timeout had no request-sized backpressure: {probe:?}");
         let error = failure.expect("unread peer accepted more than the pipe quota");
         assert!(
             error.chain().any(|cause| cause

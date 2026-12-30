@@ -291,19 +291,33 @@ mod tests {
             .read(true)
             .write(true)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(raw_path(&name)?)?;
-        for path in &contenders {
+            .open(raw_path(&name)?)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("ordinary whole control open: {error}"),
+                )
+            })?;
+        for (slot, path) in contenders.iter().enumerate() {
             drop(
                 std::fs::OpenOptions::new()
                     .read(true)
                     .write(true)
                     .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                    .open(path)?,
+                    .open(path)
+                    .map_err(|error| {
+                        io::Error::new(
+                            error.kind(),
+                            format!("ordinary contender slot {slot}: {error}"),
+                        )
+                    })?,
             );
         }
         drop(ordinary);
         let mut data =
-            ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim)?;
+            ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim).map_err(
+                |error| io::Error::new(error.kind(), format!("exclusive data transition: {error}")),
+            )?;
         data.read_exact(&mut [0; 512])?;
         for path in &contenders {
             for writable in [false, true] {
@@ -352,7 +366,12 @@ mod tests {
         data.read_exact(&mut [0; 512])?;
         data.flush()?;
         data.release()?;
-        readonly_control(&name, size, identity)?;
+        readonly_control(&name, size, identity).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("read-only operation control: {error}"),
+            )
+        })?;
         println!(
             "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released"
         );
