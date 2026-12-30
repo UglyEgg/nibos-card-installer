@@ -285,6 +285,7 @@ class Native:
                 raise RuntimeError('native-control child SID or elevation differs')
             grant.verify_child(process.process, sid)
             metadata = grant.startup_metadata(process.process, process.pid, sid)
+            metadata['fresh_logon_read_security'] = self.read_security_access(token)
             print('OWNED_NATIVE_STARTUP_POLICY=' + json.dumps({'kind': mode} | metadata, sort_keys=True), file=sys.stderr)
             if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
             resumed = True
@@ -310,6 +311,26 @@ class Native:
                 state['settled'] = self.kernel.WaitForSingleObject(process.process, 5000) == 0
             for handle in (process.thread, process.process):
                 if handle: self.kernel.CloseHandle(handle)
+
+
+    def read_security_access(self, token):
+        """Observe READ_CONTROL on the same current objects; never grant it."""
+        station_name, desktop_name = self.desktop_names()
+        self.check(self.adv.ImpersonateLoggedOnUser(token), 'owned read-security impersonation')
+        self.context_safe = False
+        try:
+            result = {}
+            for kind, opened, close in [
+                    ('station', lambda: self.user.OpenWindowStationW(station_name, False, 0x20000), self.user.CloseWindowStation),
+                    ('desktop', lambda: self.user.OpenDesktopW(desktop_name, 0, False, 0x20000), self.user.CloseDesktop)]:
+                handle = opened()
+                result[kind + '_read_control_verified'] = bool(handle)
+                result[kind + '_status'] = 0 if handle else C.get_last_error()
+                if handle: self.check(close(handle), 'owned read-security handle close')
+            return result
+        finally:
+            self.context_safe = bool(self.adv.RevertToSelf())
+            if not self.context_safe: raise RuntimeError('read-security thread context restoration unknown')
 
 
     def observer_access(self,token,worker):

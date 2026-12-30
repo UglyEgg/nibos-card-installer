@@ -1,4 +1,6 @@
 import ctypes as C
+from contextlib import redirect_stderr
+from io import StringIO
 import importlib.util
 from pathlib import Path
 import stat
@@ -18,6 +20,8 @@ class NativeStartupControlTests(unittest.TestCase):
         native.token_identity = Mock(return_value=identity)
         native.observer_access = Mock(return_value={'new_user_read_execute_access_verified': True,
             'new_user_station_metadata_access_verified': True, 'new_user_desktop_window_access_verified': True})
+        native.read_security_access = Mock(return_value={'station_read_control_verified': False, 'station_status': 5,
+                                                        'desktop_read_control_verified': False, 'desktop_status': 5})
         native.check = lambda ok, label: None if ok else (_ for _ in ()).throw(RuntimeError(label))
         def created(*args):
             info = args[-1]._obj
@@ -37,7 +41,7 @@ class NativeStartupControlTests(unittest.TestCase):
             'win32k_syscalls_disabled': False, 'system_call_policy_flags': 0, 'interactive_object_labels': {}}
         self.grant, self.state = grant, state
         info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(marker), st_file_attributes=0)
-        with patch.object(Path, 'is_symlink', return_value=alias), patch.object(Path, 'is_file', return_value=True), \
+        with redirect_stderr(StringIO()), patch.object(Path, 'is_symlink', return_value=alias), patch.object(Path, 'is_file', return_value=True), \
                 patch.object(Path, 'stat', return_value=info), patch.object(Path, 'lstat', return_value=info), \
                 patch.object(Path, 'read_bytes', return_value=marker), patch.object(fixture.os.path, 'lexists', return_value=existing):
             return native.native_startup_control(1, None, 'C:/Windows', 'owned-sid', grant,
@@ -66,6 +70,7 @@ class NativeStartupControlTests(unittest.TestCase):
         self.assertTrue(self.state['settled'])
         self.grant.verify_child.assert_called_once_with(101, 'owned-sid')
         self.grant.startup_metadata.assert_called_once_with(101, 103, 'owned-sid')
+        native.read_security_access.assert_called_once_with(1)
         native.kernel.TerminateProcess.assert_not_called()
         self.assertEqual(native.kernel.CloseHandle.call_count, 2)
         arguments = native.adv.CreateProcessWithTokenW.call_args.args
