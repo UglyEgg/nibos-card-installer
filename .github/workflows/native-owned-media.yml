@@ -35,6 +35,11 @@ jobs:
           toolchain: 1.96.0
       - name: Require native component tests before creating scratch media
         run: cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Check native Mac system backing before privileged media tests
+        if: runner.os == 'macOS'
+        run: |
+          cargo run --locked --manifest-path tools/native-worker/Cargo.toml -- --system-protection-smoke > system-protection.json
+          python -c "import sys; sys.path.insert(0,'tools/native'); from read_only_smoke import protected_system_report; protected_system_report(open('system-protection.json','rb').read())"
       - name: Build shared Rust sector I/O with a capability-only CI worker
         run: cargo build --release --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Validate source and native ABI without attaching media

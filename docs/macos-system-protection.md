@@ -37,6 +37,21 @@ backing. Passing this check is a necessary metadata condition, not complete
 eligibility or permission; unsupported storage families and stale observations
 remain separate admission concerns.
 
+`check_target_layout` is a stronger necessary gate for supported standalone
+storage. The complete and physical-only projections must agree on whole-disk
+and partition content types, independently of partition ordering. It accepts
+known ordinary standalone types and MBR/GPT maps with known simple children.
+An APFS store must occur in the observed container graph and still pass the
+single-disk backing check. CoreStorage, RAID, LVM, unknown content and changed
+content reject. Nested snapshot-like identifiers cannot impersonate direct
+physical partitions. Missing content does not become an empty/unformatted type.
+
+This is conservative metadata classification, not filesystem-content validation
+or a complete native lease. Blank-card provider behavior, supported layout
+coverage, third-party storage stacks and native observations need qualification
+before this gate joins the complete factory. The current GUI backend remains
+disabled; no fallback unmount or raw open follows a failed classification.
+
 On Mac:
 
 ```sh
@@ -68,6 +83,20 @@ it is not a command exposed by the installed helper.
 It accepts no arguments and withholds provider error details that could contain
 host identifiers. The later application smoke check separately verifies the
 actual command entry point.
+
+The ordinary native worker test command also imports the actual topology,
+metadata-process and cancellation modules, without Slint:
+
+```sh
+cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+```
+
+Its media-dependent tests stay ignored by default. On Mac, the CI-only worker's
+`--system-protection-smoke` mode exercises native read-only collection before
+the separately approved scratch-media step. It accepts no target or input path,
+opens no device node and withholds provider diagnostics on failure. Neither
+worker command registers a helper or grants device authority. The full desktop
+entry-point tests remain a separate software gate.
 
 Synthetic tests cover a sealed snapshot over a two-store APFS container,
 unmounted cross-disk pools, unknown pool siblings, same-disk stores, target

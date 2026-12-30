@@ -12,11 +12,13 @@ pub use protection::SystemProtection;
 #[serde(rename_all = "PascalCase")]
 struct Partition {
     device_identifier: String,
+    content: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Disk {
     device_identifier: String,
+    content: Option<String>,
     #[serde(default)]
     partitions: Vec<Partition>,
 }

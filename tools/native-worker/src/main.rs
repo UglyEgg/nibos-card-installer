@@ -1,7 +1,6 @@
 //! CI-only worker. Receives one already-opened scratch-device capability on stdin.
 //! Not an installer helper or packaged application. Explicit CI helper-startup mode
 //! exercises only a fixed installed no-op helper; ordinary checks never invoke it.
-#[cfg(windows)]
 #[path = "../../../src/cancel.rs"]
 pub mod cancel;
 #[cfg(target_os = "macos")]
@@ -16,6 +15,9 @@ pub mod macos_media;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
 #[cfg(windows)]
+pub mod platform;
+#[cfg(unix)]
+#[path = "platform_unix.rs"]
 pub mod platform;
 #[path = "../../../src/platform/sector_io.rs"]
 pub mod sector_io;
@@ -39,6 +41,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "{}",
             serde_json::json!({"kind":"ci-only-opened-capability-worker","platform":std::env::consts::OS,"production_helper":false})
         );
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    if args.len() == 1 && args[0] == "--system-protection-smoke" {
+        let report = platform::topology_source::system_protection_report(&cancel::Token::default())
+            .map_err(|_| {
+                io::Error::other(
+                    "system backing could not be established; provider diagnostics withheld",
+                )
+            })?;
+        println!("{report}");
         return Ok(());
     }
     #[cfg(windows)]
