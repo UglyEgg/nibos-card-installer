@@ -3,6 +3,7 @@ fn main() {
         cc::Build::new()
             .file("../../src/platform/macos_authorization.m")
             .file("../../src/platform/macos_namespace.m")
+            .file("../../src/platform/macos_code.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .flag("-Werror")
@@ -10,6 +11,8 @@ fn main() {
             .compile("nibos_macos_authorization");
         println!("cargo:rerun-if-changed=../../src/platform/macos_authorization.m");
         println!("cargo:rerun-if-changed=../../src/platform/macos_namespace.m");
+        println!("cargo:rerun-if-changed=../../src/platform/macos_code.m");
+        println!("cargo:rerun-if-changed=../../src/platform/macos_trust_internal.h");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-link-arg=-mmacosx-version-min=13.0");

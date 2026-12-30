@@ -59,3 +59,36 @@ uses the same metadata snapshot and its
 [property accessor](https://github.com/apple-oss-distributions/Libc/blob/main/gen/filesec.c)
 returns `ENOENT` for an absent property; the convenience API alone cannot
 distinguish that case from an unsuccessful metadata lookup.
+
+## Executable payload and native code pins (not activated)
+
+The internal payload holder additionally retains `Contents`, `MacOS` and the two
+fixed executable files. Files must be root-owned regular nonempty executables,
+with one hard link, no set-ID bits and no group/other writes or unsafe ACL grants.
+Revalidation compares parent entries and retained objects, including size, link
+count and nanosecond modification/change timestamps. Any observed change
+permanently invalidates the payload holder. No caller selects an executable path.
+
+The native installed-code owner validates both protected executables through
+Security.framework, requires their exact role identifiers, hardened runtime and
+no entitlements, and obtains each native code-directory hash from the OS. A
+requirement combines the fixed identifier with that exact hash. A second build
+with the same identifier must fail the retained first-build requirement. Both
+signatures are checked across architectures; current packages contain one native
+architecture. Running-process self checks and retained native requirement strings
+are available internally for the future authenticated XPC owner.
+
+This is not yet connected to registration or card operations. Current bootstrap
+bundles, which are not hardened installed payloads, cannot satisfy this policy.
+Bundle resources/service configuration, native dependency isolation, protected
+installation, authenticated XPC transfer and operation lifetime still require
+integration. Static signature validation does not establish publisher trust or
+prevent an administrator from changing installed code. Protected metadata is
+checked before and after validation and again before admitting a new operation.
+The future owner must serialize access to its non-thread-safe native holder.
+
+Ordinary native tests validate the real signature checker using local signed
+Mach-O fixtures: correct controller/helper, unsigned or unrelated identifier,
+missing runtime, debugger entitlement, and another build with the same identifier.
+They do not install those fixtures or qualify the positive protected-code factory.
+The installed code factory fails on an uninstalled runner without mutation.
