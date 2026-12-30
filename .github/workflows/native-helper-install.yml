@@ -72,7 +72,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.96.0
-          components: clippy
+          components: rustfmt, clippy
       - name: Build actual Rust helper and GUI-free installed controller
         run: |
           cargo fmt --manifest-path crates/native-helper/Cargo.toml -- --check
