@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Approved, fixed-path MSI install/remove on a disposable hosted Windows VM. No media I/O."""
+import argparse
+import ctypes as C
+from ctypes import wintypes as W
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tomllib
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+import build_windows_package as package
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def command(*args, timeout=30):
+    result = subprocess.run(list(map(str, args)), capture_output=True, timeout=timeout)
+    if result.returncode or len(result.stdout) > 65536 or len(result.stderr) > 65536:
+        raise RuntimeError('owned package observation failed or exceeded its bound')
+    return result
+
+
+def guard():
+    if (sys.platform != 'win32' or C.sizeof(C.c_void_p) != 8
+            or os.environ.get('GITHUB_ACTIONS') != 'true'
+            or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
+        raise RuntimeError('requires the separately approved disposable Windows x64 runner')
+    shell = C.WinDLL('shell32', use_last_error=True)
+    shell.IsUserAnAdmin.restype = W.BOOL
+    if not shell.IsUserAnAdmin():
+        raise RuntimeError('requires the disposable runner administrator; never requests elevation')
+
+
+class Native:
+    def __init__(self):
+        self.msi = C.WinDLL('msi', use_last_error=True)
+        signatures = {
+            'MsiEnumRelatedProductsW': ([W.LPCWSTR, W.DWORD, W.DWORD, W.LPWSTR], W.UINT),
+            'MsiQueryProductStateW': ([W.LPCWSTR], C.c_int),
+            'MsiOpenDatabaseW': ([W.LPCWSTR, W.LPCWSTR, C.POINTER(W.UINT)], W.UINT),
+            'MsiDatabaseOpenViewW': ([W.UINT, W.LPCWSTR, C.POINTER(W.UINT)], W.UINT),
+            'MsiViewExecute': ([W.UINT, W.UINT], W.UINT),
+            'MsiViewFetch': ([W.UINT, C.POINTER(W.UINT)], W.UINT),
+            'MsiRecordGetStringW': ([W.UINT, W.UINT, W.LPWSTR, C.POINTER(W.DWORD)], W.UINT),
+            'MsiCloseHandle': ([W.UINT], W.UINT),
+            'MsiGetShortcutTargetW': ([W.LPCWSTR, W.LPWSTR, W.LPWSTR, W.LPWSTR], W.UINT),
+            'MsiGetComponentPathW': ([W.LPCWSTR, W.LPCWSTR, W.LPWSTR, C.POINTER(W.DWORD)], C.c_int),
+        }
+        for name, (args, result) in signatures.items():
+            function = getattr(self.msi, name)
+            function.argtypes, function.restype = args, result
+
+    def related_absent(self):
+        code = C.create_unicode_buffer(39)
+        status = self.msi.MsiEnumRelatedProductsW('{' + package.UPGRADE + '}', 0, 0, code)
+        if status != 259:  # ERROR_NO_MORE_ITEMS; any installed family member is preserved.
+            raise RuntimeError('cannot establish absence of the installed MSI family')
+
+    def property(self, path, name):
+        if name not in {'ProductCode', 'UpgradeCode', 'ProductVersion'}:
+            raise ValueError('only fixed read-only MSI properties may be queried')
+        database, view, record = W.UINT(), W.UINT(), W.UINT()
+        try:
+            # A null persist argument opens the database read-only; no install session.
+            if self.msi.MsiOpenDatabaseW(str(path), None, C.byref(database)):
+                raise RuntimeError('cannot open candidate MSI read-only')
+            query = "SELECT `Value` FROM `Property` WHERE `Property`='" + name + "'"
+            if (self.msi.MsiDatabaseOpenViewW(database, query, C.byref(view))
+                    or self.msi.MsiViewExecute(view, 0)
+                    or self.msi.MsiViewFetch(view, C.byref(record))):
+                raise RuntimeError('cannot query candidate MSI property')
+            value, length = C.create_unicode_buffer(128), W.DWORD(128)
+            if self.msi.MsiRecordGetStringW(record, 1, value, C.byref(length)):
+                raise RuntimeError('invalid or oversized MSI property')
+            return value.value
+        finally:
+            for handle in (record, view, database):
+                if handle.value:
+                    self.msi.MsiCloseHandle(handle)
+
+    def shortcut(self, path, product_code, gui):
+        product, feature, component = (C.create_unicode_buffer(39) for _ in range(3))
+        if (self.msi.MsiGetShortcutTargetW(str(path), product, feature, component)
+                or product.value.upper() != product_code.upper() or feature.value != 'Complete'):
+            raise RuntimeError('Start menu shortcut does not belong to this MSI entry point')
+        target, length = C.create_unicode_buffer(32768), W.DWORD(32768)
+        if (self.msi.MsiGetComponentPathW(product.value, component.value, target, C.byref(length)) != 3
+                or Path(target.value) != gui):  # INSTALLSTATE_LOCAL
+            raise RuntimeError('advertised shortcut does not resolve to the installed GUI')
+
+
+def known_folder(value):
+    shell, ole = C.WinDLL('shell32'), C.WinDLL('ole32')
+    class Guid(C.Structure):
+        _fields_ = [('bytes', C.c_ubyte * 16)]
+    identifier = Guid((C.c_ubyte * 16).from_buffer_copy(uuid.UUID(value).bytes_le))
+    pointer = C.c_void_p()
+    shell.SHGetKnownFolderPath.argtypes = [C.POINTER(Guid), W.DWORD, C.c_void_p, C.POINTER(C.c_void_p)]
+    shell.SHGetKnownFolderPath.restype = C.c_int32
+    ole.CoTaskMemFree.argtypes = [C.c_void_p]
+    ole.CoTaskMemFree.restype = None
+    try:
+        if shell.SHGetKnownFolderPath(C.byref(identifier), 0, None, C.byref(pointer)) or not pointer:
+            raise RuntimeError('cannot resolve the native install directory')
+        return Path(C.wstring_at(pointer))
+    finally:
+        ole.CoTaskMemFree(pointer)
+
+
+def inventory(directory, menu, hashes):
+    """Before native uninstall, reject changed, missing, extra or aliased payloads."""
+    expected = {directory: None, menu: None, menu / 'nibOS Card Installer.lnk': None}
+    expected.update({directory / name: value for name, value in hashes.items()})
+    actual = set()
+    for root in (directory, menu):
+        actual.add(root)
+        actual.update(root.rglob('*'))
+    if actual != expected.keys():
+        raise RuntimeError('foreign or missing installed payload; refuse cleanup')
+    identities = {}
+    for path, value in expected.items():
+        data = path.lstat()
+        if (path.is_symlink() or getattr(data, 'st_file_attributes', 0) & 0x400
+                or (not path.is_dir() and data.st_nlink != 1)
+                or (not path.is_dir() and not path.is_file())):
+            raise RuntimeError('aliased or unsupported installed object; refuse cleanup')
+        if value is not None and (not path.is_file() or digest(path) != value):
+            raise RuntimeError('installed payload changed; refuse cleanup')
+        identities[path] = (data.st_dev, data.st_ino)
+    return identities
+
+
+def transaction(msiexec, operation, subject, log):
+    # A timed-out client does not prove that Windows Installer stopped. The caller
+    # must not race it with uninstall, kill the service or retry the install.
+    try:
+        result = subprocess.run([str(msiexec), operation, str(subject), '/qn', '/norestart',
+                                 'REBOOT=ReallySuppress', '/L*v', str(log)],
+                                capture_output=True, timeout=180)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError('MSI transaction completion unknown; no concurrent cleanup') from error
+    if result.returncode < 0 or result.returncode >= 0x80000000:
+        raise RuntimeError('MSI transaction completion unknown; no concurrent cleanup')
+    return result.returncode
+
+
+def probe():
+    guard()  # Must precede all native queries and mutations.
+    native = Native()
+    directory = known_folder('905e63b6-c1bf-494e-b29c-65b732d3d21a') / 'nibOS Card Installer'
+    menu = known_folder('0139d44e-6afe-49f2-8690-3dafcae6ffb8') / 'nibOS Card Installer'
+    if any(os.path.lexists(path) for path in (directory, menu)):
+        raise RuntimeError('preserve an existing application or Start menu directory')
+    native.related_absent()
+    inputs = ROOT / 'out/windows-package'
+    report = json.loads((inputs / 'package.json').read_text())
+    version = package.version_number(tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'])
+    filename = 'nibos-card-installer-' + version + '-windows-x64.msi'
+    msi = inputs / filename
+    hashes = {name: digest(path) for name, path in {
+        'nibos-card-installer.exe': ROOT / 'target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe',
+        'nibos-card-helper.exe': ROOT / 'crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe',
+        'LICENSE.txt': ROOT / 'LICENSE',
+    }.items()}
+    if (msi.is_symlink() or report.get('package') != filename or report.get('sha256') != digest(msi)
+            or report.get('payload_sha256') != hashes or report.get('version') != version
+            or report.get('installed_or_elevated') is not False or report.get('hardware_qualified') is not False):
+        raise RuntimeError('package does not match the current candidate and unqualified build report')
+    code = native.property(msi, 'ProductCode')
+    if (not re.fullmatch(r'\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}', code)
+            or native.property(msi, 'UpgradeCode').upper() != '{' + package.UPGRADE + '}'
+            or native.property(msi, 'ProductVersion') != version
+            or native.msi.MsiQueryProductStateW(code) != -1):
+        raise RuntimeError('unexpected or already installed MSI identity')
+    # Fixed system tool resolved by the kernel, not PATH or caller-selected input.
+    kernel = C.WinDLL('kernel32')
+    kernel.GetSystemDirectoryW.argtypes = [W.LPWSTR, W.UINT]
+    kernel.GetSystemDirectoryW.restype = W.UINT
+    buffer = C.create_unicode_buffer(32768)
+    length = kernel.GetSystemDirectoryW(buffer, len(buffer))
+    if not 0 < length < len(buffer):
+        raise RuntimeError('cannot resolve Windows Installer executable')
+    msiexec = Path(buffer.value) / 'msiexec.exe'
+    finished = False
+    failures = []
+    try:
+        status = transaction(msiexec, '/i', msi, inputs / 'install.log')
+        finished = True
+        if status or native.msi.MsiQueryProductStateW(code) != 5:  # INSTALLSTATE_DEFAULT
+            raise RuntimeError(f'owned MSI installation did not complete successfully ({status})')
+        identities = inventory(directory, menu, hashes)
+        gui = directory / 'nibos-card-installer.exe'
+        package.validate_identity(json.loads(command(gui, '--build-info').stdout),
+            json.loads(command(directory / 'nibos-card-helper.exe', '--native-bootstrap-version').stdout), version)
+        if json.loads(command(gui, '--build-info').stdout).get('physical_cards_available') is not False:
+            raise RuntimeError('this package fixture expects the gated native GUI')
+        native.shortcut(menu / 'nibOS Card Installer.lnk', code, gui)
+        worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+        trust = json.loads(command(worker, '--installed-helper-trust').stdout)
+        if trust != {'installed_helper_identity_verified': True, 'helper_launched': False,
+                     'physical_operations_available': False}:
+            raise RuntimeError('invalid installed helper trust observation')
+        if inventory(directory, menu, hashes) != identities:
+            raise RuntimeError('installed payload identity changed during observations')
+    except Exception as error:
+        failures.append(error)
+    finally:
+        if finished:
+            try:
+                state = native.msi.MsiQueryProductStateW(code)
+                if state == 5:
+                    inventory(directory, menu, hashes)
+                    native.shortcut(menu / 'nibOS Card Installer.lnk', code,
+                                    directory / 'nibos-card-installer.exe')
+                    if transaction(msiexec, '/x', code, inputs / 'uninstall.log'):
+                        raise RuntimeError('owned MSI uninstall failed')
+                elif state != -1:
+                    raise RuntimeError('unknown MSI install state; refuse cleanup')
+                native.related_absent()
+                if any(os.path.lexists(path) for path in (directory, menu)):
+                    raise RuntimeError('owned MSI left payload behind; no recursive cleanup attempted')
+            except Exception as error:
+                failures.append(error)
+    if failures:
+        raise ExceptionGroup('owned Windows package lifecycle failed', failures)
+    return {'commit': os.environ.get('GITHUB_SHA'), 'package_sha256': digest(msi),
+            'installed_payload_verified': True, 'installed_helper_trust_verified': True,
+            'advertised_shortcut_target_verified': True, 'uninstall_verified': True,
+            'standard_user_consent_qualified': False, 'shortcut_launch_qualified': False,
+            'upgrade_rollback_qualified': False, 'physical_device_opened': False,
+            'hardware_qualified': False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run-owned-package-fixture', action='store_true', required=True)
+    parser.add_argument('--confirm-disposable-host', action='store_true', required=True)
+    parser.parse_args()
+    print(json.dumps(probe(), sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

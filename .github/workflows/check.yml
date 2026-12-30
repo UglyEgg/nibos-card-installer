@@ -4,7 +4,7 @@ on:
   push:
     # Approval branches run their focused lifecycle/media workflows; the same
     # candidate gets the complete software gate on its development branch.
-    branches-ignore: [native-owned-media-approved, native-helper-install-approved, native-installed-code-approved, native-macos-bootstrap-diagnostic]
+    branches-ignore: [native-owned-media-approved, native-helper-install-approved, native-installed-code-approved, native-macos-bootstrap-diagnostic, native-windows-package-approved]
   pull_request:
   workflow_dispatch:
 
@@ -39,6 +39,15 @@ jobs:
       - run: cargo clippy --locked --manifest-path tools/native-worker/Cargo.toml --all-targets -- -D warnings
       - run: cargo run --locked --manifest-path tools/native-worker/Cargo.toml -- --build-info
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Verify both current official images through the real app and an independent XZ oracle
+        run: |
+          cargo build --locked --bin nibos-card-installer
+          python3 tools/native/current_release_probe.py --binary target/debug/nibos-card-installer > current-release-linux.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: current-release-linux
+          path: current-release-linux.json
 
   native-portability:
     name: Portable preview (${{ matrix.os }})
@@ -84,6 +93,17 @@ jobs:
         run: cargo test --locked --all-targets
       - name: Read-only frontend identity
         run: cargo run --locked --bin nibos-card-installer -- --build-info > build-info.json
+      - name: Verify both current official images through the real native app
+        shell: bash
+        run: |
+          binary=target/debug/nibos-card-installer
+          if [ "$RUNNER_OS" = Windows ]; then binary="$binary.exe"; fi
+          python tools/native/current_release_probe.py --binary "$binary" > current-release-native.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: current-release-${{ matrix.os }}
+          path: current-release-native.json
       - name: Require an explicit disabled card backend
         run: python -c "import json; d=json.load(open('build-info.json')); assert d['physical_cards_available'] is False and d['dev_self_helper'] is False"
       - name: Exercise read-only native metadata and diagnostic replay

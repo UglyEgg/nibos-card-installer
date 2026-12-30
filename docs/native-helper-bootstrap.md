@@ -175,3 +175,20 @@ Authorization Services form, source stream, media, write, backup or eject reques
 is accepted. The probe's existing five-second timeout and idle lifetime cannot be
 used for a writer. Grant binding, one-operation admission, owned stream transfer
 and retaining cleanup through connection loss remain required before card actions.
+
+## Explicit Mac GUI setup
+
+The Mac Card & setup page now has **Enable card helper…** and a separate
+**Check helper status** action. Creating the window, switching pages and card
+discovery make no setup request. Enable calls the same protected-source native
+registration path as the CLI. Status checks never register or launch a helper.
+The app remains unprivileged and locks other operations while either action is
+running. Each action clears the previous erase confirmation and review approval.
+
+Pending approval directs the user to Login Items in System Settings. An enabled
+service is shown as setup state only; it does not enable native card operations.
+A failed or uncertain request disables repeated Enable clicks until an explicit
+status check. The macOS native card gate remains disabled in this development
+build. This view has event-driven regression coverage with inert callbacks;
+real macOS Service Management approval and complete native card transactions
+remain separate qualification gates. The controls are absent on Linux and Windows.

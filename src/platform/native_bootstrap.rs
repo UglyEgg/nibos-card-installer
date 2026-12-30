@@ -18,6 +18,12 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     registration_code: Option<i32>,
 }
+impl Report {
+    /// Setup state is presentation data, never permission to access a card.
+    pub fn state(&self) -> State {
+        self.state
+    }
+}
 #[cfg(any(target_os = "macos", test))]
 fn state(code: i32) -> Result<State> {
     match code {

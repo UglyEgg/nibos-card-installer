@@ -425,10 +425,78 @@ fn accept_verified_image(
     finish_work_ui(ui);
 }
 
+fn request_helper_setup(ui: &AppWindow, enable: bool) {
+    // Neither an unsupported platform nor a reentrant callback can request
+    // setup. Native registration independently verifies the installed source.
+    if !cfg!(target_os = "macos") || ui.get_busy() || (enable && !ui.get_helper_can_enable()) {
+        return;
+    }
+    ui.set_busy(true);
+    ui.set_helper_can_enable(false);
+    ui.set_review_ack(false);
+    ui.set_confirmation("".into());
+    ui.set_helper_setup_status(
+        if enable {
+            "Requesting the card helper. macOS may ask you to approve it in System Settings."
+        } else {
+            "Checking helper status…"
+        }
+        .into(),
+    );
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        use nibos_card_installer::platform::native_bootstrap::{self, State};
+        let result = if enable {
+            native_bootstrap::register()
+        } else {
+            native_bootstrap::status()
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                let text = match result {
+                    Ok(report) => {
+                        ui.set_helper_can_enable(matches!(report.state(), State::NotRegistered));
+                        match report.state() {
+                            State::Enabled => "The helper is enabled. Card writing is not yet available in this development build.".to_owned(),
+                            State::ApprovalRequired => "Approve nibOS Card Installer under Login Items in System Settings, then check helper status.".to_owned(),
+                            State::NotRegistered => "The helper is not enabled. Choose Enable card helper when you are ready.".to_owned(),
+                            State::NotFound => "The helper was not found. Install the complete Mac package before enabling card access.".to_owned(),
+                        }
+                    }
+                    Err(error) => format!(
+                        "Helper setup did not complete: {error:#}. Check the installed app and helper status before retrying."
+                    ),
+                };
+                ui.set_helper_setup_status(text.into());
+                ui.set_busy(false);
+            }
+        });
+    });
+}
+
+fn bind_helper_setup(ui: &AppWindow) {
+    ui.set_helper_setup_visible(cfg!(target_os = "macos"));
+    let weak = ui.as_weak();
+    ui.on_check_helper_setup(move || {
+        if let Some(ui) = weak.upgrade() {
+            request_helper_setup(&ui, false);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_enable_helper(move || {
+        if let Some(ui) = weak.upgrade() {
+            request_helper_setup(&ui, true);
+        }
+    });
+    // Binding callbacks and creating the window perform no Service Management
+    // query, registration, helper launch or authorization request.
+}
+
 fn run_ui() -> Result<()> {
     nibos_card_installer::platform::ensure_unprivileged_gui()?;
     let ui = AppWindow::new()?;
     bind_file_dialogs(&ui);
+    bind_helper_setup(&ui);
     slint::set_xdg_app_id("io.github.UglyEgg.NibosCardInstaller")?;
     let selected = Arc::new(Mutex::new(Selection::default()));
     let writer_cancel = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));

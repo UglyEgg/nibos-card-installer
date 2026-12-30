@@ -123,6 +123,11 @@ export component AppWindow inherits Window {
     callback select-current-release();
     callback inspect-image();
     callback refresh-targets();
+    in property <bool> helper-setup-visible: false;
+    in-out property <bool> helper-can-enable: true;
+    in-out property <string> helper-setup-status: "Enable the card helper when you are ready. The app stays unprivileged.";
+    callback check-helper-setup();
+    callback enable-helper();
     callback select-target(int);
     callback backup-card();
     callback write-card();
@@ -239,6 +244,15 @@ export component AppWindow inherits Window {
                     Eyebrow { text: "DESTINATION"; }
                     Heading { text: "Which card should we use?"; }
                     Note { text: "Insert the TF1 firmware card for your RG DS+. Check the capacity and reader name before continuing. Nothing is selected automatically."; }
+                    if root.helper-setup-visible : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
+                        Body { text: "Card access on this Mac"; font-weight: 600; }
+                        Note { text: root.helper-setup-status; }
+                        HorizontalBox { padding: 0px; spacing: 8px;
+                            enable-helper-button := Button { text: "Enable card helper…"; enabled: !root.busy && root.helper-can-enable; clicked => { root.enable-helper(); } }
+                            check-helper-button := Button { text: "Check helper status"; enabled: !root.busy; clicked => { root.check-helper-setup(); } }
+                        }
+                        Rule {}
+                    }
                     Body { text: "Connected storage"; font-weight: 600; }
                     HorizontalBox {
                         ComboBox { model: root.targets; current-index <=> root.target-index; enabled: !root.busy; selected(_) => { root.confirmation = ""; root.review-ack = false; root.backup-ready = false; root.select-target(root.target-index); } }

@@ -561,6 +561,59 @@ fn exercise_verified_local_alias() {
     }
 }
 
+// Real view events with inert callbacks: no helper registration or native API.
+fn exercise_explicit_helper_setup(window: &MinimalSoftwareWindow) {
+    let ui = AppWindow::new().unwrap();
+    assert!(!ui.get_helper_setup_visible());
+    let checks = Rc::new(Cell::new(0));
+    let requests = Rc::new(Cell::new(0));
+    let calls = checks.clone();
+    ui.on_check_helper_setup(move || calls.set(calls.get() + 1));
+    let calls = requests.clone();
+    ui.on_enable_helper(move || calls.set(calls.get() + 1));
+    ui.set_helper_setup_visible(true);
+    ui.set_step(2);
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(860, 760));
+    render(window, &ui);
+    assert_eq!(
+        (checks.get(), requests.get()),
+        (0, 0),
+        "render must not request setup"
+    );
+    click_element(&ui, "check-helper-button");
+    assert_eq!((checks.get(), requests.get()), (1, 0));
+    ui.set_busy(true);
+    render(window, &ui);
+    click_element(&ui, "check-helper-button");
+    click_element(&ui, "enable-helper-button");
+    assert_eq!(
+        (checks.get(), requests.get()),
+        (1, 0),
+        "busy setup must be inert"
+    );
+    ui.set_busy(false);
+    ui.set_helper_can_enable(false);
+    render(window, &ui);
+    click_element(&ui, "enable-helper-button");
+    assert_eq!(
+        requests.get(),
+        0,
+        "pending/unknown setup cannot be blindly retried"
+    );
+    click_element(&ui, "check-helper-button");
+    assert_eq!(
+        checks.get(),
+        2,
+        "status remains an independent explicit action"
+    );
+    ui.set_helper_can_enable(true);
+    render(window, &ui);
+    click_element(&ui, "enable-helper-button");
+    assert_eq!(requests.get(), 1);
+    ui.hide().unwrap();
+}
+
 #[test]
 fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -807,4 +860,5 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     }
     exercise_eject_result(&window);
     exercise_work_cancellation(&window);
+    exercise_explicit_helper_setup(&window);
 }

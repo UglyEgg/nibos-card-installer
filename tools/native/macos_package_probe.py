@@ -69,6 +69,20 @@ def validate_owned_inventory(expected):
     return actual
 
 
+def verify_signed_source(report):
+    # codesign transforms executable bytes. The package contains the freshly
+    # assembled, signed bundle, not the pre-signing Cargo outputs. Assembly's
+    # exclusive output guard and this fixed path bind it to this job's build.
+    bundle = ROOT / 'out/macos-package-input/nibos-card-installer.app'
+    if bundle.is_symlink() or not bundle.is_dir() or any(p.is_symlink() for p in bundle.rglob('*')):
+        raise RuntimeError('build the fixed signed package input bundle first')
+    for name in ('nibos-card-installer', 'nibos-card-helper'):
+        path = bundle / 'Contents/MacOS' / name
+        relative = str(package.PROTECTED_APP / 'Contents/MacOS' / name)
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != report['payload_sha256'][relative]:
+            raise RuntimeError('package does not contain the current signed bundle executables')
+
+
 def probe():
     guard()  # Host/platform/user confirmation BEFORE any installer/receipt mutation.
     absent(DOMAIN)
@@ -92,13 +106,7 @@ def probe():
         raise RuntimeError('package bytes differ from their audited build')
     if report.get('installed') is not False or report.get('service_registered') is not False or report.get('hardware_qualified') is not False:
         raise RuntimeError('package report has unexpected qualification claims')
-    # Verify the actual unprivileged build matches this package before allowing
-    # any installer operation. Stale or unrelated artifacts are not test inputs.
-    for name, path in [('nibos-card-installer', ROOT / 'target/debug/nibos-card-installer'),
-                       ('nibos-card-helper', ROOT / 'crates/native-helper/target/debug/nibos-card-helper')]:
-        relative = str(package.PROTECTED_APP / 'Contents/MacOS' / name)
-        if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != report['payload_sha256'][relative]:
-            raise RuntimeError('package does not contain the current built executables')
+    verify_signed_source(report)
     shared = [Path('/Library'), Path('/Library/Application Support'), Path('/Applications')]
     def parent_record(path):
         data = path.lstat()

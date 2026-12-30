@@ -1,7 +1,7 @@
 name: Owned helper lifecycle (separate approval required)
 on:
   push:
-    branches: [native-helper-install-approved, native-installed-code-approved]
+    branches: [native-helper-install-approved, native-installed-code-approved, native-windows-package-approved]
   workflow_dispatch:
     inputs:
       confirm_helper_lifecycle:
@@ -125,6 +125,49 @@ jobs:
         with:
           name: package-lifecycle-result-${{ matrix.os }}
           path: package-lifecycle-result.json
+  windows-package:
+    name: Owned Windows MSI
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-helper-install-approved' || github.ref == 'refs/heads/native-windows-package-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+      - name: Require package and worker controls before owned installation
+        run: |
+          python -m unittest discover -s tools -p 'test_*.py'
+          cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Build current candidate GUI, helper and read-only trust inspector
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc --features standalone-core --bin nibos-card-installer
+          cargo build --release --locked --target x86_64-pc-windows-msvc --manifest-path crates/native-helper/Cargo.toml
+          cargo build --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Assemble owned MSI with preinstalled native tools
+        shell: pwsh
+        run: |
+          $wixBin = Join-Path $env:WIX 'bin'
+          if (!(Test-Path (Join-Path $wixBin 'candle.exe'))) { throw 'Preinstalled WiX 3 is missing' }
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $sdk = Get-ChildItem -LiteralPath $sdkRoot -Directory | Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Preinstalled Windows SDK is missing' }
+          $mt = Join-Path $sdk.FullName 'x64\mt.exe'
+          python tools/build_windows_package.py --gui target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe --helper crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe --output out/windows-package --wix-bin "$wixBin" --mt "$mt"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package assembly failed' }
+      - name: Install only the owned MSI, inspect its native trust and shortcut, and uninstall
+        run: python tools/native/windows_package_probe.py --run-owned-package-fixture --confirm-disposable-host > windows-package-lifecycle-result.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: windows-package-lifecycle-result
+          path: windows-package-lifecycle-result.json
   helpers:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:

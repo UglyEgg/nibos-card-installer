@@ -57,3 +57,29 @@ ordinary-user consent or physical reader was tested by that job.
 References: [WiX package scope](https://docs.firegiant.com/wix3/xsd/wix/package/),
 [transactional upgrades](https://docs.firegiant.com/wix3/xsd/wix/majorupgrade/),
 and [MSVC UAC manifest settings](https://learn.microsoft.com/en-us/cpp/build/reference/manifestuac-embeds-uac-information-in-manifest).
+
+## Separately approved installed-package fixture
+
+The owned-helper lifecycle workflow also has a Windows MSI job on its existing
+approved branches. Ordinary development pushes still build packages without
+installing them. The fixture requires an administrator on a disposable hosted
+Windows x64 runner, absent application and common Start menu directories, and no
+registered member of this MSI upgrade family. It accepts no caller-selected MSI,
+installation directory or product identifier. It verifies the current candidate's
+package/payload hashes and reads the exact product identity through Windows
+Installer's read-only database API before installation.
+
+A quiet, reboot-suppressed install is followed by exact payload hashes, installed
+read-only version commands, the production helper's ownership/ACL/reparse/identity
+checks, and native resolution of the advertised shortcut to the installed GUI.
+The trust inspector neither launches the helper nor opens a card. Cleanup uses
+Windows Installer's uninstall for that exact product only, after rechecking the
+owned inventory. Changed, missing, extra or aliased files cause refusal rather
+than recursive deletion. A timed-out installer has unknown completion and is
+never raced with an uninstall or blindly retried. Successful cleanup requires
+both owned directories and the upgrade-family registration to be absent.
+
+This fixture is pending native results. It does not qualify standard-user UAC,
+interactive shortcut launch, repair, version upgrade/rollback, signing, physical
+readers or complete card transactions. Its local regression tests exercise guard,
+inventory and unknown-completion failures without running Windows Installer.
