@@ -50,6 +50,11 @@ unmount rejection, then tests the idle preparation/data transition and remounts
 after release. Windows separately tests exclusive access and busy-volume handling.
 No existing device is accepted for these controls. See the
 [exclusive Mac transition](macos-exclusive-data.md) for the new pressure boundary.
+The new Mac partitioned variant creates another 64 MiB MBR/FAT image and requires
+exactly one whole-disk entity and its sole `s1` child in the owning attachment.
+Whole-device capacity/identity and child parentage are checked independently.
+Both filesystem fixtures require successful mounting before the rejection test
+and after ownership release. No fixture is enlarged or reused as a fallback.
 The VHD backing file is not a flat raw image, so Windows reports only native-handle
 readback, not an independent backing-file digest claim.
 

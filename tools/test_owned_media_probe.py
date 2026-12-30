@@ -11,6 +11,31 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'descriptor transfer uses an inherited Unix pipe')
+    def test_preparation_transfer_closes_parent_before_acknowledging_child(self):
+        with tempfile.TemporaryFile() as source:
+            source.write(b'owned disposable file')
+            source.seek(0)
+            fd = os.dup(source.fileno())
+            code = ("import os; gate=int(os.environ['NIBOS_TEST_PREPARATION_GATE']); "
+                    "assert os.read(gate,2)==b'C'; assert os.read(gate,1)==b''; "
+                    "assert os.read(0,100)==b'owned disposable file'; "
+                    "os.close(0); os.close(gate); print('transferred')")
+            result = probe._control_with_transferred_stdin([sys.executable, '-c', code], fd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), b'transferred')
+            with self.assertRaises(OSError): os.fstat(fd)
+    @unittest.skipUnless(os.name == 'posix', 'descriptor transfer uses an inherited Unix pipe')
+    def test_preparation_transfer_closes_parent_on_spawn_failure_and_timeout(self):
+        with tempfile.TemporaryFile() as source:
+            fd = os.dup(source.fileno())
+            with self.assertRaises(FileNotFoundError):
+                probe._control_with_transferred_stdin(['/nibos-no-such-owned-test-command'], fd)
+            with self.assertRaises(OSError): os.fstat(fd)
+            fd = os.dup(source.fileno())
+            with self.assertRaises(subprocess.TimeoutExpired):
+                probe._control_with_transferred_stdin([sys.executable, '-c', 'import time; time.sleep(10)'], fd, timeout=0.03)
+            with self.assertRaises(OSError): os.fstat(fd)
     def test_command_failure_retains_bounded_stderr_without_exporting_stdout(self):
         with self.assertRaises(RuntimeError) as caught:
             probe.command(sys.executable, '-c',
@@ -65,6 +90,50 @@ class OwnedMediaGuards(unittest.TestCase):
                    {k:v for k,v in good.items() if k!='WholeDisk'} | {'Whole':True}]
         for metadata in invalid:
             with self.assertRaises(RuntimeError): probe.validate_mac_metadata(metadata, '/dev/disk7')
+    def test_partitioned_attachment_requires_only_owned_whole_and_exact_s1_child(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'owned.dmg'
+            whole = {'dev-entry': '/dev/disk7'}
+            child = {'dev-entry': '/dev/disk7s1'}
+            attached = {'system-entities': [whole, child]}
+            info = {'images': [{'image-path': str(image.resolve()), 'system-entities': [whole, child]}]}
+            self.assertEqual(probe.mac_device(attached, info, image, True), '/dev/disk7')
+            for nodes in [[whole], [whole, whole], [whole, child, child],
+                          [whole, {'dev-entry': '/dev/disk70s1'}],
+                          [whole, {'dev-entry': '/dev/disk7s2'}],
+                          [whole, {'dev-entry': {}}],
+                          [whole, child | {'mount-point': '/'}],
+                          [{'dev-entry':'/dev/disk4294967296'}, {'dev-entry':'/dev/disk4294967296s1'}]]:
+                with self.assertRaises(RuntimeError):
+                    probe.mac_device({'system-entities': nodes}, info, image, True)
+            with self.assertRaises(RuntimeError): probe.mac_device(attached, info, image)
+            with self.assertRaises(RuntimeError):
+                probe.mac_device(attached, {'images': [info['images'][0] | {'system-entities': [whole]}]}, image, True)
+    def test_child_mount_requires_parent_identity_and_complete_kernel_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory) / 'mount'
+            mount.mkdir()
+            whole, child = '/dev/disk7', '/dev/disk7s1'
+            metadata = {'DeviceNode': child, 'WholeDisk': False, 'ParentWholeDisk': 'disk7',
+                        'VirtualOrPhysical': 'Virtual', 'TotalSize': probe.SIZE - 1048576}
+            native = {'device': whole, 'filesystem_device': child, 'snapshot_complete': True,
+                      'capacity': probe.SIZE, 'mount_points': []}
+            probe.validate_mac_mount(metadata, child, mount, False, native, whole)
+            probe.validate_mac_mount(metadata | {'Mounted': True, 'MountPoint': str(mount)}, child, mount,
+                                     True, native | {'mount_points': [str(mount)]}, whole)
+            for change in [{'DeviceNode':'/dev/disk0s1'}, {'WholeDisk':True},
+                           {'ParentWholeDisk':'disk0'}, {'ParentWholeDisk':None},
+                           {'VirtualOrPhysical':'Physical'}, {'TotalSize':0},
+                           {'TotalSize':probe.SIZE}, {'TotalSize':True}]:
+                with self.assertRaises(RuntimeError):
+                    probe.validate_mac_mount(metadata | change, child, mount, False, native, whole)
+            for change in [{'device':'/dev/disk0'}, {'filesystem_device':'/dev/disk0s1'},
+                           {'filesystem_device':None}, {'snapshot_complete':False},
+                           {'mount_points':[str(mount)]}]:
+                with self.assertRaises(RuntimeError):
+                    probe.validate_mac_mount(metadata, child, mount, False, native | change, whole)
+            with self.assertRaises(RuntimeError):
+                probe.validate_mac_mount(metadata, child, mount, False, None, whole)
     def test_owned_busy_mount_requires_exact_state_path_and_virtual_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             mount = Path(directory) / 'mount'

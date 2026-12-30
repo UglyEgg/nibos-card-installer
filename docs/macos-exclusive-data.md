@@ -26,8 +26,18 @@ unmounted state, successful remount after release, and the unchanged sentinel.
 The control performs no raw data writes. Candidate results remain pending until
 the native jobs complete. A known-bad control deliberately opens without
 exclusivity while retaining the claim, and must allow the competing opens that
-the exclusive transition rejects. Partitioned child-volume remount pressure, physical
-readers and supported OS coverage remain additional gates.
+the exclusive transition rejects. A second variant uses an MBR image with exactly
+one `s1` FAT child, requires the same whole-disk ownership, and adds read/write
+contenders and a remount attempt for that child. Attachment correlation and
+child-to-parent metadata must agree; any unexpected entity rejects the fixture.
+This variant is prepared; native results remain pending.
+
+The mounted tests transfer their preparation descriptor to a dedicated child
+process. A pipe acknowledges that the parent closed its alias; the child then
+closes its inherited stdin after claim preparation and before data open. This
+does not rely on unmount revoking aliases. Local regular-file tests cover the
+handoff, spawn failure and timeout cleanup. Physical readers and supported OS
+coverage remain additional gates.
 
 This primitive does not establish target eligibility, running-system protection,
 cross-disk volume ownership or authenticated operation dispatch. Native GUI

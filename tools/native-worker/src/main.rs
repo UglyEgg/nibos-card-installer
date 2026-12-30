@@ -82,7 +82,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.len() != 1
         || (args[0] != "--owned-stdin-capability"
-            && !(cfg!(target_os = "macos") && args[0] == "--owned-mount-state"))
+            && !(cfg!(target_os = "macos")
+                && (args[0] == "--owned-mount-state"
+                    || args[0] == "--owned-partition-mount-state")))
         || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
     {
@@ -108,8 +110,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         File::from(io::stdin().as_handle().try_clone_to_owned()?)
     };
     #[cfg(target_os = "macos")]
-    if args[0] == "--owned-mount-state" {
-        println!("{}", owned_mount_state(&file)?);
+    if args[0] == "--owned-mount-state" || args[0] == "--owned-partition-mount-state" {
+        println!(
+            "{}",
+            owned_mount_state(&file, args[0] == "--owned-partition-mount-state")?
+        );
         return Ok(());
     }
     #[cfg(target_os = "macos")]
@@ -158,7 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 #[cfg(target_os = "macos")]
-fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
+fn owned_mount_state(file: &File, partitioned: bool) -> io::Result<serde_json::Value> {
     let (name, registry_id) =
         native_io::macos_binding::identity(file, SIZE, None).map_err(|error| {
             io::Error::new(
@@ -167,6 +172,13 @@ fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
             )
         })?;
     let device = format!("/dev/{name}");
+    // The owning fixture separately requires exactly this whole disk and its
+    // sole s1 child in both attachment projections. No arbitrary child input.
+    let filesystem = if partitioned {
+        format!("{device}s1")
+    } else {
+        device.clone()
+    };
     // Cached kernel mount metadata only. No mount, unmount, device reopen or data I/O.
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
     if !(0..=1024).contains(&count) {
@@ -199,7 +211,13 @@ fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
     };
     let mut points = Vec::new();
     for entry in &records[..received as usize] {
-        if text(&entry.f_mntfromname)? == device {
+        let source = text(&entry.f_mntfromname)?;
+        if partitioned && source == device {
+            return Err(io::Error::other(
+                "partitioned fixture has an unexpected whole-device mount",
+            ));
+        }
+        if source == filesystem {
             points.push(text(&entry.f_mntonname)?);
         }
     }
@@ -208,7 +226,7 @@ fn owned_mount_state(file: &File) -> io::Result<serde_json::Value> {
     }
     // Never export the host mount table, only records for this held capability.
     Ok(
-        serde_json::json!({"device":device,"registry_id":registry_id,"capacity":SIZE,"mount_points":points,"snapshot_complete":true}),
+        serde_json::json!({"device":device,"filesystem_device":filesystem,"registry_id":registry_id,"capacity":SIZE,"mount_points":points,"snapshot_complete":true}),
     )
 }
 fn exercise(

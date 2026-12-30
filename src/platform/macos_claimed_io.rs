@@ -199,6 +199,50 @@ mod tests {
     #[test]
     #[ignore = "requires a mounted idle filesystem on the owned 64 MiB stdin capability"]
     fn owned_mounted_preparation_binds_fresh_data() -> io::Result<()> {
+        mounted_preparation(false)
+    }
+
+    #[test]
+    #[ignore = "requires the owned 64 MiB whole disk with exactly one mounted s1 FAT child"]
+    fn owned_partition_preparation_binds_exclusive_whole_data() -> io::Result<()> {
+        mounted_preparation(true)
+    }
+
+    fn close_transferred_preparation() -> io::Result<()> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let gate: i32 = std::env::var("NIBOS_TEST_PREPARATION_GATE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|fd| *fd > 2)
+            .ok_or_else(|| io::Error::other("missing owned preparation transfer gate"))?;
+        // Test-only inherited pipe, passed by the fixed owned-image harness.
+        let mut metadata: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(gate, &mut metadata) } != 0
+            || metadata.st_mode & libc::S_IFMT != libc::S_IFIFO
+        {
+            return Err(io::Error::other(
+                "preparation gate is not an inherited pipe",
+            ));
+        }
+        let mut gate = unsafe { File::from_raw_fd(gate) };
+        let mut marker = [0; 1];
+        gate.read_exact(&mut marker)?;
+        if marker != [b'C'] || gate.read(&mut [0; 1])? != 0 {
+            return Err(io::Error::other(
+                "preparation transfer was not acknowledged",
+            ));
+        }
+        assert_ne!(gate.as_raw_fd(), libc::STDIN_FILENO);
+        // This dedicated ignored test is the only stdin consumer. Its clone and
+        // the actor's clone are already closed. The pipe acknowledges parent
+        // closure, so this closes the last preparation alias before data open.
+        if unsafe { libc::close(libc::STDIN_FILENO) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn mounted_preparation(partitioned: bool) -> io::Result<()> {
         use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
         assert_eq!(
@@ -208,6 +252,15 @@ mod tests {
         let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
         let size = 64 * 1024 * 1024;
         let (name, identity) = super::super::native_io::macos_binding::identity(&file, size, None)?;
+        let filesystem = if partitioned {
+            format!("{name}s1")
+        } else {
+            name.clone()
+        };
+        let mut contenders = vec![format!("/dev/r{name}"), format!("/dev/{name}")];
+        if partitioned {
+            contenders.extend([format!("/dev/r{filesystem}"), format!("/dev/{filesystem}")]);
+        }
         let claim = Claim::acquire(
             &file,
             size,
@@ -231,8 +284,9 @@ mod tests {
                 .is_err()
         );
         claim.check_binding(size, identity)?;
-        // The inherited preparation handles are revoked by the actual unmount.
-        // A still-live competing preparation must make the exclusive open fail.
+        close_transferred_preparation()?;
+        // All preparation aliases are explicitly closed, whether or not this
+        // filesystem unmount caused Darwin to revoke them.
         // Known-bad control: a retained claim plus an ordinary raw descriptor
         // permits independent opens. The oracle must distinguish this deficient
         // capability from the exclusive data transition below.
@@ -241,7 +295,7 @@ mod tests {
             .write(true)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(raw_path(&name)?)?;
-        for path in [format!("/dev/r{name}"), format!("/dev/{name}")] {
+        for path in &contenders {
             drop(
                 std::fs::OpenOptions::new()
                     .read(true)
@@ -254,13 +308,13 @@ mod tests {
         let mut data =
             ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim)?;
         data.read_exact(&mut [0; 512])?;
-        for path in [format!("/dev/r{name}"), format!("/dev/{name}")] {
+        for path in &contenders {
             for writable in [false, true] {
                 let error = std::fs::OpenOptions::new()
                     .read(true)
                     .write(writable)
                     .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                    .open(&path)
+                    .open(path)
                     .err()
                     .expect("exclusive data handle allowed a contender");
                 assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{error}");
@@ -271,7 +325,7 @@ mod tests {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         let mut mount = Command::new("/usr/sbin/diskutil")
-            .args(["mount", "nobrowse", &format!("/dev/{name}")])
+            .args(["mount", "nobrowse", &format!("/dev/{filesystem}")])
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("LC_ALL", "C")

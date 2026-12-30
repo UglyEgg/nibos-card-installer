@@ -33,19 +33,34 @@ def require_hosted_runner(env):
         raise RuntimeError('live probe is limited to a GitHub-hosted disposable runner')
 
 
-def mac_device(attached, info, image):
+def mac_device(attached, info, image, partitioned=False):
     expected = str(image.resolve())
     matches = [i for i in info.get('images', []) if i.get('image-path') == expected]
     if len(matches) != 1:
         raise RuntimeError('cannot establish ownership of newly attached image')
     entities = attached.get('system-entities', [])
     nodes = [e.get('dev-entry') for e in entities]
-    if len(nodes) != 1 or not isinstance(nodes[0], str) or not re.fullmatch(r'/dev/disk[0-9]+', nodes[0]):
+    expected_count = 2 if partitioned else 1
+    whole = [n for n in nodes if isinstance(n, str) and re.fullmatch(r'/dev/disk(?:0|[1-9][0-9]*)', n)]
+    if (len(nodes) != expected_count or len(whole) != 1
+            or not all(isinstance(n, str) for n in nodes)
+            or len(whole[0]) > 32 or int(whole[0].removeprefix('/dev/disk')) > 0xffffffff
+            or (partitioned and set(nodes) != {whole[0], whole[0] + 's1'})):
         raise RuntimeError('unexpected owned-image attachment topology')
     owned = [e.get('dev-entry') for e in matches[0].get('system-entities', [])]
     if owned != nodes or any(e.get('mount-point') for e in entities):
         raise RuntimeError('ambiguous or mounted owned image')
-    return nodes[0]
+    return whole[0]
+
+
+def validate_mac_partition(metadata, device, whole_device):
+    if (device != whole_device + 's1' or metadata.get('DeviceNode') != device
+            or metadata.get('WholeDisk') is not False
+            or metadata.get('ParentWholeDisk') != whole_device.removeprefix('/dev/')
+            or metadata.get('VirtualOrPhysical') != 'Virtual'
+            or type(metadata.get('TotalSize')) is not int
+            or not 0 < metadata['TotalSize'] < SIZE):
+        raise RuntimeError('owned child filesystem identity or parent is inconsistent')
 
 
 def validate_mac_identity(metadata, device):
@@ -177,10 +192,53 @@ def rust_transfer(fd):
     return result
 
 
-def owned_control(fd, test, marker):
+def _control_with_transferred_stdin(command, fd, timeout=180):
+    """Transfer the preparation descriptor, then signal that the parent closed it.
+
+    Only the child owns a preparation handle after the gate. Mounted-media tests
+    close their inherited stdin after preparing the claim and before data open.
+    This does not rely on Darwin revoking aliases during filesystem unmount.
+    """
+    read_gate = write_gate = None
+    process = None
+    try:
+        read_gate, write_gate = os.pipe()
+        process = subprocess.Popen(command, stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   pass_fds=(read_gate,),
+                                   env=os.environ | {'NIBOS_TEST_PREPARATION_GATE': str(read_gate)})
+        os.close(fd)
+        fd = None
+        os.close(read_gate)
+        read_gate = None
+        os.write(write_gate, b'C')
+        os.close(write_gate)
+        write_gate = None
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    finally:
+        for handle in (fd, read_gate, write_gate):
+            if handle is not None:
+                os.close(handle)
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+def owned_control(fd, test, marker, transfer_preparation=False):
     """Run a fixed prebuilt test with only the owned descriptor capability."""
-    run = subprocess.run([str(binding_control_driver()), test, '--ignored', '--exact', '--nocapture'],
-                         stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+    try:
+        command = [str(binding_control_driver()), test, '--ignored', '--exact', '--nocapture']
+    except BaseException:
+        if transfer_preparation:
+            os.close(fd)
+        raise
+    run = (_control_with_transferred_stdin(command, fd) if transfer_preparation
+           else subprocess.run(command, stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180))
     if (run.returncode or len(run.stdout) > 16384
             or run.stdout.splitlines().count(marker) != 1):
         raise RuntimeError('owned Mac control failed: ' +
@@ -299,20 +357,25 @@ def mac_probe(directory, use_rust=False):
     return result | {'detached': True, 'backing_file_verified': True}
 
 
-def rust_mount_state(fd):
+def rust_mount_state(fd, partitioned=False):
     worker = Path(__file__).resolve().parents[2] / 'tools/native-worker/target/release/nibos-native-io-worker'
-    run = subprocess.run([str(worker), '--owned-mount-state'], stdin=fd,
+    mode = '--owned-partition-mount-state' if partitioned else '--owned-mount-state'
+    run = subprocess.run([str(worker), mode], stdin=fd,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     if run.returncode or len(run.stdout) > 16384:
         raise RuntimeError('owned mount observation failed: ' + run.stderr.decode(errors='replace')[-8192:])
     return json.loads(run.stdout)
 
 
-def validate_mac_mount(metadata, device, mount, mounted, native=None):
-    validate_mac_identity(metadata, device)
+def validate_mac_mount(metadata, device, mount, mounted, native=None, whole_device=None):
+    if whole_device is None:
+        validate_mac_identity(metadata, device)
+    else:
+        validate_mac_partition(metadata, device, whole_device)
     if native is not None:
         points = native.get('mount_points')
-        if (native.get('snapshot_complete') is not True or native.get('device') != device
+        if (native.get('snapshot_complete') is not True or native.get('device') != (whole_device or device)
+                or (whole_device is not None and native.get('filesystem_device') != device)
                 or native.get('capacity') != SIZE
                 or not isinstance(points, list) or len(points) > 1
                 or any(not isinstance(p, str) or not p for p in points)):
@@ -325,6 +388,8 @@ def validate_mac_mount(metadata, device, mount, mounted, native=None):
         # snapshot establishes state; any supplied provider key must agree.
         if 'Mounted' in metadata and metadata['Mounted'] is not mounted:
             raise RuntimeError('diskutil and kernel mount observations disagree')
+    elif whole_device is not None:
+        raise RuntimeError('partition observation requires complete native mount evidence')
     elif metadata.get('Mounted') is not mounted:
         observed = {'expected_mounted': mounted, 'mounted_key_present': 'Mounted' in metadata,
                     'mounted': metadata.get('Mounted') if type(metadata.get('Mounted')) in (bool, type(None)) else '<invalid>',
@@ -342,23 +407,24 @@ def validate_mac_mount(metadata, device, mount, mounted, native=None):
         raise RuntimeError('unmounted owned filesystem still reports a mount point')
 
 
-def mac_busy_probe(directory):
+def mac_busy_probe(directory, partitioned=False):
     """A second, new 64 MiB image. No existing image/device is accepted."""
     import fcntl
     import struct
-    scratch = directory / 'busy-volume'
+    scratch = directory / ('partitioned-volume' if partitioned else 'busy-volume')
     scratch.mkdir()  # Exclusive ownership; preserve any unexpected existing directory.
     image = scratch / 'owned.dmg'
     mount = scratch / 'mount'
     mount.mkdir()
     # Blank images use the default read/write format. -format is only accepted
     # with -srcfolder/-srcdevice; this fixture deliberately has neither.
-    command('/usr/bin/hdiutil', 'create', '-size', '64m', '-layout', 'NONE',
+    command('/usr/bin/hdiutil', 'create', '-size', '64m', '-layout', 'MBRSPUD' if partitioned else 'NONE',
             '-fs', 'FAT32', '-volname', 'NIBOSTEST', str(image))
     attached = plistlib.loads(command('/usr/bin/hdiutil', 'attach', '-nomount',
                                     '-nobrowse', '-readwrite', '-plist', str(image)))
     info = plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist'))
-    device = mac_device(attached, info, image)
+    device = mac_device(attached, info, image, partitioned)
+    filesystem = device + 's1' if partitioned else device
     failures, result, fd = [], None, None
     kernel_identity = None
 
@@ -369,7 +435,7 @@ def mac_busy_probe(directory):
         # Mounting this fixture invalidates a pre-mount raw descriptor on Darwin.
         # Re-establish ownership before every read-only observation open. This
         # is a harness mount boundary, never a reopen of the production data adapter.
-        if mac_device(attached, plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist')), image) != device:
+        if mac_device(attached, plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist')), image, partitioned) != device:
             raise RuntimeError('owned fixture attachment changed')
         # Capacity comes from block geometry below, not mounted-volume TotalSize.
         validate_mac_identity(metadata(), device)
@@ -389,14 +455,17 @@ def mac_busy_probe(directory):
         nonlocal kernel_identity
         observed = open_owned_observer()
         try:
-            state = rust_mount_state(observed)
+            state = rust_mount_state(observed, partitioned)
             identity = state.get('registry_id')
             if type(identity) is not int or not 0 < identity <= 0xffffffffffffffff:
                 raise RuntimeError('owned kernel registry identity is missing')
             if kernel_identity is not None and identity != kernel_identity:
                 raise RuntimeError('owned kernel registry identity changed across mount boundary')
             kernel_identity = identity
-            validate_mac_mount(metadata(), device, mount, mounted, state)
+            filesystem_metadata = (plistlib.loads(command('/usr/sbin/diskutil', 'info', '-plist', filesystem))
+                                   if partitioned else metadata())
+            validate_mac_mount(filesystem_metadata, filesystem, mount, mounted, state,
+                               device if partitioned else None)
         finally:
             os.close(observed)
 
@@ -406,7 +475,7 @@ def mac_busy_probe(directory):
             mount.mkdir()  # Some OS versions remove a custom mount point on unmount.
         if mount.is_symlink() or not mount.is_dir() or mount.is_mount() or any(mount.iterdir()):
             raise RuntimeError('owned mount directory is occupied or unexpected')
-        command('/usr/sbin/diskutil', 'mount', 'nobrowse', '-mountPoint', str(mount), device)
+        command('/usr/sbin/diskutil', 'mount', 'nobrowse', '-mountPoint', str(mount), filesystem)
         observe_mount(True)
 
     try:
@@ -431,8 +500,12 @@ def mac_busy_probe(directory):
         os.close(fd)
         fd = None
         fd = open_owned_observer()
-        owned_control(fd, 'macos_claimed_io::tests::owned_mounted_preparation_binds_fresh_data',
-                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released')
+        test = ('owned_partition_preparation_binds_exclusive_whole_data' if partitioned
+                else 'owned_mounted_preparation_binds_fresh_data')
+        preparation, fd = fd, None  # The control consumes and closes this handle even on failure.
+        owned_control(preparation, 'macos_claimed_io::tests::' + test,
+                      b'NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released',
+                      transfer_preparation=True)
         observe_mount(False)
         mount_owned()
         if sentinel.read_bytes() != payload:
@@ -442,7 +515,8 @@ def mac_busy_probe(directory):
                   'exclusive_data_open': True, 'raw_and_block_contenders_rejected': True,
                   'mount_rejected_while_data_open': True,
                   'unmounted_after_busy_file_closed': True, 'sentinel_verified_after_remount': True,
-                  'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0}
+                  'owned_virtual_bytes': SIZE, 'adapter_raw_bytes_written': 0,
+                  'partitioned_child_filesystem': partitioned}
     except Exception as error:
         failures.append(error)
     finally:
@@ -565,6 +639,7 @@ def main():
     result = mac_probe(directory, args.rust_worker) if sys.platform == 'darwin' else windows_probe(directory, args.rust_worker)
     if sys.platform == 'darwin' and args.rust_worker:
         result['busy_volume'] = mac_busy_probe(directory)
+        result['partitioned_volume'] = mac_busy_probe(directory, partitioned=True)
     shutil.rmtree(directory)
     print(json.dumps(result | {'platform': sys.platform, 'commit': os.environ.get('GITHUB_SHA'), 'physical_usb_qualified': False}))
 
