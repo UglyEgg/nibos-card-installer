@@ -4,14 +4,62 @@ The macOS and Windows desktop card-writing actions are still disabled. The
 following shared components are implemented underneath those actions; they do
 not yet constitute an end-to-end native installer or hardware qualification.
 
+Desktop card discovery and `--list-devices` now use unprivileged native metadata.
+Windows lists USB/SD/MMC media only when all three system-disk flags are explicitly
+false. macOS lists media explicitly marked removable by IOKit. Internal and
+unclassified media are excluded. Every displayed observation is unavailable for
+writing, backup or eject; `--list-cards` remains empty on native previews. Listing
+does not open a raw device, request authorization or claim an insertion-bound
+identity. Native helper admission must still establish topology, occupancy and
+exclusive ownership before an operation can be enabled.
+
+The staged `native_backup` engine separates a retained read-only media capability
+from desktop archive paths. It bounds capture to the reviewed capacity, hashes
+raw bytes, and returns a summary only after releasing the source. Native adapters
+retain the existing admission and occupancy checks: macOS opens a read-only
+claimed descriptor; Windows requests read access on the raw disk while retaining
+the existing volume-control handles for locking. No writable API is exposed by
+the backup source wrapper. The original writable install adapter is unchanged.
+
+Desktop staging keeps the existing `.img.xz` and `nibos-card-backup-v1` manifest.
+It compares the raw capture digest with the helper summary and finishes that
+owned session before offline archive finalization. It then independently
+hashes/decompresses the archive before returning a publishable backup. Local
+capture failure must also cancel/finish the helper; a later offline failure
+needs no second privileged session or cleanup request. Source cancellation,
+short reads, changed identity, failed transport or release, missing completion,
+and digest/length disagreement cannot produce a completed backup.
+
+This backup composition has a bounded-pipe, read-only **64 MiB regular-file**
+roundtrip and failure controls. The backup operation has distinct protocol messages
+and a controller wired to both staged native services, using the existing authenticated operation owner.
+It cannot enter the writable install factory or accept an image upload. Archive
+paths stay on the desktop. Terminal outcomes, exact byte/digest agreement and
+owned-helper completion gate publication. The controller acknowledges and closes
+the privileged capture before offline archive finalization/verification; the
+helper's receipt timeout is not extended to cover slow decompression.
+
+The actual dispatcher/controller composition also has regular-file controls for
+source failure, cancellation during capture and offline verification, source
+release failure, helper-finish failure, malformed/contradictory receipts and
+trailing data. A further 64 MiB regular-file test exercises the actual anonymous
+socket framing, controller, dispatcher and archive pipeline, requiring helper
+completion before every offline phase. These use owned files and in-process
+peers; neither test channel qualifies OS peer authentication. Successful installed backup capture and actual-reader qualification remain
+pending. The owned Mac helper suite additionally requests only a fixed absent
+target and requires rejection, no data, receipt acknowledgement, same-owner
+finish and issuer revocation; it does not qualify capture or a physical reader. The GUI backup action is not connected yet. No small-media
+exception is added to production admission.
+
 `PreparedInstall` receives an exactly bounded compressed stream into a private
 anonymous file. It independently checks the release filename, compressed digest,
 expanded digest and RG DS+ partition layout before device admission. No privileged
 source path is accepted. A small composition-test image is not an admissible
 production board image.
 
-`native_stream` protocol 2 carries one install per authenticated connection. Each
-direction has a strictly increasing sequence. Source chunks are at most 16 KiB;
+`native_stream` protocol 2 selects one install or read-only backup per authenticated
+connection. Each direction has a strictly increasing sequence. Install source
+chunks are at most 16 KiB;
 the receiver queues at most two. The explicit end message must follow exactly the
 declared byte count before the OS card factory runs. Uploads, validation and
 writing remain cancellable. A duplicate begin, source overrun, early confirmation
@@ -334,8 +382,10 @@ releases the test issuer's original authorization reference. Staging entries and
 the owned protected namespace must be cleaned up. The shared issuer utility accepts
 only pipes, never form paths or caller commands; it remains outside shipped code.
 
-This stage is not yet natively qualified. Its authorizations are root-created
-fixture inputs, not ordinary-user consent. It does not qualify native card
+This bounded stage passed on Intel and Apple Silicon in
+[run 52691295452](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52691295452)
+at `7810101`, including native strict lint and exact architecture checks.
+Its authorizations are root-created fixture inputs, not ordinary-user consent. It does not qualify native card
 admission, writing, readback, removal, eject, backup or the production GUI. The
 packaged Mac plist remains the read-only bootstrap and desktop card actions stay
 disabled. These tests neither open host block devices nor expand the separately

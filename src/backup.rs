@@ -104,11 +104,25 @@ pub fn stage_from<R: Read>(
     )
 }
 pub fn stage_cancellable<R: Read>(
+    source: R,
+    expected_bytes: u64,
+    output: &Path,
+    cancel: &crate::cancel::Token,
+    progress: impl FnMut(Progress),
+) -> Result<StagedBackup> {
+    stage_after_capture(source, expected_bytes, output, cancel, progress, |_, _| {
+        Ok(())
+    })
+}
+/// The native controller releases its helper here, before potentially slow
+/// compression finalization, archive hashing and independent decompression.
+pub(crate) fn stage_after_capture<R: Read>(
     mut source: R,
     expected_bytes: u64,
     output: &Path,
     cancel: &crate::cancel::Token,
     mut progress: impl FnMut(Progress),
+    captured: impl FnOnce(u64, &str) -> Result<()>,
 ) -> Result<StagedBackup> {
     cancel.check()?;
     check_destination(output, expected_bytes)?;
@@ -139,10 +153,12 @@ pub fn stage_cancellable<R: Read>(
         });
     }
     cancel.check()?;
+    let raw_sha256 = format!("{:x}", raw_hash.finalize());
+    captured(done, &raw_sha256)?;
+    cancel.check()?;
     progress(Progress::Flushing);
     let file = encoder.finish().context("finish compressed backup")?;
     file.sync_all().context("sync staged backup")?;
-    let raw_sha256 = format!("{:x}", raw_hash.finalize());
     let mut archive_hash = Sha256::new();
     let mut archive = staged.reopen()?;
     let total = archive.metadata()?.len();

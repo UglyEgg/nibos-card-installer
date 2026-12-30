@@ -21,6 +21,8 @@ pub mod release;
 pub mod target;
 pub mod write;
 
+pub mod native_backup;
+pub mod native_backup_stream;
 pub mod native_install;
 
 pub mod media_policy;
@@ -29,6 +31,8 @@ pub mod native_transaction;
 
 pub mod native_stream;
 
+#[cfg(any(windows, target_os = "macos", test))]
+pub(crate) mod native_backup_client;
 #[cfg(any(windows, target_os = "macos", test))]
 pub(crate) mod native_client;
 

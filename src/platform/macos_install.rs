@@ -1,4 +1,4 @@
-//! Staged Mac adapter for the shared native installation protocol. The shipped
+//! Staged Mac adapter for shared native installation and read-only backup. The shipped
 //! bootstrap registers no operation callbacks and GUI card actions stay disabled.
 use super::{macos_claimed_io::DataAccess, macos_lease::Lease, macos_media::Choice};
 use crate::{native_client::Upload, native_install::PreparedInstall, native_unix::AnonymousStream};
@@ -60,7 +60,7 @@ unsafe extern "C" fn run(raw: *mut c_void) -> i32 {
             .map_err(|_| anyhow::anyhow!("operation stream poisoned"))?
             .take()
             .context("operation already run")?;
-        crate::native_stream::serve_using(
+        crate::native_stream::serve_operations_using(
             stream,
             |choice: &Choice, minimum, large_ack, unmount, cancel| {
                 Lease::prepare(
@@ -71,6 +71,9 @@ unsafe extern "C" fn run(raw: *mut c_void) -> i32 {
                     DataAccess::ReadWrite,
                     cancel,
                 )
+            },
+            |choice, large_ack, unmount, cancel| {
+                crate::native_backup::NativeSource::prepare(choice, large_ack, unmount, cancel)
             },
             |source, input, cancel, progress| {
                 PreparedInstall::receive_using(source, input, cancel, progress, || {
@@ -190,6 +193,34 @@ pub fn install(
     let owner = super::macos_operation::Installation::begin(cancel.as_ref())?;
     crate::native_client::transfer(image, intent, cancel, progress, upload, owner)
 }
+/// Desktop-worker backup entry. No archive path crosses the helper boundary;
+/// the caller still owns cooperative publication after this stage returns.
+pub fn stage_backup(
+    card: Choice,
+    output: &std::path::Path,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+    progress: impl FnMut(crate::backup::Progress),
+) -> Result<crate::backup::StagedBackup> {
+    super::ensure_unprivileged_gui()?;
+    cancel.check()?;
+    card.validate()?;
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    crate::backup::check_destination(output, card.capacity)?;
+    let intent = crate::native_backup_stream::Intent {
+        expected_bytes: card.capacity,
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::macos_operation::Installation::begin(cancel)?;
+    crate::native_backup_client::stage(intent, output, cancel, progress, owner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
