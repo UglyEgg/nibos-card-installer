@@ -48,6 +48,8 @@ def probe():
             if value[2] != hashlib.sha256(source.read_bytes()).hexdigest():
                 raise RuntimeError('installed fixture content differs from the signed source')
         command(DRIVER, '--installed-pair')
+        for executable in files:
+            command(executable)  # Ordinary user; assert own role and reject other role.
         # POSIX ownership and a valid signature cannot hide unsafe mode or ACL.
         command(SUDO, '-n', '/bin/chmod', '777', files[0])
         command(DRIVER, '--reject-installed-code')
@@ -127,7 +129,7 @@ def probe():
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
     return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True,
-            'unrelated_running_code_rejected': True, 'unsafe_mode_rejected': True,
+            'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True,
             'write_acl_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
             'owned_namespace_removed': True, 'authorization_services_called': False,

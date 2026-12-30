@@ -22,6 +22,11 @@ def build():
     run('/usr/bin/clang', OUTPUT / 'b.c', '-o', OUTPUT / 'controller-other-version')
     for name in ('controller', 'helper', 'unsigned', 'wrong-id', 'no-runtime', 'entitled'):
         shutil.copyfile(OUTPUT / 'base', OUTPUT / name)
+    for role, name in enumerate(('controller', 'helper')):
+        run('/usr/bin/clang', '-fobjc-arc', '-fblocks', '-Werror', '-mmacosx-version-min=13.0',
+            f'-DNIBOS_TEST_ROLE={role}', ROOT / 'src/platform/macos_namespace.m',
+            ROOT / 'src/platform/macos_code.m', ROOT / 'tools/native/macos_code_role_main.m',
+            '-framework', 'Foundation', '-framework', 'Security', '-o', OUTPUT / name)
     entitlements = OUTPUT / 'debug.plist'
     entitlements.write_text('<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n')
     for name, identifier, options in [

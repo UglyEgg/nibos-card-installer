@@ -96,7 +96,9 @@ The installed code factory fails on an uninstalled runner without mutation.
 A separate job in the approved owned-helper workflow installs only two harmless,
 ad-hoc runtime-signed fixture programs into a previously absent protected tree.
 It verifies the actual installed-code factory and rejects the unrelated running
-test driver as either role. Unsafe mode, a write ACL with unchanged POSIX mode,
+test driver as either role. Each installed fixture also runs as an ordinary user,
+verifies its own running-code pin and rejects the opposite role. No installed
+fixture can request commands or device operations. Unsafe mode, a write ACL with unchanged POSIX mode,
 and a symlink to otherwise valid signed code must fail. A retained owner must
 reject replacement by an identical signed file with a new inode, and remain
 invalid after restoration while a fresh owner succeeds. Cleanup checks created
