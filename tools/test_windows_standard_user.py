@@ -56,12 +56,12 @@ class StandardUserTests(unittest.TestCase):
             self.assertEqual(fixture.startup_observation(path),{'state':'absent'})
             for count in range(1,len(fixture.STARTUP_STAGES)+1):
                 data='\n'.join(fixture.STARTUP_STAGES[:count])+'\n'
-                path.write_text(data)
+                path.write_bytes(data.encode('ascii'))
                 self.assertEqual(fixture.startup_observation(path),{'state':'observed','last_stage':fixture.STARTUP_STAGES[count-1]})
-                path.write_text(data+'partially-written')
+                path.write_bytes((data+'partially-written').encode('ascii'))
                 self.assertEqual(fixture.startup_observation(path)['last_stage'],fixture.STARTUP_STAGES[count-1])
             for value in ('arbitrary-sensitive-content\n','own-token-verified\n','X'*1025):
-                path.write_text(value)
+                path.write_bytes(value.encode('ascii'))
                 self.assertEqual(fixture.startup_observation(path),{'state':'invalid'})
             path.unlink(); path.symlink_to(Path(temporary)/'elsewhere')
             self.assertEqual(fixture.startup_observation(path),{'state':'invalid'})
