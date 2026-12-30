@@ -84,3 +84,22 @@ refusal, not a generic connection error or timeout, and repeats the attempt to
 check that denial releases its operation slot. Its worker factory aborts if
 reached. This negative control requests no right, displays no dialog and cannot
 open media; it does not qualify a valid authorized operation.
+
+The next hosted fixture tests a positive descriptor lifecycle using an ephemeral
+root-created OS authorization, passed through an anonymous pipe directly to the
+pinned test controller. The fixture enables no authorization interaction and
+changes no authorization database rule. Forms are not logged, written to a file,
+placed in arguments or environment variables, or read into the Python harness;
+core dumps are disabled for the fixture processes. The issuer retains its
+reference until the receiver completes, then explicitly destroys its rights,
+including on receiver failure or a bounded timeout.
+
+This fixture replaces only its owned test job with a byte-only worker. It checks
+that activation precedes worker I/O, the transferred endpoint exchanges the
+expected bytes, successful completion follows descriptor release, and controller
+loss requests cooperative cleanup. A running cancellation case remains active
+past the bootstrap's five-second timeout. Both cases require refusal of the old
+external form after completion. These are staged test assertions pending native
+results, not claims about an ordinary user's grant, real card I/O, image
+installation or the production Rust worker. The packaged service remains the
+read-only bootstrap and macOS GUI card actions remain disabled.

@@ -77,3 +77,10 @@ installer's elevated helper, complete system ancestry, removable USB hardware,
 hot removal, native packaging, signing or an RG DS+ boot. GUI writing remains
 disabled until the product's own native helpers/adapters and their qualification
 are complete. This probe deliberately precedes that integration.
+
+The owned installed-code workflow also stages an anonymous-byte operation
+lifecycle fixture. Its ephemeral root-created authorization is a test input,
+not a standard-user consent result. It opens no host block device or scratch
+media and does not expand the 64 MiB destructive-media scope. See
+[Mac operation authorization](macos-authorization.md) for its authority and
+cleanup boundaries; passing it does not qualify an official-image installation.

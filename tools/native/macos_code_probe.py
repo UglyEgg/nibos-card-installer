@@ -38,6 +38,47 @@ def file_identity(path):
     return value.st_dev, value.st_ino, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def authorized_byte_operation(executable, abandon):
+    """A fresh root fixture grant, anonymous-pipe transfer, then explicit revoke.
+
+    Never read the external form into Python, print issuer stdout, write it to a
+    file, or pass it through argv/environment. This is not a user consent test.
+    """
+    issuer = subprocess.Popen([SUDO, '-n', '/usr/bin/env', 'GITHUB_ACTIONS=true',
+        'RUNNER_ENVIRONMENT=github-hosted', str(executable), '--issue-fixture-right'],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    receiver = None
+    success = False
+    try:
+        receiver = subprocess.Popen([str(executable),
+            '--abandon-descriptor-operation' if abandon else '--descriptor-operation'],
+            stdin=issuer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        issuer.stdout.close()  # Only the pinned receiver retains the read end.
+        output, errors = receiver.communicate(timeout=30)
+        if receiver.returncode or output or len(errors) > 16384:
+            raise RuntimeError('owned descriptor receiver failed; diagnostic output withheld')
+        # Return acknowledgement only after the entire receiver session, replay
+        # refusal and monitor cleanup have completed. The issuer always revokes.
+        issuer.stdin.write(b'D'); issuer.stdin.flush()
+        success = True
+    finally:
+        if receiver is not None and receiver.poll() is None:
+            receiver.terminate()  # Only our byte-only controller, never the helper.
+            try:
+                receiver.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                receiver.kill(); receiver.wait(timeout=5)
+        issuer.stdout.close()
+        issuer.stdin.close()  # EOF also triggers revocation after receiver failure.
+        issuer.wait(timeout=70)  # Issuer has its own 60-second revocation deadline.
+        errors = issuer.stderr.read(16385)
+        issuer.stderr.close()
+        if issuer.returncode or len(errors) > 16384:
+            raise RuntimeError('owned fixture right creation or revocation failed; output withheld')
+    if not success:
+        raise RuntimeError('owned descriptor operation did not complete')
+
+
 def probe():
     guard()  # Must precede any administrator command or mutation.
     absent(DOMAIN)
@@ -180,6 +221,30 @@ def probe():
         command(FIXTURES / 'peer-stranger')
         command(files[0], '--authenticated-probe')
 
+        # Switch only the owned, nonce-only fixture service to a byte-only
+        # worker. The packaged helper and its launchd plist are unchanged.
+        command(SUDO, '-n', '/bin/launchctl', 'bootout', 'system/' + SERVICE)
+        bootstrapped = False; job_unloaded = True
+        source_byte_job = FIXTURES / 'owned-byte-job.plist'
+        with source_byte_job.open('xb') as stream:
+            stream.write(plistlib.dumps({'Label': SERVICE,
+                'ProgramArguments': [str(files[1]), '--byte-operation-service'],
+                'MachServices': {SERVICE: True}, 'ProcessType': 'Background',
+                'EnvironmentVariables': {'GITHUB_ACTIONS': 'true',
+                    'RUNNER_ENVIRONMENT': 'github-hosted'}}))
+        if file_identity(job) not in file_ids:
+            raise RuntimeError('owned job changed before replacing it')
+        command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '644', source_byte_job, job)
+        file_ids.add(file_identity(job))
+        if file_identity(job)[2] != hashlib.sha256(source_byte_job.read_bytes()).hexdigest():
+            raise RuntimeError('installed byte job differs from its owned source')
+        job_unloaded = False
+        command(SUDO, '-n', '/bin/launchctl', 'bootstrap', 'system', job)
+        bootstrapped = True
+        authorized_byte_operation(files[0], False)
+        authorized_byte_operation(files[0], True)
+        command(files[0], '--authenticated-probe')
+
     except Exception as error:
         failures.append(error)
     finally:
@@ -230,7 +295,11 @@ def probe():
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
             'owned_namespace_removed': True, 'authorization_services_called': True,
-            'invalid_authorization_operation_rejected': True, 'valid_authorization_granted': False,
+            'invalid_authorization_operation_rejected': True, 'valid_authorization_granted': True,
+            'authorization_source': 'ephemeral-root-owned-fixture', 'standard_user_consent_tested': False,
+            'authorized_descriptor_handoff_verified': True, 'activation_required_before_worker_io': True,
+            'running_operation_survives_bootstrap_deadline': True, 'control_loss_cleanup_verified': True,
+            'completed_and_abandoned_form_replay_rejected': True,
             'physical_operations_available': False, 'host_block_devices_opened': False}
 
 
