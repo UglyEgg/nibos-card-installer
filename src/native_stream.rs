@@ -126,6 +126,10 @@ struct State {
     phase: AtomicU8,
 }
 impl State {
+    fn connection_failed(&self) {
+        self.protocol_failed.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
     fn cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
         self.token.request();
@@ -332,8 +336,7 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
             reader_state.clone(),
         );
         if result.is_err() {
-            reader_state.protocol_failed.store(true, Ordering::SeqCst);
-            reader_state.cancel();
+            reader_state.connection_failed();
         }
         result
     });
@@ -378,7 +381,7 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
                         })
                         .is_err()
                     {
-                        state.cancel();
+                        state.connection_failed();
                     }
                     last = Instant::now();
                 }
@@ -403,7 +406,7 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
         let review = ready.review();
         state.phase.store(2, Ordering::SeqCst);
         if output.send(Event::Ready { review }).is_err() {
-            state.cancel();
+            state.connection_failed();
             return Ok(ready.cancel());
         }
         let confirmation = wait(
@@ -424,7 +427,7 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
                                 })
                                 .is_err()
                             {
-                                state.cancel();
+                                state.connection_failed();
                             }
                             last = Instant::now();
                         }
@@ -735,6 +738,190 @@ mod tests {
             drop(reader);
             drop(writer);
             worker.join().unwrap().unwrap();
+        }
+    }
+    struct BrokenOutput {
+        inner: Memory,
+        kind: &'static str,
+        failed: Arc<AtomicBool>,
+        lose_receipt: bool,
+    }
+    impl Channel for BrokenOutput {
+        fn send<T: Serialize>(&mut self, message: &T) -> Result<()> {
+            let value = serde_json::to_value(message)?;
+            let body = &value["body"];
+            let selected = body["kind"] == self.kind
+                && (self.kind != "progress" || body["phase"] == "writing");
+            if selected || (self.lose_receipt && self.failed.load(Ordering::SeqCst)) {
+                self.failed.store(true, Ordering::SeqCst);
+                bail!("injected outbound connection failure");
+            }
+            self.inner.send(message)
+        }
+        fn receive<T: DeserializeOwned>(&mut self) -> Result<T> {
+            self.inner.receive()
+        }
+        fn reader(&self, stop: Arc<AtomicBool>) -> Result<Self> {
+            Ok(Self {
+                inner: self.inner.reader(stop)?,
+                kind: self.kind,
+                failed: self.failed.clone(),
+                lose_receipt: self.lose_receipt,
+            })
+        }
+        fn await_controller_close(&self) -> Result<()> {
+            self.inner.await_controller_close()
+        }
+    }
+    struct CleanupDevice {
+        inner: Device,
+        events: Arc<Mutex<Vec<&'static str>>>,
+        slow_first_write: bool,
+    }
+    impl Read for CleanupDevice {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.inner.read(bytes)
+        }
+    }
+    impl std::io::Seek for CleanupDevice {
+        fn seek(&mut self, position: std::io::SeekFrom) -> io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+    impl std::io::Write for CleanupDevice {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.slow_first_write {
+                // Let a real writing progress event pass the production throttle.
+                self.slow_first_write = false;
+                thread::sleep(Duration::from_millis(300));
+            }
+            self.events.lock().unwrap().push("write");
+            self.inner.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+    impl CardLease for CleanupDevice {
+        fn capacity(&self) -> u64 {
+            self.inner.capacity()
+        }
+        fn revalidate(&mut self) -> Result<()> {
+            self.inner.revalidate()
+        }
+        fn synchronize(&mut self) -> Result<()> {
+            self.events.lock().unwrap().push("sync");
+            Ok(())
+        }
+        fn release(self) -> Result<()> {
+            self.events.lock().unwrap().push("release");
+            Ok(())
+        }
+    }
+    #[test]
+    fn outbound_failure_is_failed_and_releases_even_when_the_receipt_is_lost() {
+        for (kind, lose_receipt) in [
+            ("checking", false),
+            ("ready", false),
+            ("progress", false),
+            ("progress", true),
+        ] {
+            let (client, server) = Memory::pair();
+            let failed = Arc::new(AtomicBool::new(false));
+            let injected = failed.clone();
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let observed = events.clone();
+            let worker = thread::spawn(move || {
+                serve_using(
+                    BrokenOutput {
+                        inner: server,
+                        kind,
+                        failed: injected,
+                        lose_receipt,
+                    },
+                    move |_: &u32, _, _, _, _| {
+                        ensure!(kind != "checking", "failed source reached device admission");
+                        Ok(CleanupDevice {
+                            inner: Device {
+                                bytes: io::Cursor::new(vec![0; 3 * 1024 * 1024]),
+                                writes: Arc::new(AtomicBool::new(false)),
+                            },
+                            events,
+                            slow_first_write: true,
+                        })
+                    },
+                    move |source, input, cancel, progress| {
+                        let state = input.state.clone();
+                        let prepared = fixture(source, input, cancel, progress)?;
+                        if kind == "checking" {
+                            let until = Instant::now() + Duration::from_secs(2);
+                            while state.phase.load(Ordering::SeqCst) == 0 {
+                                state.check()?;
+                                ensure!(Instant::now() < until, "test upload end not received");
+                                thread::sleep(Duration::from_millis(1));
+                            }
+                            progress(image::InspectionProgress::Layout);
+                            crate::cancel::Check::check(cancel)?;
+                        }
+                        Ok(prepared)
+                    },
+                )
+            });
+            let mut reader = Wire::new(client.reader(Arc::new(AtomicBool::new(false))).unwrap());
+            let mut writer = Wire::new(client);
+            writer.send(begin()).unwrap();
+            writer
+                .send(Command::<u32>::Chunk {
+                    bytes: b"test".to_vec(),
+                })
+                .unwrap();
+            writer.send(Command::<u32>::End {}).unwrap();
+            if kind == "progress" {
+                let Event::Ready { review } = reader.receive().unwrap() else {
+                    panic!("missing review before outbound write failure");
+                };
+                writer
+                    .send(Command::<u32>::Confirm {
+                        confirmation: review.confirmation,
+                    })
+                    .unwrap();
+            }
+            if lose_receipt {
+                while let Ok(event) = reader.receive::<Event>() {
+                    assert!(
+                        matches!(event, Event::Progress { .. }),
+                        "lost receipt was published"
+                    );
+                }
+            } else {
+                let receipt = receive_result(&mut reader);
+                assert_eq!(receipt.outcome, Outcome::Failed, "{kind}");
+                assert!(receipt.cleanup_completed);
+                assert_eq!(receipt.card_may_be_incomplete, kind == "progress");
+                assert!(
+                    receipt
+                        .error
+                        .unwrap()
+                        .contains("protocol or connection failed")
+                );
+                writer.send(Command::<u32>::Acknowledge {}).unwrap();
+            }
+            drop(reader);
+            drop(writer);
+            assert_eq!(worker.join().unwrap().is_err(), lose_receipt);
+            assert!(
+                failed.load(Ordering::SeqCst),
+                "{kind} fault was not reached"
+            );
+            let events = observed.lock().unwrap();
+            match kind {
+                "checking" => assert!(events.is_empty(), "source failure admitted a card"),
+                "ready" => assert_eq!(*events, ["release"]),
+                _ => {
+                    assert!(events.contains(&"write"));
+                    assert!(events.ends_with(&["sync", "release"]), "{events:?}");
+                }
+            }
         }
     }
     #[test]

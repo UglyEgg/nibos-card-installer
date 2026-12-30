@@ -284,12 +284,12 @@ mod tests {
         close_transferred_preparation()?;
         // All preparation aliases are explicitly closed, whether or not this
         // filesystem unmount caused Darwin to revoke them.
-        // Known-bad control: a retained claim plus an ordinary raw descriptor
-        // permits independent opens. The oracle must distinguish this deficient
-        // capability from the exclusive data transition below.
+        // Known-bad control: claim plus ordinary read-only whole descriptor
+        // permits independent opens. Do child reads before any whole writer:
+        // Darwin may tear down partition services even for an ordinary writer.
+        // https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMedia.cpp
         let ordinary = std::fs::OpenOptions::new()
             .read(true)
-            .write(true)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(raw_path(&name)?)
             .map_err(|error| {
@@ -302,7 +302,6 @@ mod tests {
             drop(
                 std::fs::OpenOptions::new()
                     .read(true)
-                    .write(true)
                     .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                     .open(path)
                     .map_err(|error| {
@@ -313,13 +312,25 @@ mod tests {
                     })?,
             );
         }
+        if partitioned {
+            assert!(super::super::native_io::macos_binding::child_service_present(&filesystem)?);
+        }
+        // A whole-disk writer is also admitted by the deficient capability.
+        // Its close may asynchronously reprobe children; that is not exclusivity.
+        drop(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                .open(raw_path(&name)?)?,
+        );
         drop(ordinary);
         let mut data =
             ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim).map_err(
                 |error| io::Error::new(error.kind(), format!("exclusive data transition: {error}")),
             )?;
         data.read_exact(&mut [0; 512])?;
-        for path in &contenders {
+        for path in &contenders[..2] {
             for writable in [false, true] {
                 let error = std::fs::OpenOptions::new()
                     .read(true)
@@ -329,6 +340,42 @@ mod tests {
                     .err()
                     .expect("exclusive data handle allowed a contender");
                 assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{error}");
+            }
+        }
+        if partitioned {
+            data.revalidate()?;
+            for writable in [false, true] {
+                let mut absent = 0;
+                for path in &contenders[2..] {
+                    let error = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(writable)
+                        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                        .open(path)
+                        .err()
+                        .expect("exclusive whole writer allowed child access");
+                    if error.raw_os_error() == Some(libc::ENOENT) {
+                        assert_eq!(
+                            std::fs::symlink_metadata(path).unwrap_err().kind(),
+                            io::ErrorKind::NotFound
+                        );
+                        absent += 1;
+                    } else {
+                        assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{error}");
+                    }
+                }
+                if absent != 0 {
+                    assert_eq!(absent, 2, "only one partition node disappeared");
+                    assert!(
+                        !super::super::native_io::macos_binding::child_service_present(
+                            &filesystem
+                        )?,
+                        "missing child nodes still had a live BSD service"
+                    );
+                }
+                // ENOENT on a child cannot stand in for loss of the selected
+                // whole disk. Keep its claim, registry ID, node and geometry.
+                data.revalidate()?;
             }
         }
         // Fixed command and the exact newly owned whole disk only. The outer
@@ -366,6 +413,25 @@ mod tests {
         data.read_exact(&mut [0; 512])?;
         data.flush()?;
         data.release()?;
+        if partitioned {
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                if super::super::native_io::macos_binding::child_service_present(&filesystem)?
+                    && contenders[2..]
+                        .iter()
+                        .all(|p| std::fs::symlink_metadata(p).is_ok())
+                {
+                    break;
+                }
+                if Instant::now() >= until {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "owned partition did not reappear after exclusive release",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         readonly_control(&name, size, identity).map_err(|error| {
             io::Error::new(
                 error.kind(),

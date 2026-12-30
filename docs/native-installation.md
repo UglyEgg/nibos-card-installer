@@ -67,10 +67,22 @@ initial native result passed at `928f811` in
 [run 52649632443](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52649632443),
 Windows job 162931453445 (51 ordinary tests passed, two media tests ignored).
 A stronger control now requires a healthy initial frame and an independent
-single-byte write to show the pipe is full at timeout, while its peer remains
-alive. That control's native result is pending. This test opens no device or
+4 KiB write to demonstrate backpressure at the writer's actual transfer size,
+while its peer remains alive. This passed at `ee92fdf` in
+[run 52651549698](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52651549698),
+Windows job 162937773416. Smaller writes can fit when a 4 KiB request cannot;
+the control does not require literally zero spare bytes. This test opens no device or
 privileged helper; the run's separately approved owned-media results are not
 complete installed-path or hardware qualification.
+
+Outbound checking, review and writing failures are connection failures, even
+though cooperative cancellation performs their cleanup. They cannot be reported
+as user cancellation. Composition tests inject each failure, require no admission
+after a checking failure, release without writes after a failed review, and
+incomplete-write synchronization followed by release after lost writing progress.
+A second lost-output case also refuses the terminal receipt: the helper returns
+an error after cleanup, leaving the controller's outcome unknown. These tests use
+in-memory media and do not qualify OS admission or physical devices.
 
 Elevated Windows source staging uses an anonymous, non-shared file under the
 verified protected helper directory, with a source-size-plus-1-GiB free-space

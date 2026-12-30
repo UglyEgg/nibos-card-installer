@@ -176,6 +176,48 @@ pub(crate) fn identity(
     found.ok_or_else(|| io::Error::other("held descriptor has no whole IOMedia binding"))
 }
 
+/// Independent metadata observation for the owned partition-exclusion control.
+/// Absence is meaningful only alongside the still-bound whole data capability.
+#[cfg(test)]
+pub(crate) fn child_service_present(name: &str) -> io::Result<bool> {
+    let valid = name.rsplit_once('s').is_some_and(|(whole, partition)| {
+        whole_name(whole)
+            && partition
+                .parse::<u32>()
+                .is_ok_and(|n| n > 0 && partition == n.to_string())
+    });
+    if !valid {
+        return Err(io::Error::other("invalid owned partition BSD name"));
+    }
+    let name = CString::new(name).map_err(io::Error::other)?;
+    // SAFETY: canonical bounded child name; MatchingServices consumes the
+    // allocated dictionary. Object balances each successful owned reference.
+    let matching = unsafe { IOBSDNameMatching(0, 0, name.as_ptr()) };
+    if matching.is_null() {
+        return Err(io::Error::other("cannot allocate owned partition lookup"));
+    }
+    let mut raw = 0;
+    if unsafe { IOServiceGetMatchingServices(0, matching.cast_const(), &mut raw) } != 0 || raw == 0
+    {
+        return Err(io::Error::other("cannot query owned partition services"));
+    }
+    let iterator = Object(raw);
+    let first = unsafe { IOIteratorNext(iterator.0) };
+    let present = first != 0;
+    if present {
+        drop(Object(first));
+        let extra = unsafe { IOIteratorNext(iterator.0) };
+        if extra != 0 {
+            drop(Object(extra));
+            return Err(io::Error::other("ambiguous owned partition service"));
+        }
+    }
+    if unsafe { IOIteratorIsValid(iterator.0) } == 0 {
+        return Err(io::Error::other("owned partition lookup changed"));
+    }
+    Ok(present)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

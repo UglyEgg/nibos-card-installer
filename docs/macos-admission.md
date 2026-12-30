@@ -2,8 +2,11 @@
 
 `platform::macos_lease::Lease` composes the native admission components. It is
 implemented behind the Mac boundary but is not yet exposed by the installed
-helper or GUI. Native compilation and positive admission qualification are
-pending. A component test is not a complete installation result.
+helper or GUI. Intel Mac compilation, ordinary native tests, full desktop build
+and portable tests passed at `dd7562e` in
+[run 52648130861](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52648130861).
+The Apple Silicon job was cancelled without qualification. Positive production
+admission remains pending. A component test is not a complete installation result.
 
 Preparation checks cancellation, canonical selection and supported capacity,
 image space, the separate large-drive acknowledgement and explicit unmount

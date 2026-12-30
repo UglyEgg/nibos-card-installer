@@ -43,6 +43,25 @@ metadata and exact child parentage. It allows that observed child-field omission
 explicit physical, unknown or contradictory values still reject. Complete child
 controls remain pending on the corrected candidate.
 
+The phase diagnostic at `ee92fdf` identified the next child-control failure:
+an ordinary whole writer had already removed the child node. Apple's
+[IOMedia implementation](https://github.com/apple-oss-distributions/IOStorageFamily/blob/main/IOMedia.cpp)
+can terminate partition drivers for a whole writer without a shared lock and
+schedule their reprobe when it closes. The regression therefore observes child
+readers before opening any whole writer. Its known-bad ordinary descriptor must
+still admit independent whole writers and child readers.
+
+During the exclusive writer, both whole-node aliases must reject with `EBUSY`.
+Child opens must either reject with `EBUSY`, or both raw/block child nodes must
+be absent with an independently observed absence of their BSD registry service.
+The retained whole capability must still pass its claim, registry, node and
+geometry checks before and after those observations. Missing whole media or an
+arbitrary child-open error never passes. After release, the test waits within a
+fixed deadline for the exact child service and both nodes to return; the outer
+fixture then remounts it and checks the sentinel. These assertions concern the
+owned fixture only; no production admission predicate or data opener is relaxed.
+The revised child control still requires a native result.
+
 The mounted tests transfer their preparation descriptor to a dedicated child
 process. A pipe acknowledges that the parent closed its alias; the child then
 closes its inherited stdin after claim preparation and before data open. This
