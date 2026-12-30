@@ -165,7 +165,8 @@ def probe():
                 'MachServices': {SERVICE: True}, 'ProcessType': 'Background'}))
         job = DOMAIN / 'owned-peer-job.plist'
         absent(job)
-        command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '600', source_job, job)
+        # Public job metadata contains only the fixed fixture path and service label.
+        command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '644', source_job, job)
         file_ids.add(file_identity(job)); installed_files.append(job)
         if file_identity(job)[2] != hashlib.sha256(source_job.read_bytes()).hexdigest():
             raise RuntimeError('installed peer job differs from its owned source')
