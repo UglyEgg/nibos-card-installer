@@ -76,7 +76,12 @@ pub fn capture<L: ReadLease>(
             "backup did not start at sector zero"
         );
         let mut hash = Sha256::new();
-        let mut buffer = [0_u8; 16 * 1024];
+        // Storage I/O is independent of the transport's frame size. Native
+        // adapters revalidate the retained device on each actual I/O; reading a
+        // whole bounded block avoids repeating that work once per small frame.
+        // Keep this off the Windows thread stack. Output adapters split writes
+        // into their own cancellable, bounded transport frames.
+        let mut buffer = vec![0_u8; 1024 * 1024];
         let mut done = 0_u64;
         progress(done, expected_bytes);
         while done < expected_bytes {

@@ -140,6 +140,7 @@ class Native:
         self.adv = C.WinDLL('advapi32', use_last_error=True)
         self.kernel = C.WinDLL('kernel32', use_last_error=True)
         self.userenv = C.WinDLL('userenv', use_last_error=True)
+        self.user = C.WinDLL('user32', use_last_error=True)
         self.context_safe = True
         signatures = [
             (self.net, 'NetUserGetInfo', [W.LPCWSTR, W.LPCWSTR, U32, C.POINTER(PTR)], U32),
@@ -159,6 +160,14 @@ class Native:
             (self.adv, 'ImpersonateLoggedOnUser', [PTR], W.BOOL),
             (self.adv, 'RevertToSelf', [], W.BOOL),
             (self.kernel, 'CreateFileW', [W.LPCWSTR,U32,U32,PTR,U32,U32,PTR], PTR),
+            (self.kernel, 'GetCurrentThreadId', [], U32),
+            (self.user, 'GetProcessWindowStation', [], PTR),
+            (self.user, 'GetThreadDesktop', [U32], PTR),
+            (self.user, 'GetUserObjectInformationW', [PTR,C.c_int,PTR,U32,C.POINTER(U32)], W.BOOL),
+            (self.user, 'OpenWindowStationW', [W.LPCWSTR,W.BOOL,U32], PTR),
+            (self.user, 'OpenDesktopW', [W.LPCWSTR,U32,W.BOOL,U32], PTR),
+            (self.user, 'CloseWindowStation', [PTR], W.BOOL),
+            (self.user, 'CloseDesktop', [PTR], W.BOOL),
             (self.kernel, 'GetCurrentProcess', [], PTR),
             (self.kernel, 'CloseHandle', [PTR], W.BOOL),
             (self.kernel, 'LocalFree', [PTR], PTR),
@@ -248,6 +257,7 @@ class Native:
 
     def observer_access(self,token,worker):
         """Observe exact new-user read/execute access, without changing any ACL."""
+        station_name,desktop_name=self.desktop_names()
         self.check(self.adv.ImpersonateLoggedOnUser(token),'owned observer access impersonation')
         self.context_safe=False
         try:
@@ -257,11 +267,38 @@ class Native:
             if handle==PTR(-1).value:
                 return {'new_user_read_execute_access_verified':False,'os_status':C.get_last_error()}
             self.check(self.kernel.CloseHandle(handle),'owned observer access handle close')
-            return {'new_user_read_execute_access_verified':True,'os_status':0}
+            result={'new_user_read_execute_access_verified':True,'os_status':0}
+            station=self.user.OpenWindowStationW(station_name,False,3)  # ENUMDESKTOPS | READATTRIBUTES
+            result['new_user_station_metadata_access_verified']=bool(station)
+            result['station_status']=0 if station else C.get_last_error()
+            if station: self.check(self.user.CloseWindowStation(station),'owned station metadata handle close')
+            # Request only the capabilities needed by a normal window owner.
+            # Opening checks access; no window is created and no station/desktop
+            # is switched or modified, nor is any DACL changed.
+            desktop=self.user.OpenDesktopW(desktop_name,0,False,0x87)  # READOBJECTS | CREATEWINDOW | CREATEMENU | WRITEOBJECTS
+            result['new_user_desktop_window_access_verified']=bool(desktop)
+            result['desktop_status']=0 if desktop else C.get_last_error()
+            if desktop: self.check(self.user.CloseDesktop(desktop),'owned desktop metadata handle close')
+            return result
         finally:
             self.context_safe=bool(self.adv.RevertToSelf())
             if not self.context_safe:
                 raise RuntimeError('original thread context restoration unknown; no account cleanup or child launch')
+
+    def desktop_names(self):
+        # Borrowed current objects: do not close, switch or change permissions.
+        station=self.user.GetProcessWindowStation()
+        desktop=self.user.GetThreadDesktop(self.kernel.GetCurrentThreadId())
+        names=[]
+        for handle in (station,desktop):
+            if not handle: raise RuntimeError('current interactive object identity unavailable')
+            buffer=C.create_unicode_buffer(256); length=U32()
+            self.check(self.user.GetUserObjectInformationW(handle,2,buffer,C.sizeof(buffer),C.byref(length)),
+                       'current interactive object name')
+            if not 2<=length.value<=C.sizeof(buffer) or not buffer.value or '\\' in buffer.value:
+                raise RuntimeError('current interactive object name is outside its bound')
+            names.append(buffer.value)
+        return tuple(names)
 
     def users_group(self):
         sid = PTR()
@@ -464,6 +501,13 @@ def probe():
         settled = False
         if native.token_identity(info.process) != (sid, False):
             raise RuntimeError('actual suspended child has the wrong SID or elevation')
+        # Native creation may grant inherited interactive-object access. Observe
+        # AFTER that documented transition, still BEFORE any child instruction.
+        interactive=native.observer_access(token,worker)
+        print('OWNED_OBSERVER_SUSPENDED_ACCESS='+json.dumps(interactive,sort_keys=True),file=sys.stderr)
+        if any(interactive.get(k) is not True for k in ('new_user_read_execute_access_verified',
+                'new_user_station_metadata_access_verified','new_user_desktop_window_access_verified')):
+            raise RuntimeError('new user lacks inherited interactive-object access; suspended observer not resumed')
         if native.kernel.ResumeThread(info.thread) != 1: raise RuntimeError('owned child resume failed')
         resumed = True
         wait = native.kernel.WaitForSingleObject(info.process, 60000)

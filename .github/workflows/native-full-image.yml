@@ -37,6 +37,7 @@ jobs:
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --locked --manifest-path tools/full-image-worker/Cargo.toml
+          cargo test --locked --no-default-features --features standalone-core --lib native_backup --target-dir tools/full-image-worker/target
       - name: Missing explicit media approval must stop before any source or device access
         shell: bash
         run: |
@@ -74,6 +75,7 @@ jobs:
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml
+          cargo test --locked --no-default-features --features standalone-core --lib native_backup --target-dir tools/full-image-worker/target
       - name: Prepare both real official images without raw expansion files
         env:
           NIBOS_RELEASE_API_TOKEN: ${{ github.token }}
@@ -95,7 +97,10 @@ jobs:
       matrix:
         os: [macos-15-intel, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Four full-image writes plus whole-card backup exceed the original
+    # two-image job's budget on Intel runners. Individual child waits remain
+    # bounded, and an unknown child still prohibits concurrent cleanup.
+    timeout-minutes: 120
     env:
       CARGO_BUILD_JOBS: 1
       MACOSX_DEPLOYMENT_TARGET: '13.0'
@@ -116,6 +121,7 @@ jobs:
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml
+          cargo test --locked --no-default-features --features standalone-core --lib native_backup --target-dir tools/full-image-worker/target
       - name: Prepare both real official images as the ordinary runner user
         env:
           NIBOS_RELEASE_API_TOKEN: ${{ github.token }}

@@ -48,7 +48,10 @@ prevents detach and removal. Known cleanup requires the original ownership and
 registry identity, one non-forced detach, native absence and unchanged backing
 identity before deleting the owned file. The first ARM Mac run completed both
 beta 5 editions, with independent raw-device and backing-file hashes and verified
-removal. The initial Intel Mac run is still pending at this checkpoint.
+removal. The Intel Mac run subsequently passed the same two-edition checks.
+Windows, Intel Mac and ARM Mac all passed at `8fc1727` in
+[run 52795541143](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52795541143).
+This is owned-capability integration, not an installed-helper or hardware claim.
 
 The next stage reuses that same image for a second write of each edition with
 synthetic Wi-Fi name, password and SSH public key. Python independently compares
@@ -61,10 +64,12 @@ open a device or mount a filesystem. Its format interpretation follows the
 controls include a bad password, non-boot byte changes, duplicate/missing root
 files, broken long names, cyclic/bad chains and differing FAT copies. This is a
 targeted file observation, not a filesystem check or validation of all changed
-boot-partition metadata. The Windows run at `8f8a521` passed for both beta 5
+boot-partition metadata. Windows and ARM Mac at `8f8a521` passed for both beta 5
 editions, including all three settings, unchanged non-boot bytes and VHD cleanup
 ([run 52798612725](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52798612725)).
-Native Mac provisioned-image results remain pending. This result does not
+The ARM run additionally matched the provisioned backing-file view. The Intel
+Mac job was cancelled without step evidence, so its provisioning result remains
+pending. These results do not
 qualify the installed helper, production admission, consent or hardware.
 
 Backup, partition-arrival pressure, production admission, installed helper
@@ -93,9 +98,22 @@ This stage requires the product's measured capacity-plus-1-GiB headroom after
 image writes. It fails without starting capture if that space is unavailable;
 it does not reduce the fixture or relax backup policy. The
 `native-backup-compile` branch runs only media-free native compilation and
-regular-file Rust composition tests. Actual full-size native backup results
-remain pending. This composition does not qualify the installed helper's
+regular-file Rust composition tests. The Windows full-size stage at `ea71b75`
+passed capture of the actual 8 GiB provisioned fixture, independent XZ/manifest
+verification, interruption after 1 MiB with no published output, unchanged card
+bytes and exact VHD/backup-file removal in
+[run 52806260960](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52806260960).
+The native Mac full-size backup results remain pending. This composition does not qualify the installed helper's
 authenticated transport, normal OS consent or a physical card reader.
+
+Native backup capture reads storage in bounded 1 MiB blocks, separately from the
+16 KiB transport-frame limit. The output adapter splits larger writes, checking
+cancellation before every frame. Native insertion/geometry checks still guard
+each actual storage I/O. Packet bounds, archive format and XZ settings are
+unchanged. Regression controls verify exact bytes and sequence, valid short
+reads, storage-call counts independent of frames, and release after cancellation
+within a larger storage block. Native results for this read-granularity change
+remain pending.
 
 ## Staged product transaction
 

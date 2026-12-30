@@ -149,64 +149,33 @@ account or UAC-policy changes and a privilege-guard bypass are not part of this 
 
 ## Separately approved standard-user preflight
 
-The optional `native-standard-user.yml` workflow tests the actual normal-user
-context before an expensive installed GUI run. It creates exactly one new local
-standard account/profile on a disposable Windows 2022 VM, verifies built-in
-Users-only membership, logs on with a random memory-held password, and clears
-the password buffer. It binds the suspended child to the new SID and native
-unelevated token before resuming it. The native window-station preflight runs
-under that account with a minimal user environment and no workflow credentials.
-The retained child is the native observer itself, with no interpreter trampoline.
-It writes a bounded exclusive receipt carrying its own PID and the parent's
-nonce; the parent obtains the SID and exit status from the kernel process handle.
-No existing account, UAC rule or system authorization policy is modified.
+The optional `native-standard-user.yml` workflow creates exactly one fresh local
+standard account/profile on a disposable Windows 2022 VM. It verifies Users-only
+membership, uses a memory-held random password with buffer clearing, and binds
+the suspended test child to the new SID and an unelevated native token. The
+static-CRT observer uses a minimal user environment without workflow credentials.
+Its bounded receipt is matched to the retained kernel process and the parent's
+nonce. Existing accounts, UAC rules and security policies are unchanged.
 
-This workflow requires either its explicit default-false dispatch approval or a
-deliberate push to `native-windows-standard-user-approved`; normal development
-pushes cannot create accounts. It runs only harmless guard/cleanup tests and the
-small native worker before that mutation. Account and profile cleanup require a
-settled exact process, the original SID, registry mapping and profile-directory
-identity, followed by observed hive unload, native profile deletion and exact
-account removal. Shared account/profile namespace snapshots must agree after
-cleanup. Unknown completion or identity prevents deletion; the disposable VM is
-left for runner disposal. No guessed-path recursive removal is used.
-The current runner's visible-station observation must pass before account APIs
-are reached, independently of whether its administrator token is split. A
-service-only desktop cannot qualify a visible GUI through a different account.
+The workflow requires an explicit default-false dispatch input or a deliberate
+push to its separately approved branch. Ordinary development checks create no
+accounts. Guard tests and a metadata-only host station check precede account
+creation. Read/execute and effective station/desktop access are checked under the
+new user's logon, including after native creation and before child resume.
+Temporary impersonation must revert successfully before further privileged work.
+These checks open only the current interactive objects and do not switch them or
+change their permissions.
 
-The first stage is prepared, not yet qualified. A passing host preflight would
-establish a usable actual standard-user context, not installed GUI startup,
-user-facing consent, any card operation or hardware qualification. Production
-GUI privilege checks and native card-operation gates remain unchanged.
+Cleanup requires a settled exact child, the original SID, registry mapping and
+profile-directory identity, observed hive unload, native profile/account removal
+and unchanged shared namespaces. Unknown completion or identity prevents cleanup;
+the disposable VM is left for teardown. No foreign process or guessed path is
+removed.
 
-The runner has passed the parent visible-station gate, profile creation and the
-actual suspended-child SID/elevation checks, but its resumed observer has timed
-out without a receipt. Removing the interpreter and console did not resolve that
-failure. The next diagnostic records a fixed, bounded sequence of startup stages
-in the new user's own temporary directory. On timeout the parent reports only
-the last complete recognized stage, or its absence; it never exports arbitrary
-file contents. These markers distinguish application entry, token inspection,
-host observation and receipt synchronization. They are diagnostics only and
-cannot authorize cleanup, count as a receipt or qualify a GUI. No desktop ACL,
-UAC policy or token restrictions are relaxed to obtain a passing result.
-The first marker diagnostic returned no marker. A fixed `System32/cmd.exe /d /c
-exit 0` control now uses the same newly owned account, native launch API,
-suspended-child SID/elevation check, minimal environment and creation flags
-before launching the observer. It neither runs an input script nor tests a GUI.
-A timed-out system control prevents observer startup and account cleanup, leaving
-the disposable VM for teardown. This is a comparison to locate the startup
-failure, not an alternate authorization or installer execution path.
-That system-command control passed, while the observer still returned no startup
-marker. The observer was built with a dynamic CRT, unlike the shipped static-CRT
-packages. The next run retains both import lists using the installed Visual C++
-dependency inspector, then tests and launches the observer with the same static
-CRT contract. A build-info check rejects a mismatched executable before account
-creation. This removes a build-parity difference; it is not yet evidence that
-the runtime difference caused the hang. The earlier failures remain failures.
-The static observer also timed out before its first marker, with the fixed OS
-command still completing. The next observation opens the exact compiled
-observer for read/execute under only the newly owned user's native logon, then
-reverts the thread before any further launch or privileged cleanup. It changes
-no ACL and reports only success or a numeric status. Denied access prevents
-observer launch; failure to restore the original thread context prevents account
-cleanup. This separates artifact-path access from loader/runtime hypotheses.
+The hosted runner currently denies the new user access to its station and
+desktop, so this preflight does not qualify a standard-user GUI. The guard stops
+the suspended child before resume. A proper interactive Windows session or a
+separately authorized, bounded test-only permission change remains necessary.
+The first stage does not itself qualify installed GUI startup, event-loop
+behavior, ordinary UAC consent, interactive controls or card operations. Native
+card-operation gates stay disabled pending their required integration gates.

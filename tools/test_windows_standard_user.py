@@ -15,6 +15,25 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
+    def test_read_execute_access_does_not_imply_interactive_object_access(self):
+        for station,desktop in ((0,105),(104,0),(0,0)):
+            native=self.control_native()
+            native.adv.ImpersonateLoggedOnUser.return_value=True; native.adv.RevertToSelf.return_value=True
+            native.kernel.CreateFileW.return_value=103
+            native.user.OpenWindowStationW.return_value=station; native.user.OpenDesktopW.return_value=desktop
+            with patch.object(fixture.C,'get_last_error',return_value=5,create=True):
+                result=native.observer_access(1,Path('fixed-built-observer.exe'))
+            self.assertTrue(result['new_user_read_execute_access_verified'])
+            self.assertEqual(result['new_user_station_metadata_access_verified'],bool(station))
+            self.assertEqual(result['new_user_desktop_window_access_verified'],bool(desktop))
+            self.assertTrue(native.context_safe)
+            native.user.OpenWindowStationW.assert_called_once_with('WinSta0',False,3)
+            native.user.OpenDesktopW.assert_called_once_with('Default',0,False,0x87)
+            if station: native.user.CloseWindowStation.assert_called_once_with(station)
+            else: native.user.CloseWindowStation.assert_not_called()
+            if desktop: native.user.CloseDesktop.assert_called_once_with(desktop)
+            else: native.user.CloseDesktop.assert_not_called()
+
     def test_new_user_access_observation_reverts_identity_without_acl_changes(self):
         for allowed in (False,True):
             native=self.control_native()
@@ -37,7 +56,9 @@ class StandardUserTests(unittest.TestCase):
 
     def control_native(self,wait=0,identity=('owned-sid',False)):
         native=fixture.Native.__new__(fixture.Native)
-        native.kernel=Mock(); native.adv=Mock(); native.token_identity=Mock(return_value=identity)
+        native.kernel=Mock(); native.adv=Mock(); native.user=Mock(); native.token_identity=Mock(return_value=identity)
+        native.desktop_names=Mock(return_value=('WinSta0','Default'))
+        native.user.OpenWindowStationW.return_value=104; native.user.OpenDesktopW.return_value=105
         def created(*arguments):
             process=arguments[-1]._obj; process.process=101; process.thread=102
             return True
