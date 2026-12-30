@@ -53,19 +53,19 @@ pub struct Installation {
     authorization: Option<Authorization>,
 }
 impl Installation {
-    pub fn begin(cancelled: &AtomicBool) -> Result<Self> {
+    pub fn begin(cancelled: &impl cancel::Check) -> Result<Self> {
         super::ensure_unprivileged_gui()?;
         cancel::Check::check(cancelled)?;
         // SAFETY: read-only fixed installed-code checks. Fail before an OS dialog
         // when the running app or installed counterpart cannot be trusted.
         check(unsafe { nibos_macos_operation_preflight() })
             .context("verify installed application before authorization")?;
-        let authorization = Authorization::request(&cancel::Token::default())?;
-        if cancelled.load(Ordering::SeqCst) {
+        let authorization = Authorization::request(cancelled)?;
+        if let Err(cancelled) = cancelled.check() {
             authorization
                 .release()
                 .context("revoke cancelled authorization")?;
-            return Err(cancel::Cancelled.into());
+            return Err(cancelled);
         }
         let peer_lost = Arc::new(AtomicBool::new(false));
         let monitor = Monitor {

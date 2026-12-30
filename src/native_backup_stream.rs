@@ -26,6 +26,11 @@ pub struct Intent<C> {
     pub large_target_acknowledged: bool,
     pub allow_unmount: bool,
 }
+/// Send only the distinct backup opening on an already authenticated channel.
+/// This creates no media authority; the helper independently admits the intent.
+pub fn begin<C: Serialize, T: Channel>(wire: &mut Wire<T>, intent: Intent<C>) -> Result<()> {
+    wire.send(crate::native_stream::Opening::Backup { intent })
+}
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {

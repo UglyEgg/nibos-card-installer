@@ -185,7 +185,10 @@ mod fixture {
         ensure!(args.len() == 1, "source fixture requires one fixed case");
         let case = args[0].as_str();
         ensure!(
-            matches!(case, "--wrong-digest" | "--invalid-xz" | "--cancel-upload"),
+            matches!(
+                case,
+                "--wrong-digest" | "--invalid-xz" | "--cancel-upload" | "--backup-absent-target"
+            ),
             "unsupported source fixture case"
         );
         absent_target()?; // metadata on fixed absent names only, never a device open.
@@ -204,6 +207,44 @@ mod fixture {
         let reader = channel.reader(Arc::new(AtomicBool::new(false)))?;
         let mut outgoing = Wire::new(channel);
         let mut incoming = Wire::new(reader);
+        if case == "--backup-absent-target" {
+            use nibos_card_installer::native_backup_stream as backup;
+            backup::begin(
+                &mut outgoing,
+                backup::Intent {
+                    card: Choice {
+                        bsd_name: "disk4294967295".into(),
+                        registry_id: 1,
+                        capacity: 32_000_000_000,
+                    },
+                    expected_bytes: 32_000_000_000,
+                    large_target_acknowledged: false,
+                    allow_unmount: true,
+                },
+            )?;
+            match observed("backup_receipt", incoming.receive::<backup::Event>())? {
+                backup::Event::Result {
+                    outcome,
+                    capture,
+                    error,
+                    ..
+                } => {
+                    ensure!(
+                        outcome == Outcome::Failed && capture.is_none() && error.is_some(),
+                        "absent backup target was not rejected"
+                    );
+                }
+                backup::Event::Chunk { .. } => {
+                    anyhow::bail!("absent backup target returned card bytes")
+                }
+            }
+            status("backup_target_rejection", 0)?;
+            observed("wire_ack", outgoing.send(backup::Command::Acknowledge {}))?;
+            drop(incoming);
+            drop(outgoing);
+            session.finish()?;
+            return finish_issuer(&mut input);
+        }
         let source_bytes = 4 * SOURCE_CHUNK;
         outgoing.send(Command::Begin {
             intent: Intent {
@@ -285,6 +326,9 @@ mod fixture {
         drop(incoming);
         drop(outgoing);
         session.finish()?;
+        finish_issuer(&mut input)
+    }
+    fn finish_issuer(input: &mut File) -> Result<()> {
         // Original grant lives in a separate protected fixture issuer. Close that
         // owner after helper cleanup and require notification plus process EOF.
         std::io::stdout().write_all(b"R")?;

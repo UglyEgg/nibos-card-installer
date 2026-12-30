@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -43,6 +44,16 @@ class CodeGuardTests(unittest.TestCase):
         raw = (b'private diagnostic that must never be returned\n'
             b'NIBOS_OPERATION_META={"stage":"operation_begin","code":80}\n')
         self.assertEqual(probe.operation_metadata(raw), [{'stage': 'operation_begin', 'code': 80}])
+
+    def test_backup_diagnostics_accept_only_the_fixed_numeric_stages(self):
+        raw = (b'NIBOS_OPERATION_META={"stage":"backup_receipt","code":0}\n'
+            b'NIBOS_OPERATION_META={"stage":"backup_target_rejection","code":0}\n')
+        self.assertEqual(probe.operation_metadata(raw), [
+            {'stage': 'backup_receipt', 'code': 0}, {'stage': 'backup_target_rejection', 'code': 0}])
+        for stage in ('backup_receipt', 'backup_target_rejection'):
+            for payload in ({'stage': stage, 'code': True}, {'stage': stage, 'code': 0, 'extra': 'secret'}):
+                with self.assertRaises(RuntimeError):
+                    probe.operation_metadata(b'NIBOS_OPERATION_META=' + json.dumps(payload).encode())
 
     def test_operation_diagnostics_reject_unbounded_or_unqualified_observations(self):
         for raw in (

@@ -4,7 +4,7 @@ use crate::{
     backup, cancel, native_backup,
     native_backup_stream::{Command, Event, Intent},
     native_client::{OperationOwner, SelectionIntent},
-    native_stream::{Opening, Wire},
+    native_stream::Wire,
     native_transaction::Outcome,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -125,7 +125,7 @@ pub(crate) fn stage<C: SelectionIntent, O: OperationOwner>(
         worker: Some(worker),
     });
     let expected_bytes = intent.expected_bytes;
-    writer.as_mut().unwrap().send(Opening::Backup { intent })?;
+    crate::native_backup_stream::begin(writer.as_mut().unwrap(), intent)?;
     let terminal = RefCell::new(None);
     let input = Input {
         receive: &receive,
@@ -241,7 +241,7 @@ mod tests {
     use super::*;
     use crate::{
         native_backup::ReadLease,
-        native_stream::{self, Channel, tests::Memory},
+        native_stream::{self, Channel, Opening, tests::Memory},
         native_transaction::CardLease,
     };
     use serde::{Deserialize, Serialize};

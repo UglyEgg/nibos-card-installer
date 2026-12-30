@@ -45,8 +45,10 @@ release failure, helper-finish failure, malformed/contradictory receipts and
 trailing data. A further 64 MiB regular-file test exercises the actual anonymous
 socket framing, controller, dispatcher and archive pipeline, requiring helper
 completion before every offline phase. These use owned files and in-process
-peers; neither test channel qualifies OS peer authentication. Native installed backup execution and actual-reader qualification
-remain pending. The GUI backup action is not connected yet. No small-media
+peers; neither test channel qualifies OS peer authentication. Successful installed backup capture and actual-reader qualification remain
+pending. The owned Mac helper suite additionally requests only a fixed absent
+target and requires rejection, no data, receipt acknowledgement, same-owner
+finish and issuer revocation; it does not qualify capture or a physical reader. The GUI backup action is not connected yet. No small-media
 exception is added to production admission.
 
 `PreparedInstall` receives an exactly bounded compressed stream into a private
@@ -61,7 +63,12 @@ chunks are at most 16 KiB;
 the receiver queues at most two. The explicit end message must follow exactly the
 declared byte count before the OS card factory runs. Uploads, validation and
 writing remain cancellable. A duplicate begin, source overrun, early confirmation
-or unknown field is rejected. Linux protocol 1 is unchanged.
+or unknown field is rejected. A rejected/cancelled source can still have valid
+upload frames in flight: the helper drains only that bounded original upload
+until receipt acknowledgement, without advancing the terminal operation or
+admitting media. Early/duplicate End and excess bytes remain invalid. Upload
+framing is tracked independently from the operation's terminal state. Linux
+protocol 1 is unchanged.
 
 The unprivileged `native_client` controller now owns the common upload, review,
 cancellation and receipt exchange. Its platform owner must supply an already
