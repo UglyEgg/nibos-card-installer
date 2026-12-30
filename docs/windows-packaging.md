@@ -142,3 +142,29 @@ runner. It stopped before building or installing the GUI. Its tooling and native
 worker tests passed; this is a host qualification limitation, not a GUI startup
 pass. Standard-user GUI testing needs an actual standard-user context. Existing
 account or UAC-policy changes and a privilege-guard bypass are not part of this fixture.
+
+## Separately approved standard-user preflight
+
+The optional `native-standard-user.yml` workflow tests the actual normal-user
+context before an expensive installed GUI run. It creates exactly one new local
+standard account/profile on a disposable Windows 2022 VM, verifies built-in
+Users-only membership, logs on with a random memory-held password, and clears
+the password buffer. It binds the suspended child to the new SID and native
+unelevated token before resuming it. The native window-station preflight runs
+under that account with a minimal user environment and no workflow credentials.
+No existing account, UAC rule or system authorization policy is modified.
+
+This workflow requires either its explicit default-false dispatch approval or a
+deliberate push to `native-windows-standard-user-approved`; normal development
+pushes cannot create accounts. It runs only harmless guard/cleanup tests and the
+small native worker before that mutation. Account and profile cleanup require a
+settled exact process, the original SID, registry mapping and profile-directory
+identity, followed by observed hive unload, native profile deletion and exact
+account removal. Shared account/profile namespace snapshots must agree after
+cleanup. Unknown completion or identity prevents deletion; the disposable VM is
+left for runner disposal. No guessed-path recursive removal is used.
+
+The first stage is prepared, not yet qualified. A passing host preflight would
+establish a usable actual standard-user context, not installed GUI startup,
+user-facing consent, any card operation or hardware qualification. Production
+GUI privilege checks and native card-operation gates remain unchanged.

@@ -1,0 +1,85 @@
+import copy
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+spec = importlib.util.spec_from_file_location('windows_standard_user', Path(__file__).parent / 'native/windows_standard_user.py')
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+
+class StandardUserTests(unittest.TestCase):
+    def test_no_approval_or_wrong_host_cannot_reach_account_apis(self):
+        with patch.object(fixture, 'host_guard', side_effect=RuntimeError('wrong host')), patch.object(fixture, 'Native') as native:
+            with self.assertRaisesRegex(RuntimeError, 'wrong host'): fixture.probe()
+            native.assert_not_called()
+        with patch.object(fixture, 'host_guard'), patch.dict(os.environ, {}, clear=True), patch.object(fixture, 'Native') as native:
+            with self.assertRaisesRegex(RuntimeError, 'approval'): fixture.probe()
+            native.assert_not_called()
+        for arguments in ([], ['--run-approved-standard-user-preflight'], ['--account', 'existing']):
+            environment = {k:v for k,v in os.environ.items() if k not in ('GITHUB_ACTIONS','RUNNER_ENVIRONMENT','NIBOS_CI_STANDARD_USER_APPROVED')}
+            result = subprocess.run([sys.executable, str(Path(fixture.__file__)), *arguments], env=environment, capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+
+    def receipt(self):
+        positive = {'success', 'children_settled', 'normal_user_token_verified', 'visible_window_station_verified'}
+        negative = {'cli_no_window_rejected', 'stable_visible_window', 'event_loop_responded',
+                    'normal_close_exit_zero', 'physical_device_opened', 'standard_user_consent_qualified', 'pixels_or_interaction_qualified'}
+        return {'sid':'owned-sid', 'nonce':'owned-nonce', 'worker_returncode':0,
+                'report':dict.fromkeys(positive, True) | dict.fromkeys(negative, False) | {'width':0,'height':0,'error':None}}
+
+    def test_wrong_identity_failure_or_excessive_claim_is_not_a_preflight_pass(self):
+        value = self.receipt()
+        self.assertEqual(fixture.validate_receipt(value, 'owned-sid', 'owned-nonce'), value['report'])
+        for key, changed in [('sid','foreign'), ('nonce','old'), ('worker_returncode',False), ('worker_returncode',1)]:
+            bad = copy.deepcopy(value); bad[key] = changed
+            with self.assertRaises(RuntimeError): fixture.validate_receipt(bad,'owned-sid','owned-nonce')
+        for key, changed in [('success',False), ('children_settled',False), ('visible_window_station_verified',False),
+                             ('normal_user_token_verified',1), ('physical_device_opened',True),
+                             ('stable_visible_window',True), ('width',False), ('height',788), ('error','failed')]:
+            bad = copy.deepcopy(value); bad['report'][key] = changed
+            with self.assertRaises(RuntimeError): fixture.validate_receipt(bad,'owned-sid','owned-nonce')
+
+    def test_unknown_child_never_queries_or_deletes_an_account_or_profile(self):
+        native = Mock()
+        with self.assertRaisesRegex(RuntimeError, 'completion unknown'):
+            fixture.cleanup(native, 'owned-name', 'owned-sid', Path('owned-profile'), (1,2), False)
+        self.assertEqual(native.mock_calls, [])
+
+    def test_changed_sid_or_profile_cannot_be_deleted(self):
+        for observed_sid, observed_profile, identity in [('foreign',Path('owned-profile'),(1,2)), ('owned-sid',Path('foreign-profile'),(1,2)), ('owned-sid',Path('owned-profile'),(1,3))]:
+            native = Mock(); native.account_sid.return_value = observed_sid
+            with patch.object(fixture, 'registry_value', return_value=observed_profile), patch.object(fixture, 'profile_identity', return_value=identity), self.assertRaisesRegex(RuntimeError, 'identity changed'):
+                fixture.cleanup(native,'owned-name','owned-sid',Path('owned-profile'),(1,2),True)
+            native.net.NetUserDel.assert_not_called()
+            native.userenv.DeleteProfileW.assert_not_called()
+
+    def test_only_original_sid_bound_profile_then_account_can_be_removed(self):
+        native = Mock(); native.account_sid.side_effect = ['owned-sid','owned-sid',None]
+        native.userenv.DeleteProfileW.return_value = True; native.net.NetUserDel.return_value = 0
+        with patch.object(fixture, 'registry_value', side_effect=[Path('owned-profile'),None]), \
+             patch.object(fixture, 'profile_identity', return_value=(1,2)), \
+             patch.object(fixture, 'profile_unloaded', return_value=True), patch.object(fixture.os.path, 'lexists', return_value=False):
+            fixture.cleanup(native,'owned-name','owned-sid',Path('owned-profile'),(1,2),True)
+        native.userenv.DeleteProfileW.assert_called_once_with('owned-sid',None,None)
+        native.net.NetUserDel.assert_called_once_with(None,'owned-name')
+
+    def test_loaded_or_failed_profile_cleanup_cannot_delete_the_account(self):
+        for loaded in (True, False):
+            native = Mock(); native.account_sid.return_value = 'owned-sid'
+            native.check.side_effect = RuntimeError('profile deletion failed')
+            with patch.object(fixture, 'registry_value', return_value=Path('owned-profile')), \
+                 patch.object(fixture, 'profile_identity', return_value=(1,2)), \
+                 patch.object(fixture, 'profile_unloaded', return_value=not loaded), \
+                 patch.object(fixture.time, 'monotonic', side_effect=[0,6]), self.assertRaises(RuntimeError):
+                fixture.cleanup(native,'owned-name','owned-sid',Path('owned-profile'),(1,2),True)
+            native.net.NetUserDel.assert_not_called()
+            if loaded: native.userenv.DeleteProfileW.assert_not_called()
+
+
+if __name__ == '__main__': unittest.main()

@@ -1,0 +1,42 @@
+name: Owned Windows standard-user preflight (separate approval required)
+on:
+  push:
+    branches: [native-windows-standard-user-approved]
+  workflow_dispatch:
+    inputs:
+      confirm_standard_user:
+        description: 'Authorize one fresh standard Windows account/profile and native logon on this disposable VM; no media'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  standard-user:
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-windows-standard-user-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_standard_user) }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      CARGO_BUILD_JOBS: 1
+      NIBOS_CI_STANDARD_USER_APPROVED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+      - name: Require harmless state and cleanup controls before any account creation
+        run: |
+          python -m unittest discover -s tools -p 'test_windows_standard_user.py'
+          cargo test --locked --manifest-path tools/native-worker/Cargo.toml
+          cargo build --locked --manifest-path tools/native-worker/Cargo.toml
+      - name: Use only one fresh standard account and remove its exact profile and SID
+        run: python tools/native/windows_standard_user.py --run-approved-standard-user-preflight > standard-user-preflight.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: windows-standard-user-preflight
+          path: standard-user-preflight.json
+          if-no-files-found: error

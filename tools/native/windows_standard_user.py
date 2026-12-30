@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""Opt-in disposable-runner standard account preflight. No installer or media access."""
+import argparse
+import ctypes as C
+from ctypes import wintypes as W
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+U32, PTR = C.c_uint32, C.c_void_p
+PROFILE_KEY = r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+
+
+class User1(C.Structure):
+    _fields_ = [('name', W.LPWSTR), ('password', W.LPWSTR), ('password_age', U32),
+                ('privilege', U32), ('home', W.LPWSTR), ('comment', W.LPWSTR),
+                ('flags', U32), ('script', W.LPWSTR)]
+
+
+class User23(C.Structure):
+    _fields_ = [('name', W.LPWSTR), ('full_name', W.LPWSTR), ('comment', W.LPWSTR),
+                ('flags', U32), ('sid', PTR)]
+
+
+class Startup(C.Structure):
+    _fields_ = [('cb', U32), ('reserved', W.LPWSTR), ('desktop', W.LPWSTR),
+                ('title', W.LPWSTR), ('x', U32), ('y', U32), ('width', U32),
+                ('height', U32), ('chars_x', U32), ('chars_y', U32),
+                ('fill', U32), ('flags', U32), ('show', C.c_uint16),
+                ('reserved_size', C.c_uint16), ('reserved_bytes', PTR),
+                ('stdin', PTR), ('stdout', PTR), ('stderr', PTR)]
+
+
+class Process(C.Structure):
+    _fields_ = [('process', PTR), ('thread', PTR), ('pid', U32), ('tid', U32)]
+
+
+def host_guard():
+    if (sys.platform != 'win32' or C.sizeof(PTR) != 8
+            or os.environ.get('GITHUB_ACTIONS') != 'true'
+            or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
+        raise RuntimeError('requires an explicitly approved disposable hosted Windows x64 VM')
+
+
+def registry_value(sid):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, PROFILE_KEY + '\\' + sid) as key:
+            value, kind = winreg.QueryValueEx(key, 'ProfileImagePath')
+            if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+                raise RuntimeError('unexpected owned profile registry type')
+            return Path(os.path.expandvars(value))
+    except FileNotFoundError:
+        return None
+
+
+def profile_unloaded(sid):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_USERS, sid):
+            return False
+    except FileNotFoundError:
+        return True
+
+
+def profile_namespaces(profiles):
+    import winreg
+    names = []
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, PROFILE_KEY) as key:
+        for index in range(1025):
+            try: names.append(winreg.EnumKey(key, index))
+            except OSError as error:
+                if error.winerror != 259: raise
+                break
+        else: raise RuntimeError('profile registry inventory exceeded its bound')
+    directories = sorted(p.name for p in profiles.iterdir())
+    if len(directories) > 1024: raise RuntimeError('profile directory inventory exceeded its bound')
+    return sorted(names), directories
+
+
+class Native:
+    def __init__(self):
+        self.net = C.WinDLL('netapi32', use_last_error=True)
+        self.adv = C.WinDLL('advapi32', use_last_error=True)
+        self.kernel = C.WinDLL('kernel32', use_last_error=True)
+        self.userenv = C.WinDLL('userenv', use_last_error=True)
+        signatures = [
+            (self.net, 'NetUserGetInfo', [W.LPCWSTR, W.LPCWSTR, U32, C.POINTER(PTR)], U32),
+            (self.net, 'NetUserAdd', [W.LPCWSTR, U32, PTR, C.POINTER(U32)], U32),
+            (self.net, 'NetUserDel', [W.LPCWSTR, W.LPCWSTR], U32),
+            (self.net, 'NetUserEnum', [W.LPCWSTR, U32, U32, C.POINTER(PTR), U32, C.POINTER(U32), C.POINTER(U32), C.POINTER(U32)], U32),
+            (self.net, 'NetApiBufferFree', [PTR], U32),
+            (self.net, 'NetUserGetLocalGroups', [W.LPCWSTR, W.LPCWSTR, U32, U32, C.POINTER(PTR), U32, C.POINTER(U32), C.POINTER(U32)], U32),
+            (self.net, 'NetLocalGroupAddMembers', [W.LPCWSTR, W.LPCWSTR, U32, PTR, U32], U32),
+            (self.adv, 'ConvertSidToStringSidW', [PTR, C.POINTER(PTR)], W.BOOL),
+            (self.adv, 'ConvertStringSidToSidW', [W.LPCWSTR, C.POINTER(PTR)], W.BOOL),
+            (self.adv, 'LookupAccountSidW', [W.LPCWSTR, PTR, W.LPWSTR, C.POINTER(U32), W.LPWSTR, C.POINTER(U32), C.POINTER(U32)], W.BOOL),
+            (self.adv, 'LogonUserW', [W.LPCWSTR, W.LPCWSTR, W.LPCWSTR, U32, U32, C.POINTER(PTR)], W.BOOL),
+            (self.adv, 'OpenProcessToken', [PTR, U32, C.POINTER(PTR)], W.BOOL),
+            (self.adv, 'GetTokenInformation', [PTR, U32, PTR, U32, C.POINTER(U32)], W.BOOL),
+            (self.adv, 'CreateProcessWithTokenW', [PTR, U32, W.LPCWSTR, W.LPWSTR, U32, PTR, W.LPCWSTR, C.POINTER(Startup), C.POINTER(Process)], W.BOOL),
+            (self.kernel, 'GetCurrentProcess', [], PTR),
+            (self.kernel, 'CloseHandle', [PTR], W.BOOL),
+            (self.kernel, 'LocalFree', [PTR], PTR),
+            (self.kernel, 'ResumeThread', [PTR], U32),
+            (self.kernel, 'WaitForSingleObject', [PTR, U32], U32),
+            (self.kernel, 'GetExitCodeProcess', [PTR, C.POINTER(U32)], W.BOOL),
+            (self.kernel, 'TerminateProcess', [PTR, U32], W.BOOL),
+            (self.userenv, 'CreateProfile', [W.LPCWSTR, W.LPCWSTR, W.LPWSTR, U32], C.c_int32),
+            (self.userenv, 'GetProfilesDirectoryW', [W.LPWSTR, C.POINTER(U32)], W.BOOL),
+            (self.userenv, 'DeleteProfileW', [W.LPCWSTR, W.LPCWSTR, W.LPCWSTR], W.BOOL),
+        ]
+        for dll, name, args, result in signatures:
+            function = getattr(dll, name)
+            function.argtypes, function.restype = args, result
+
+    @staticmethod
+    def check(ok, label):
+        if not ok:
+            raise RuntimeError(label + ' failed; OS status ' + str(C.get_last_error()))
+
+    def sid_string(self, sid):
+        value = PTR()
+        self.check(self.adv.ConvertSidToStringSidW(sid, C.byref(value)), 'SID conversion')
+        try:
+            return C.wstring_at(value)
+        finally:
+            self.kernel.LocalFree(value)
+
+    def account_sid(self, name):
+        data = PTR()
+        status = self.net.NetUserGetInfo(None, name, 23, C.byref(data))
+        try:
+            if status == 2221:  # NERR_UserNotFound only; preserve ambiguous accounts.
+                return None
+            if status:
+                raise RuntimeError('owned account query failed; status ' + str(status))
+            return self.sid_string(C.cast(data, C.POINTER(User23)).contents.sid)
+        finally:
+            if data: self.net.NetApiBufferFree(data)
+
+    def token_identity(self, process):
+        token = PTR()
+        self.check(self.adv.OpenProcessToken(process, 0x8, C.byref(token)), 'process token open')
+        try:
+            data, length, elevation = C.create_string_buffer(4096), U32(), U32()
+            self.check(self.adv.GetTokenInformation(token, 1, data, len(data), C.byref(length)), 'token user query')
+            if not C.sizeof(PTR) <= length.value <= len(data):
+                raise RuntimeError('token user response size is invalid')
+            sid = self.sid_string(C.cast(data, C.POINTER(PTR)).contents)
+            self.check(self.adv.GetTokenInformation(token, 20, C.byref(elevation), C.sizeof(elevation), C.byref(length)), 'token elevation query')
+            if length.value != C.sizeof(elevation):
+                raise RuntimeError('token elevation response size is invalid')
+            return sid, bool(elevation.value)
+        finally:
+            self.kernel.CloseHandle(token)
+
+    def users_group(self):
+        sid = PTR()
+        self.check(self.adv.ConvertStringSidToSidW('S-1-5-32-545', C.byref(sid)), 'built-in Users SID')
+        try:
+            name, domain, length, domain_length, kind = C.create_unicode_buffer(256), C.create_unicode_buffer(256), U32(256), U32(256), U32()
+            self.check(self.adv.LookupAccountSidW(None, sid, name, C.byref(length), domain, C.byref(domain_length), C.byref(kind)), 'built-in Users name')
+            return name.value
+        finally:
+            self.kernel.LocalFree(sid)
+
+    def groups(self, name):
+        data, count, total = PTR(), U32(), U32()
+        status = self.net.NetUserGetLocalGroups(None, name, 0, 1, C.byref(data), 65536, C.byref(count), C.byref(total))
+        try:
+            if status or count.value != total.value or count.value > 32:
+                raise RuntimeError('cannot establish complete owned group membership')
+            values = C.cast(data, C.POINTER(W.LPWSTR))
+            return [values[i] for i in range(count.value)]
+        finally:
+            if data: self.net.NetApiBufferFree(data)
+
+    def accounts(self):
+        data, count, total, resume = PTR(), U32(), U32(), U32()
+        status = self.net.NetUserEnum(None, 0, 0, C.byref(data), 65536, C.byref(count), C.byref(total), C.byref(resume))
+        try:
+            if status or resume.value or count.value != total.value or count.value > 1024:
+                raise RuntimeError('complete account inventory unavailable')
+            values = C.cast(data, C.POINTER(W.LPWSTR))
+            return sorted(values[i] for i in range(count.value))
+        finally:
+            if data: self.net.NetApiBufferFree(data)
+
+    def ensure_users_only(self, name, sid):
+        group = self.users_group()
+        groups = self.groups(name)
+        if groups == []:
+            pointer = PTR()
+            self.check(self.adv.ConvertStringSidToSidW(sid, C.byref(pointer)), 'owned SID')
+            try:
+                member = PTR(pointer.value)
+                status = self.net.NetLocalGroupAddMembers(None, group, 0, C.byref(member), 1)
+                if status: raise RuntimeError('owned Users membership creation failed; status ' + str(status))
+            finally:
+                self.kernel.LocalFree(pointer)
+        if self.groups(name) != [group]:
+            raise RuntimeError('owned account is not exclusively in the built-in Users group')
+
+
+def validate_receipt(receipt, sid, nonce):
+    if not isinstance(receipt, dict) or receipt.get('sid') != sid or receipt.get('nonce') != nonce:
+        raise RuntimeError('owned child receipt identity mismatch')
+    report = receipt.get('report')
+    positive = {'success', 'children_settled', 'normal_user_token_verified', 'visible_window_station_verified'}
+    negative = {'cli_no_window_rejected', 'stable_visible_window', 'event_loop_responded',
+                'normal_close_exit_zero', 'physical_device_opened', 'standard_user_consent_qualified',
+                'pixels_or_interaction_qualified'}
+    if (type(receipt.get('worker_returncode')) is not int or receipt['worker_returncode'] != 0
+            or not isinstance(report, dict) or set(report) != positive | negative | {'width','height','error'}
+            or any(report.get(key) is not True for key in positive)
+            or any(report.get(key) is not False for key in negative)
+            or any(type(report.get(key)) is not int or report[key] != 0 for key in ('width','height'))
+            or report.get('error') is not None):
+        raise RuntimeError('standard-user host preflight was not qualified')
+    return report
+
+
+def profile_identity(profile):
+    data = profile.lstat()
+    if (not stat.S_ISDIR(data.st_mode) or data.st_ino == 0
+            or data.st_file_attributes & 0x400):
+        raise RuntimeError('owned profile directory is aliased or unidentified')
+    return data.st_dev, data.st_ino
+
+
+def cleanup(native, name, sid, profile, identity, settled):
+    if not settled:
+        raise RuntimeError('owned child completion unknown; preserve account/profile for VM disposal')
+    if (native.account_sid(name) != sid or registry_value(sid) != profile
+            or profile_identity(profile) != identity):
+        raise RuntimeError('owned account/profile identity changed; refuse cleanup')
+    deadline = time.monotonic() + 5
+    while not profile_unloaded(sid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if not profile_unloaded(sid):
+        raise RuntimeError('owned profile remains loaded; refuse cleanup')
+    native.check(native.userenv.DeleteProfileW(sid, None, None), 'owned profile deletion')
+    if registry_value(sid) is not None or os.path.lexists(profile):
+        raise RuntimeError('owned profile removal was not confirmed')
+    if native.account_sid(name) != sid:
+        raise RuntimeError('owned account identity changed before deletion')
+    status = native.net.NetUserDel(None, name)
+    if status or native.account_sid(name) is not None:
+        raise RuntimeError('owned account removal was not confirmed')
+
+
+def child(nonce):
+    host_guard()
+    if not re.fullmatch('[a-f0-9]{32}', nonce): raise RuntimeError('invalid receipt nonce')
+    native = Native()
+    sid, elevated = native.token_identity(native.kernel.GetCurrentProcess())
+    if elevated: raise RuntimeError('the actual child is elevated')
+    worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+    result = subprocess.run([str(worker), '--ci-gui-host-preflight'], capture_output=True, timeout=45)
+    if len(result.stdout) > 16384 or len(result.stderr) > 16384:
+        raise RuntimeError('bounded preflight output exceeded')
+    report = {'sid': sid, 'nonce': nonce, 'worker_returncode': result.returncode,
+              'report': json.loads(result.stdout)}
+    output = Path(os.environ['TEMP']) / ('nibos-standard-user-' + nonce + '.json')
+    with output.open('x', encoding='utf-8') as stream: json.dump(report, stream)
+
+
+def probe():
+    host_guard()
+    if os.environ.get('NIBOS_CI_STANDARD_USER_APPROVED') != 'true':
+        raise RuntimeError('separate standard-account fixture approval is required')
+    native = Native()
+    if not native.token_identity(native.kernel.GetCurrentProcess())[1]:
+        raise RuntimeError('requires the disposable VM administrator, never requests elevation')
+    name, nonce = 'nibosgui_' + secrets.token_hex(4), secrets.token_hex(16)
+    if native.account_sid(name) is not None: raise RuntimeError('preserve an existing account')
+    profiles, length = C.create_unicode_buffer(32768), U32(32768)
+    native.check(native.userenv.GetProfilesDirectoryW(profiles, C.byref(length)), 'native profiles directory')
+    expected_profile = Path(profiles.value) / name
+    if os.path.lexists(expected_profile): raise RuntimeError('preserve an existing profile path')
+    existing_accounts = native.accounts()
+    existing_profiles = profile_namespaces(Path(profiles.value))
+    # No complete password string, argv, environment, file, or report copy.
+    password = C.create_unicode_buffer(49)
+    alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#_'
+    for i in range(48): password[i] = 'Aa0!'[i] if i < 4 else secrets.choice(alphabet)
+    token, info, sid, profile = PTR(), Process(), None, None
+    created, settled, resumed, failures, receipt, identity = False, True, False, [], None, None
+    try:
+        user = User1(name=name, password=C.cast(password, W.LPWSTR), privilege=1, flags=0x201)
+        parameter = U32()
+        status = native.net.NetUserAdd(None, 1, C.byref(user), C.byref(parameter))
+        if status: raise RuntimeError('fresh standard account creation failed; status ' + str(status))
+        created = True
+        sid = native.account_sid(name)
+        if sid is None or registry_value(sid) is not None: raise RuntimeError('fresh SID/profile ownership not established')
+        native.ensure_users_only(name, sid)
+        native.check(native.adv.LogonUserW(name, '.', password, 2, 0, C.byref(token)), 'owned interactive logon')
+        C.memset(C.addressof(password), 0, C.sizeof(password))
+        buffer = C.create_unicode_buffer(32768)
+        if native.userenv.CreateProfile(sid, name, buffer, len(buffer)) < 0:
+            raise RuntimeError('new owned profile creation failed')
+        profile = Path(buffer.value)
+        if profile != expected_profile or registry_value(sid) != profile:
+            raise RuntimeError('new owned profile identity is unexpected')
+        identity = profile_identity(profile)
+        temporary = profile / 'AppData/Local/Temp'; temporary.mkdir(parents=True, exist_ok=True)
+        system = os.environ['SystemRoot']
+        environment = {'SystemRoot': system, 'WINDIR': system, 'SystemDrive': Path(system).anchor.rstrip('\\'),
+            'PATH': str(Path(system) / 'System32') + ';' + system,
+            'USERPROFILE': str(profile), 'USERNAME': name, 'APPDATA': str(profile / 'AppData/Roaming'),
+            'LOCALAPPDATA': str(profile / 'AppData/Local'), 'TEMP': str(temporary), 'TMP': str(temporary),
+            'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted'}
+        block = C.create_unicode_buffer('\0'.join(k + '=' + v for k,v in sorted(environment.items())) + '\0\0')
+        arguments = subprocess.list2cmdline([sys.executable, '-I', str(Path(__file__).resolve()), '--child-preflight', nonce])
+        if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
+        command = C.create_unicode_buffer(arguments)
+        startup = Startup(cb=C.sizeof(Startup))  # Inherit station; native API grants only this logon access.
+        native.check(native.adv.CreateProcessWithTokenW(token, 1, sys.executable, command, 0x404,
+            block, system, C.byref(startup), C.byref(info)), 'owned suspended child creation')
+        settled = False
+        if native.token_identity(info.process) != (sid, False):
+            raise RuntimeError('actual suspended child has the wrong SID or elevation')
+        if native.kernel.ResumeThread(info.thread) != 1: raise RuntimeError('owned child resume failed')
+        resumed = True
+        if native.kernel.WaitForSingleObject(info.process, 60000) != 0:
+            raise RuntimeError('owned preflight child did not complete; no concurrent cleanup')
+        settled = True
+        code = U32()
+        native.check(native.kernel.GetExitCodeProcess(info.process, C.byref(code)), 'owned child exit')
+        if code.value: raise RuntimeError('owned preflight child failed; exit ' + str(code.value))
+        path = temporary / ('nibos-standard-user-' + nonce + '.json')
+        if path.is_symlink() or path.stat().st_file_attributes & 0x400 or not path.is_file() or path.stat().st_size > 16384:
+            raise RuntimeError('owned child receipt is aliased, missing or oversized')
+        receipt = json.loads(path.read_bytes())
+        validate_receipt(receipt, sid, nonce)
+    except Exception as error:
+        failures.append(error)
+    finally:
+        C.memset(C.addressof(password), 0, C.sizeof(password))
+        if info.process and not settled and not resumed:
+            native.kernel.TerminateProcess(info.process, 1)
+            settled = native.kernel.WaitForSingleObject(info.process, 5000) == 0
+        for handle in (info.thread, info.process, token):
+            if handle: native.kernel.CloseHandle(handle)
+        if created:
+            try:
+                if sid is None or profile is None or identity is None: raise RuntimeError('owned account/profile setup incomplete; preserve VM for disposal')
+                cleanup(native, name, sid, profile, identity, settled)
+                if native.accounts() != existing_accounts or profile_namespaces(Path(profiles.value)) != existing_profiles:
+                    raise RuntimeError('shared account/profile namespaces changed during the fixture')
+            except Exception as error: failures.append(error)
+    if failures: raise ExceptionGroup('standard-user preflight or cleanup failed', failures)
+    return {'commit': os.environ.get('GITHUB_SHA'), 'actual_standard_user_sid_and_token_verified': True,
+        'owned_account_removed': True, 'owned_profile_removed': True, 'child_process_settled': True,
+        'shared_account_and_profile_namespaces_unchanged': True,
+        'host_preflight': receipt['report'], 'installed_gui_tested': False,
+        'physical_device_opened': False, 'hardware_qualified': False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run-approved-standard-user-preflight', action='store_true')
+    parser.add_argument('--child-preflight')
+    args = parser.parse_args()
+    if args.child_preflight:
+        if args.run_approved_standard_user_preflight: parser.error('choose exactly one mode')
+        child(args.child_preflight)
+    elif args.run_approved_standard_user_preflight:
+        print(json.dumps(probe(), sort_keys=True))
+    else: parser.error('explicit separate standard-user preflight approval is required')
+
+
+if __name__ == '__main__': main()

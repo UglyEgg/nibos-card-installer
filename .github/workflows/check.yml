@@ -4,7 +4,7 @@ on:
   push:
     # Focused branches run lifecycle, media or packaging workflows; the same
     # candidate gets the complete software gate on its development branch.
-    branches-ignore: [native-owned-media-approved, native-helper-install-approved, native-installed-code-approved, native-macos-bootstrap-diagnostic, native-windows-package-approved, native-linux-package]
+    branches-ignore: [native-owned-media-approved, native-helper-install-approved, native-installed-code-approved, native-macos-bootstrap-diagnostic, native-windows-package-approved, native-linux-package, native-windows-standard-user-approved]
   pull_request:
   workflow_dispatch:
 
