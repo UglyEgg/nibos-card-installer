@@ -51,6 +51,17 @@ class WindowsGuiObserverTests(unittest.TestCase):
                     observer.observe()
                 self.assertFalse(observer.settled)
 
+    def test_successful_host_preflight_is_not_installed_gui_evidence(self):
+        value = report() | dict(cli_no_window_rejected=False, stable_visible_window=False,
+                                event_loop_responded=False, normal_close_exit_zero=False,
+                                width=0, height=0)
+        observer = probe.OwnedGui()
+        with patch.object(probe.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(value).encode(), b'')):
+            with self.assertRaisesRegex(RuntimeError, 'not qualified'):
+                observer.observe()
+        self.assertTrue(observer.settled)
+
     def test_complete_report_runs_only_fixed_worker_without_gui_arguments(self):
         observer = probe.OwnedGui()
         value = report()

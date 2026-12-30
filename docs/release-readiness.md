@@ -95,7 +95,11 @@ including both official beta 5 editions and independent expanded-image checks.
 Its [AppImage construction and packaged CLI checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555)
 also passed on the Ubuntu 24.04 build baseline. This does not establish older
 Linux compatibility, FUSE execution or installed Flatpak portal/helper behavior.
-The exported Flatpak evidence retains its earlier `4af5435` source identity.
+The [refreshed Flatpak checkpoint](linux-packaging.md#refreshed-flatpak-checkpoint)
+adds an actual build of frozen `1dfedaf` sources, native bundle validation,
+isolated install/run/uninstall and both current-image inspections through
+read-only document access. File-picker UI, helper authorization and card
+operations remain separate gates.
 
 The [Windows owned MSI fixture](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745360755)
 passed install, production helper trust, shortcut-target resolution, same-version
@@ -104,9 +108,14 @@ peer refusal, license repair and uninstall at `976b4a1`. The
 passed installation, protected-source checks, native-window startup and cleanup
 on Intel and ARM at `6c4b6f9`. These exact-candidate observations do not qualify
 ordinary consent dialogs, interactive controls, removable readers or boot.
+Both Mac architectures subsequently passed normal application quit and actual
+owned-child exit at `ae9c00e` in
+[run 52759814898](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52759814898).
+That result does not qualify clicking the window-close control or a busy-operation close.
 
-Windows GUI startup under a restricted normal-user token is undergoing a separate
-hosted check. Native Windows/Mac card operations remain disabled. The next full
+The Windows GUI host preflight found no limited linked token on the elevated
+hosted runner; [its qualification limitation](windows-packaging.md) remains open.
+Native Windows/Mac card operations remain disabled. The next full
 image and external hardware gates are tracked in the
 [three-platform plan](platform-release-plan.md); no larger virtual-media test is
 authorized by the existing 64 MiB fixture approval.

@@ -201,7 +201,8 @@ class OwnedGui:
                 or type(report['width']) is not int or type(report['height']) is not int
                 or not (700 <= report['width'] <= 8192 and 620 <= report['height'] <= 8192)):
             error = report['error'] if isinstance(report['error'], str) else 'incomplete observation'
-            raise RuntimeError('owned GUI startup was not qualified: ' + error[:512])
+            raise RuntimeError('owned GUI startup was not qualified: ' + error[:512]
+                               + '; observation=' + json.dumps(report, sort_keys=True)[:2048])
         return report
 
 

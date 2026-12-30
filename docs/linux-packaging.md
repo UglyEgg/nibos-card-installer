@@ -83,12 +83,20 @@ python3 tools/package_linux.py flatpak-source --output out/linux/flatpak-input
 flatpak-builder --user --jobs=1 --force-clean --state-dir=out/linux/flatpak-state --repo=out/linux/flatpak-repo \
   out/linux/flatpak-build \
   out/linux/flatpak-input/io.github.UglyEgg.NibosCardInstaller.json
-flatpak build-bundle out/linux/flatpak-repo out/linux/nibos-card-installer-preview.flatpak \
-  io.github.UglyEgg.NibosCardInstaller
+python3 tools/package_linux.py flatpak-bundle --repo out/linux/flatpak-repo \
+  --output out/linux/nibos-card-installer-preview.flatpak
 ```
 
 Build containers without `/dev/fuse` can add `--disable-rofiles-fuse` to
 flatpak-builder. That changes build-cache handling, not the app's sandbox grants.
+
+The bundle command includes the official Flathub runtime-repository hint,
+following [Flatpak's bundle guidance](https://docs.flatpak.org/en/latest/first-build.html).
+It does not install the app, add a remote or download a runtime. The completed
+bundle is published exclusively after export succeeds, and stdout contains its
+JSON checksum report. An existing output is preserved; a failed export leaves no
+completed package at that path. Fresh-host runtime resolution still needs its
+own qualification; a hint does not establish that the runtime was installed.
 
 Offline vendoring fails clearly if locked crates are absent; populate a build cache explicitly
 before retrying. Missing SDKs/extensions are build blockers, not reasons to install silently.
@@ -128,3 +136,45 @@ Linux desktop matrix. FUSE execution, graphical desktop integration, license and
 bundled-library audit, installation of the narrow host components, interactive
 polkit and physical readers remain release qualification gates. Flatpak remains
 the second Linux distribution format; no .deb, .rpm or other packages are built.
+
+Candidate `2df19ac` subsequently passed
+[AppImage construction and packaged CLI/image checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52759920377).
+The downloaded archive digest and enclosed AppImage checksum were verified before
+execution. On Fedora 45, its `--build-info` entry point also passed through the
+normal AppImage runtime without extraction overrides, new dependencies or helper
+installation. That is CLI startup evidence, not a graphical desktop, reader or
+card-operation qualification.
+
+The earlier Flatpak bundle whose staged sources matched `4af5435` also passed a
+native install/run/uninstall smoke check on Fedora 45 with Flatpak 1.18.6. It used
+an isolated per-user installation through the documented
+[`FLATPAK_USER_DIR`](https://docs.flatpak.org/en/latest/flatpak-command-reference.html#environment),
+the already installed Freedesktop 26.08 runtime, and disabled dependency/related-ref
+installation. The installed application returned the expected release build report;
+its exact app commit was rechecked before uninstall and the owned app ref was
+removed. App data was preserved. This does not qualify the current UI source,
+default desktop registration, file portals, host-helper authorization or a card.
+
+## Refreshed Flatpak checkpoint
+
+Application sources frozen at `1dfedaf` subsequently built and exported with the
+already installed Freedesktop 26.08 SDK and Rust extension. The bundle exporter
+at `ec67bbd` produced a development bundle with SHA-256
+`2986d27f56ac3674709fa24d900a70e030e42ac57098bc4f60f10423641a1dbc`.
+Native Flatpak metadata parsing verified the app identity, branch, application
+commit and embedded official runtime-repository URL.
+
+An isolated user installation passed its actual CLI startup and deployed-binary
+hash checks. Direct host-file access was denied; an explicitly shared document
+was readable while writes were refused, and removing its grant revoked access.
+The installed application's real `--inspect` entry point then accepted both beta 5
+editions through read-only document-portal paths. Independent Python expansion
+matched both complete 7,265,583,104-byte images and their raw hashes; wrong
+checksums were rejected at the checksum boundary. All eight temporary document
+grants and temporary image inputs were removed, and the exact owned app ref was
+uninstalled. No dependencies were installed, existing app data was preserved,
+and the system runtime commit was unchanged.
+
+These results cover package construction, isolated installation and document-file
+access. They do not qualify the file-picker UI, default desktop registration,
+host-helper authorization, card discovery/writing/ejection or handheld boot.

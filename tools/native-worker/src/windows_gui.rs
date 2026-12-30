@@ -1,5 +1,5 @@
 //! Hosted-only installed GUI observation. No card, helper launch or elevation request.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
     fs::{File, OpenOptions},
@@ -16,11 +16,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HANDLE, HWND, LPARAM, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Security::{
-        AppLocker::{
-            SAFER_LEVEL_OPEN, SAFER_LEVELID_NORMALUSER, SAFER_SCOPEID_USER, SaferCloseLevel,
-            SaferComputeTokenFromLevel, SaferCreateLevel,
-        },
-        GetTokenInformation, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+        DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ASSIGN_PRIMARY,
+        TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_ELEVATION_TYPE, TOKEN_LINKED_TOKEN, TOKEN_QUERY,
+        TokenElevation, TokenElevationType, TokenElevationTypeFull, TokenElevationTypeLimited,
+        TokenLinkedToken, TokenPrimary,
     },
     Storage::FileSystem::FILE_SHARE_READ,
     System::StationsAndDesktops::{
@@ -66,7 +65,7 @@ fn token(process: HANDLE) -> Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
-fn unelevated(token: &OwnedHandle) -> Result<()> {
+fn elevated(token: &OwnedHandle) -> Result<bool> {
     let mut value = TOKEN_ELEVATION::default();
     let mut length = 0;
     // SAFETY: live owned token and exact SDK-sized output.
@@ -84,10 +83,33 @@ fn unelevated(token: &OwnedHandle) -> Result<()> {
         io::Error::last_os_error()
     );
     ensure!(
-        length as usize == mem::size_of_val(&value) && value.TokenIsElevated == 0,
-        "owned GUI token is elevated or has an invalid elevation response"
+        length as usize == mem::size_of_val(&value),
+        "invalid owned token elevation response length"
     );
+    Ok(value.TokenIsElevated != 0)
+}
+fn unelevated(token: &OwnedHandle) -> Result<()> {
+    ensure!(!elevated(token)?, "owned GUI token is elevated");
     Ok(())
+}
+fn elevation_type(token: &OwnedHandle) -> Result<TOKEN_ELEVATION_TYPE> {
+    let mut kind: TOKEN_ELEVATION_TYPE = 0;
+    let mut length = 0;
+    ensure!(
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenElevationType,
+                (&mut kind as *mut TOKEN_ELEVATION_TYPE).cast(),
+                mem::size_of_val(&kind) as u32,
+                &mut length,
+            )
+        } != 0
+            && length as usize == mem::size_of_val(&kind),
+        "cannot establish owned token elevation type: {}",
+        io::Error::last_os_error()
+    );
+    Ok(kind)
 }
 
 fn visible_station() -> Result<()> {
@@ -118,38 +140,64 @@ fn visible_station() -> Result<()> {
 
 fn normal_user_token() -> Result<OwnedHandle> {
     let input = token(unsafe { GetCurrentProcess() })?;
-    let mut level = ptr::null_mut();
-    // SAFETY: documented NORMALUSER restriction of our own process only. No
-    // policy writes, credentials, account changes or MAKE_INERT bypass flag.
+    let source = if elevated(&input)? {
+        let kind = elevation_type(&input)?;
+        ensure!(
+            kind == TokenElevationTypeFull,
+            "elevated host has no split limited token (type {kind}); GUI qualification unavailable"
+        );
+        let mut linked = TOKEN_LINKED_TOKEN::default();
+        let mut length = 0;
+        let ok = unsafe {
+            GetTokenInformation(
+                input.as_raw_handle(),
+                TokenLinkedToken,
+                (&mut linked as *mut TOKEN_LINKED_TOKEN).cast(),
+                mem::size_of_val(&linked) as u32,
+                &mut length,
+            )
+        };
+        let error = io::Error::last_os_error();
+        let owned = if linked.LinkedToken.is_null() {
+            None
+        } else {
+            Some(unsafe { OwnedHandle::from_raw_handle(linked.LinkedToken) })
+        };
+        ensure!(
+            ok != 0 && length as usize == mem::size_of_val(&linked),
+            "cannot obtain own linked token: {error}"
+        );
+        let linked = owned.ok_or_else(|| anyhow::anyhow!("missing own linked token"))?;
+        ensure!(
+            elevation_type(&linked)? == TokenElevationTypeLimited,
+            "own linked token is not limited"
+        );
+        unelevated(&linked).context("own limited linked-token elevation check")?;
+        linked
+    } else {
+        input
+    };
+    let mut raw = ptr::null_mut();
+    // Own token only. Obtain a primary token with documented launch rights;
+    // never synthesize an elevation status, use another process's token or
+    // change account/UAC/policy settings to satisfy the product guard.
     ensure!(
         unsafe {
-            SaferCreateLevel(
-                SAFER_SCOPEID_USER,
-                SAFER_LEVELID_NORMALUSER,
-                SAFER_LEVEL_OPEN,
-                &mut level,
-                ptr::null_mut(),
+            DuplicateTokenEx(
+                source.as_raw_handle(),
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                ptr::null(),
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut raw,
             )
         } != 0,
-        "open normal-user restriction: {}",
+        "duplicate own normal-user primary token: {}",
         io::Error::last_os_error()
     );
-    let mut raw = ptr::null_mut();
-    let ok = unsafe {
-        SaferComputeTokenFromLevel(level, input.as_raw_handle(), &mut raw, 0, ptr::null_mut())
-    };
-    let error = io::Error::last_os_error();
-    let closed = unsafe { SaferCloseLevel(level) };
-    let restricted = if !raw.is_null() {
-        Some(unsafe { OwnedHandle::from_raw_handle(raw) })
-    } else {
-        None
-    };
-    ensure!(ok != 0, "restrict own token: {error}");
-    ensure!(closed != 0, "close normal-user restriction failed");
-    let restricted = restricted.ok_or_else(|| anyhow::anyhow!("missing restricted token"))?;
-    unelevated(&restricted)?;
-    Ok(restricted)
+    let primary = unsafe { OwnedHandle::from_raw_handle(raw) };
+    unelevated(&primary).context("duplicated primary-token elevation check")?;
+    Ok(primary)
 }
 
 struct Child {
@@ -210,7 +258,8 @@ impl Child {
     }
     fn resume(&self) -> Result<()> {
         // Inspect the actual suspended child, not just our requested input token.
-        unelevated(&token(self.process.as_raw_handle())?)?;
+        unelevated(&token(self.process.as_raw_handle())?)
+            .context("actual suspended GUI child elevation check")?;
         ensure!(
             unsafe { ResumeThread(self.thread.as_raw_handle()) } == 1,
             "resume owned GUI failed or unexpected suspend count"
@@ -374,7 +423,7 @@ fn observe(child: &mut Child, control: bool, report: &mut Report) -> Result<()> 
     }
 }
 
-fn probe(report: &mut Report) -> Result<()> {
+fn host_preflight(report: &mut Report) -> Result<OwnedHandle> {
     ensure!(
         std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
             && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
@@ -384,10 +433,14 @@ fn probe(report: &mut Report) -> Result<()> {
         std::env::var_os("SLINT_BACKEND").is_none() && std::env::var_os("SLINT_RENDERER").is_none(),
         "renderer overrides are not allowed"
     );
-    visible_station()?;
-    report.visible_window_station_verified = true;
     let token = normal_user_token()?;
     report.normal_user_token_verified = true;
+    visible_station()?;
+    report.visible_window_station_verified = true;
+    Ok(token)
+}
+fn probe(report: &mut Report) -> Result<()> {
+    let token = host_preflight(report)?;
     let mut helper = crate::windows_helper_trust::InstalledHelper::open()?;
     let path = helper
         .checked_path()?
@@ -413,14 +466,19 @@ fn probe(report: &mut Report) -> Result<()> {
     }
     Ok(())
 }
-pub fn run() -> Report {
+pub fn run(preflight_only: bool) -> Report {
     let mut report = Report {
         children_settled: true,
         ..Default::default()
     };
-    match probe(&mut report) {
+    let result = if preflight_only {
+        host_preflight(&mut report).map(drop)
+    } else {
+        probe(&mut report)
+    };
+    match result {
         Ok(()) => report.success = true,
-        // Errors contain only fixed labels and numeric OS errors, never user paths.
+        // Errors contain fixed labels/numeric OS errors, never user paths.
         Err(error) => report.error = Some(error.to_string().chars().take(512).collect()),
     }
     report

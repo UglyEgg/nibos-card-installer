@@ -104,10 +104,12 @@ trust checks and clean uninstall. The artifact digest was verified before its
 report was parsed. It does not establish a version upgrade or rollback.
 
 The next startup stage observes the installed GUI from the same owned MSI fixture.
-The administrator test driver uses Microsoft's
-[NORMALUSER restriction](https://learn.microsoft.com/en-us/windows/win32/api/winsafer/nf-winsafer-safercreatelevel)
-on its own process token, without changing accounts, UAC or machine policy. It
-checks `TokenElevation` on both the restricted token and the actual suspended
+The administrator test driver uses its own
+[limited linked token](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-token_linked_token),
+without changing accounts, UAC or machine policy. An already unelevated driver
+can use its own token. An elevated driver must have a split token, and the linked
+token must have the native limited type. The driver duplicates that token with
+the primary-token launch rights and checks `TokenElevation` on both it and the actual suspended
 child before resuming that child. The production GUI's privilege guard remains
 active. A host that cannot supply this token or a desktop session does not pass.
 The follow-up observer also requires the current window station's native
@@ -123,3 +125,20 @@ or child outcome prohibits concurrent MSI uninstall. No window titles, screensho
 other processes' tokens, helper launch or card access are used. These are pending
 hosted observations, not evidence of ordinary-user UAC, rendered content,
 interactive controls, shortcut launch or physical-reader qualification.
+
+The initial `bb55b3c` attempt in
+[run 52758132959](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52758132959)
+failed the elevation guard before GUI code could run. The SAFER restriction used
+by that fixture did not establish a launch path accepted by the elevation check.
+That attempt is not a GUI defect or a startup pass. The linked-token replacement
+has a read-only host preflight before the expensive GUI build or MSI installation;
+an elevated host without a limited linked token remains unqualified. Failure
+diagnostics distinguish input-token checks from the actual suspended child check.
+
+The replacement `5770b8f` preflight in
+[run 52761816529](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52761816529)
+observed an elevated default-type token with no split limited token on that
+runner. It stopped before building or installing the GUI. Its tooling and native
+worker tests passed; this is a host qualification limitation, not a GUI startup
+pass. Standard-user GUI testing needs an actual standard-user context. Existing
+account or UAC-policy changes and a privilege-guard bypass are not part of this fixture.

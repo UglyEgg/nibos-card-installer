@@ -69,8 +69,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
-    if args.len() == 1 && args[0] == "--ci-installed-gui-window" {
-        let report = windows_gui::run();
+    if args.len() == 1
+        && (args[0] == "--ci-installed-gui-window" || args[0] == "--ci-gui-host-preflight")
+    {
+        let report = windows_gui::run(args[0] == "--ci-gui-host-preflight");
         println!("{}", serde_json::to_string(&report)?);
         if !report.success {
             return Err(

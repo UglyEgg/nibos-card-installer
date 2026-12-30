@@ -119,7 +119,11 @@ same kernel process-start identity before sending the request. Request acceptanc
 is insufficient: the retained child must actually exit with status zero. Refusal,
 timeout or a failed exit fails the observation; forced cleanup cannot qualify it.
 The observer rejects its own PID as a non-child control. No Accessibility input,
-AppleScript, activation, account change or helper setup is involved. This stage
-has local state tests only until its hosted run passes. Normal application quit
+AppleScript, activation, account change or helper setup is involved. Both native
+architectures passed this stage at `ae9c00e` in
+[run 52759814898](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52759814898).
+The artifact digests were verified before parsing their reports; both recorded
+normal quit, actual owned-child exit and complete owned package cleanup.
+Normal application quit
 also does not establish clicking the window's close control or a busy-operation
 close/cancellation flow.

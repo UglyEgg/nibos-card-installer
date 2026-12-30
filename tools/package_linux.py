@@ -11,6 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = "io.github.UglyEgg.NibosCardInstaller"
+FLATPAK_RUNTIME_REPO = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
 
 def run(argv, **kwargs):
@@ -129,6 +130,27 @@ def flatpak_source(output):
     return {"manifest": str(output / manifest.name), "status": "source staging only; installed host bridge and package qualification pending"}
 
 
+def flatpak_bundle(repo, output):
+    """Export a development bundle with its runtime hint, without installing it."""
+    repo, output = repo.resolve(strict=True), output.absolute()
+    if not repo.is_dir(): raise ValueError("Flatpak input must be a repository directory")
+    if output.suffix != ".flatpak": raise ValueError("Flatpak output must end in .flatpak")
+    if os.path.lexists(output): raise FileExistsError(f"preserve existing output: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".flatpak-bundle-", dir=output.parent) as directory:
+        artifact = Path(directory) / "installer.flatpak"
+        run(["flatpak", "build-bundle", repo, artifact, APP_ID, "master",
+             "--runtime-repo=" + FLATPAK_RUNTIME_REPO], capture_output=True, text=True)
+        if artifact.is_symlink() or not artifact.is_file() or not artifact.stat().st_size:
+            raise ValueError("Flatpak builder did not produce a nonempty regular artifact")
+        # Same-filesystem, exclusive publication. A failed export stays private.
+        os.link(artifact, output)
+    return {"file": output.name, "sha256": sha(output), "application": APP_ID,
+            "branch": "master", "runtime_repo": FLATPAK_RUNTIME_REPO,
+            "distribution": "development-only", "installed": False,
+            "hardware_qualified": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -146,11 +168,15 @@ def main():
     img.add_argument("--runtime", type=Path, required=True)
     fp = commands.add_parser("flatpak-source")
     fp.add_argument("--output", type=Path, required=True)
+    bundle = commands.add_parser("flatpak-bundle")
+    bundle.add_argument("--repo", type=Path, required=True)
+    bundle.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.action == "appdir": result = appdir(args.binary, args.helper, args.broker, args.output, args.preview)
         elif args.action == "image": result = image(args.appdir, args.linuxdeploy, args.appimagetool, args.output, args.runtime)
-        else: result = flatpak_source(args.output)
+        elif args.action == "flatpak-source": result = flatpak_source(args.output)
+        else: result = flatpak_bundle(args.repo, args.output)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         details = getattr(error, "stderr", None) or ""
         if isinstance(details, bytes): details = details.decode("utf-8", errors="replace")
