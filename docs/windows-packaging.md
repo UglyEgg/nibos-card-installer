@@ -179,3 +179,27 @@ separately authorized, bounded test-only permission change remains necessary.
 The first stage does not itself qualify installed GUI startup, event-loop
 behavior, ordinary UAC consent, interactive controls or card operations. Native
 card-operation gates stay disabled pending their required integration gates.
+
+The latest query-only diagnostic found matching caller, original logon-token
+and suspended-child session IDs. This rejects a session mismatch as the cause;
+it does not establish desktop access. The existing access guard still refuses
+to resume the observer. No desktop permission or production privilege-guard
+change was made, and repeated account creation is not a substitute for a usable
+interactive test session.
+
+
+A separate desktop-access opt-in is now prepared for disposable-runner testing.
+It adds one non-inheriting allow entry for only the new token's native logon SID,
+with fixed station and desktop masks. Existing access-entry bytes and order,
+owner/group and descriptor control must remain unchanged. The caller must retain
+the current visible WinSta0/Default objects. The actual suspended child's logon
+SID is checked before resume. After all owned children settle, restoration
+requires an exact match to the observed post-grant state; foreign changes or
+unknown completion prevent rollback and account cleanup.
+
+This is a test-context adjustment, not a shipped permission change. It uses a
+separate default-false dispatch input or the explicitly approved
+`native-windows-desktop-access-approved` branch. The account-only branch does
+not opt into it. Pure planning/rejection/restoration controls passed locally;
+native execution remains pending. No product privilege guard is bypassed, and
+GUI startup would still leave normal UAC consent and card operations unqualified.

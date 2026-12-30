@@ -135,3 +135,17 @@ normal quit, actual owned-child exit and complete owned package cleanup.
 Normal application quit
 also does not establish clicking the window's close control or a busy-operation
 close/cancellation flow.
+
+Both architectures repeated the installed debug-package window, normal-quit and
+owned-cleanup observations for application candidate `3df07a8` in
+[run 52821294803](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52821294803).
+The reports identify each exact installed package; these differ from packages
+constructed in the main software job. The release-mode lifecycle workflow now
+retains the exact successfully tested package alongside its matching report and
+lifecycle result. Release-mode installation, payload verification, native-window
+startup, normal application quit and owned cleanup passed on both architectures
+at `924746b` in [run 52827498695](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52827498695).
+Each retained package hash matches its successful installed lifecycle report.
+These unsigned development packages do not qualify Finder launch, interactive
+controls, normal consent, managed registration or card operations. See the [candidate checkpoint](platform-release-plan.md#current-candidate-checkpoint)
+for the remaining integration and external gates.

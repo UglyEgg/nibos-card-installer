@@ -90,6 +90,24 @@ digest metadata belongs in a separately agreed upstream release-format change.
 
 ## Current software qualification checkpoint
 
+Application candidate `3df07a8` passed all four
+[software and current-image targets](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52819165764).
+Its [owned-media checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52819306931)
+passed both complete official beta 5 images, independent readback, all three
+synthetic provisioning inputs, full 8 GiB backup, interrupted capture without
+publication and cleanup on Windows, Intel Mac and Apple Silicon. The ARM result
+passed on attempt 3; the two earlier cancellations supplied no completed result.
+Both Macs passed [release-package installation, native-window startup, normal quit and cleanup](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52827498695)
+with the same application code at `924746b`. The exact tested unsigned packages
+are retained with matching lifecycle hashes. Native GUI card gates remain
+disabled; these results do not qualify production admission, installed positive
+card transactions, ordinary consent, interactive controls or physical hardware.
+The [completion plan](platform-release-plan.md#current-candidate-checkpoint)
+records the current package and external gates.
+
+The earlier checkpoints below retain their own candidate identities.
+
+
 Candidate `8cb3a0e` subsequently passed all four native software/current-image
 targets in [run 52776949004](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52776949004),
 plus its AppImage and Windows MSI construction checks. Candidate `8fc1727`
@@ -109,7 +127,8 @@ published output, unchanged source bytes and cleanup in
 [run 52806260960](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52806260960).
 The ARM Mac job in that same run passed full-size backup and interruption,
 including independent archive verification, unchanged source bytes and original
-image/backup-file cleanup. Intel Mac full-size backup remains pending.
+image/backup-file cleanup. Intel Mac full-size backup was pending at that
+checkpoint; the `3df07a8` result above subsequently passed.
 
 Candidate `976b4a1` passed the [four-platform software and current-image checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351666),
 including both official beta 5 editions and independent expanded-image checks.

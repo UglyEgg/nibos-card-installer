@@ -68,8 +68,8 @@ boot-partition metadata. Windows and ARM Mac at `8f8a521` passed for both beta 5
 editions, including all three settings, unchanged non-boot bytes and VHD cleanup
 ([run 52798612725](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52798612725)).
 The ARM run additionally matched the provisioned backing-file view. The Intel
-Mac job was cancelled without step evidence, so its provisioning result remains
-pending. These results do not
+Mac job was cancelled without step evidence and supplied no provisioning result
+for that candidate. Intel subsequently passed at `3df07a8` as recorded below. These results do not
 qualify the installed helper, production admission, consent or hardware.
 
 Backup, partition-arrival pressure, production admission, installed helper
@@ -120,8 +120,18 @@ cancellation before every frame. Native insertion/geometry checks still guard
 each actual storage I/O. Packet bounds, archive format and XZ settings are
 unchanged. Regression controls verify exact bytes and sequence, valid short
 reads, storage-call counts independent of frames, and release after cancellation
-within a larger storage block. Native results for this read-granularity change
-remain pending.
+within a larger storage block. The candidate `3df07a8` passed all four
+[software gates](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52819165764).
+Its [owned-media run](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52819306931)
+also passed full-image writes, independent readback, all three synthetic
+provisioning inputs, full 8 GiB backup, interrupted capture without publication
+and owned cleanup on Windows and Intel Mac. The Intel observation additionally
+matched raw-device and backing-file views. Apple Silicon subsequently passed
+the same complete stage on attempt 3 of this candidate, including the independent
+backing-file view. The two earlier cancelled ARM attempts supplied no completed
+result and are not counted as application passes.
+These results qualify the owned adapters and capture/archive composition;
+installed authenticated transport, ordinary consent and physical hardware remain open.
 
 ## Staged product transaction
 

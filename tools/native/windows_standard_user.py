@@ -454,6 +454,8 @@ def probe():
     host_guard()
     if os.environ.get('NIBOS_CI_STANDARD_USER_APPROVED') != 'true':
         raise RuntimeError('separate standard-account fixture approval is required')
+    if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') not in (None, 'false', 'true'):
+        raise RuntimeError('invalid separate desktop approval value')
     host_build_preflight()
     host_station_preflight()
     native = Native()
@@ -475,6 +477,7 @@ def probe():
     for i in range(48): password[i] = 'Aa0!'[i] if i < 4 else secrets.choice(alphabet)
     token, info, sid, profile = PTR(), Process(), None, None
     created, settled, resumed, failures, receipt, identity = False, True, False, [], None, None
+    grant, desktop_safe = None, True
     try:
         user = User1(name=name, password=C.cast(password, W.LPWSTR), privilege=1, flags=0x201)
         parameter = U32()
@@ -514,6 +517,11 @@ def probe():
         control=native.system_startup_control(token,block,system,sid)
         settled=True
         print('OWNED_SYSTEM_STARTUP_CONTROL='+json.dumps(control,sort_keys=True),file=sys.stderr)
+        if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') == 'true':
+            from windows_desktop_access import DesktopGrant
+            native.ensure_users_only(name, sid)
+            grant = DesktopGrant(native, token, sid)
+            grant.apply()
         worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
         if worker.is_symlink() or not worker.is_file() or worker.stat().st_file_attributes & 0x400:
             raise RuntimeError('fixed native observer is missing or aliased')
@@ -524,7 +532,7 @@ def probe():
         arguments = subprocess.list2cmdline([str(worker), '--ci-gui-host-preflight-file'])
         if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
         command = C.create_unicode_buffer(arguments)
-        startup = Startup(cb=C.sizeof(Startup))  # Inherit station; native API grants only this logon access.
+        startup = Startup(cb=C.sizeof(Startup))  # Inherit the checked current station/desktop.
         # File-reporting console worker needs no console host in the new logon.
         # This does not suppress the product GUI or relax visible-station checks.
         creation_flags = 0x08000000 | 0x400 | 0x4  # NO_WINDOW | UNICODE_ENVIRONMENT | SUSPENDED
@@ -533,6 +541,8 @@ def probe():
         settled = False
         if native.token_identity(info.process) != (sid, False):
             raise RuntimeError('actual suspended child has the wrong SID or elevation')
+        if grant is not None:
+            grant.verify_child(info.process, sid)
         # Native creation may grant inherited interactive-object access. Observe
         # AFTER that documented transition, still BEFORE any child instruction.
         interactive=native.observer_access(token,worker)
@@ -571,11 +581,23 @@ def probe():
         if info.process and not settled and not resumed:
             native.kernel.TerminateProcess(info.process, 1)
             settled = native.kernel.WaitForSingleObject(info.process, 5000) == 0
+        if grant is not None:
+            try:
+                grant.restore(settled, native.context_safe)
+            except Exception as error:
+                desktop_safe = False
+                failures.append(error)
+            try:
+                grant.close()
+            except Exception as error:
+                desktop_safe = False
+                failures.append(error)
         for handle in (info.thread, info.process, token):
             if handle: native.kernel.CloseHandle(handle)
         if created:
             try:
                 if not native.context_safe: raise RuntimeError('thread context is unknown; preserve VM without account cleanup')
+                if not desktop_safe: raise RuntimeError('interactive security cleanup unknown; preserve VM without account cleanup')
                 if sid is None or profile is None or identity is None: raise RuntimeError('owned account/profile setup incomplete; preserve VM for disposal')
                 cleanup(native, name, sid, profile, identity, settled)
                 if native.accounts() != existing_accounts or profile_namespaces(Path(profiles.value)) != existing_profiles:
@@ -586,6 +608,7 @@ def probe():
         'owned_account_removed': True, 'owned_profile_removed': True, 'child_process_settled': True,
         'shared_account_and_profile_namespaces_unchanged': True,
         'host_preflight': receipt['report'], 'installed_gui_tested': False,
+        'interactive_object_permission_test': grant.report() if grant is not None else None,
         'physical_device_opened': False, 'hardware_qualified': False}
 
 

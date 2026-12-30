@@ -20,8 +20,8 @@ OTA and preserving an existing installation remain outside scope.
 | Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Fresh native checks and composed lease producer; native admission qualification pending |
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed dispatcher/controller and rejection/cancellation tests implemented | Installed rejection tests on both architectures; development bundle selects operation service, managed activation pending |
 | Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Both architectures passed scoped media/eject fixtures; earlier intermittent teardown cause remains unexplained |
-| Full official-image owned-capability integration | Existing Linux writer and hardware observations | Both beta 5 editions passed full writes, independent all-byte readback and VHD cleanup; synthetic three-input provisioning also passed | Both architectures passed full writes of both beta 5 editions, independent raw-device/backing-file hashes and image cleanup; ARM also passed three-input provisioning; Intel provisioning remains pending |
-| Whole-card owned-capability backup | Owner-reported real-card capture/verification and cancellation passed | Complete 8 GiB provisioned fixture capture, independent XZ/manifest verification, interrupted capture cleanup and unchanged source bytes passed | ARM passed complete 8 GiB capture, independent XZ/manifest verification, interrupted capture cleanup, unchanged source bytes and image cleanup; Intel full-size result pending |
+| Full official-image owned-capability integration | Existing Linux writer and hardware observations | Both beta 5 editions passed full writes, independent all-byte readback and VHD cleanup; synthetic three-input provisioning also passed | Both architectures passed full writes of both beta 5 editions, independent raw-device/backing-file hashes and image cleanup; both architectures have also passed three-input provisioning on their individually recorded candidates |
+| Whole-card owned-capability backup | Owner-reported real-card capture/verification and cancellation passed | Complete 8 GiB provisioned fixture capture, independent XZ/manifest verification, interrupted capture cleanup and unchanged source bytes passed | Both architectures passed complete 8 GiB capture, independent XZ/manifest verification, interrupted capture cleanup, unchanged source bytes and image cleanup on their individually recorded candidates |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending |
 | Distribution | AppImage construction/default-runtime CLI and refreshed Flatpak build/export/isolated-install/document-image checks passed; desktop/helper/card qualification remains | Unsigned x64 MSI construction and owned install/trust/shortcut-target/peer-refusal/repair/uninstall passed; interactive consent/signing pending | Both architectures passed unsigned PKG construction, owned install/source/window/normal-quit/cleanup; signing and ordinary consent pending |
 
@@ -29,6 +29,42 @@ Use the exact-candidate evidence in [native installation](native-installation.md
 [native owned media](native-owned-media.md), and [release readiness](release-readiness.md)
 to assess an individual result. This table summarizes implementation boundaries;
 it is not a test report.
+
+## Current candidate checkpoint
+
+The frozen application candidate is [`3df07a8`](https://github.com/UglyEgg/nibos-card-installer/commit/3df07a857bfb657c56c4995c356cc79166e64bec).
+Its [four-platform software run](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52819165764)
+passed on Linux, Windows x64, Intel Mac and Apple Silicon. Those checks include
+the native entry points, common/component tests and complete independent
+expansion of both current beta 5 editions with wrong-checksum controls.
+
+The same candidate's [owned-media run](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52819306931)
+passed on Windows: both complete images, synthetic first-boot provisioning,
+independent readback, full 8 GiB backup, interrupted-backup cleanup and unchanged
+source bytes. Intel Mac also passed all those stages, including independent
+backing-file observations. Apple Silicon subsequently passed the same full
+write/provision/readback/backup/interruption/cleanup stage on attempt 3 of the
+same candidate, also matching the backing-file view. The two earlier cancelled
+ARM attempts supplied no completed result; their history remains distinct.
+
+Both Macs passed [installed debug-package window, normal-quit and cleanup checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52821294803)
+on this candidate. Release-mode package checks
+[passed separately](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52827498695)
+on both architectures with the same application code, exact tested-package
+retention and stricter release-payload checks. A constructed package and a separately installed package
+must not be treated as the same binary without matching hashes.
+
+The current AppImage passed packaged image checks and local extract-mode CLI
+startup. Normal FUSE startup was unavailable in the local execution context.
+The new Flatpak source is staged; the earlier built/installed Flatpak result
+belongs to its earlier candidate. Windows MSI construction passed; its current
+standard-user GUI preflight is blocked by the hosted desktop's access rules.
+
+These are software, owned virtual-media and scoped package observations.
+Native Windows/Mac GUI card actions remain disabled. Installed positive card
+transactions, normal authorization, interactive controls, real readers,
+unplug/reinsert, durable hardware flush, handheld boot and signing remain open.
+No release qualification is implied by an all-green software workflow.
 
 ## Remaining implementation order
 
