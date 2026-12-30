@@ -34,13 +34,17 @@ pub fn serve(nonce: &str, controller_pid: u32, controller_created: u64) -> Resul
         "native installation requires the elevated helper"
     );
     let channel = Endpoint::connect_operation(nonce, controller_pid, controller_created)?;
-    native_stream::serve_operations_using(
+    native_stream::serve_all_operations_using(
         channel,
         |choice: &Choice, minimum, large_ack, unmount, cancel| {
             Lease::prepare(choice, minimum, large_ack, unmount, cancel)
         },
         |choice, large_ack, unmount, cancel| {
             crate::native_backup::NativeSource::prepare(choice, large_ack, unmount, cancel)
+        },
+        |choice, large_ack, unmount, cancel| {
+            cancel.check()?;
+            Lease::prepare_read_only(choice, choice.capacity, large_ack, unmount, cancel)
         },
         |source, input, cancel, progress| {
             PreparedInstall::receive_using(source, input, cancel, progress, || {
@@ -187,6 +191,34 @@ pub fn stage_backup(
     };
     let owner = super::windows_launcher::installation(cancel)?;
     crate::native_backup_client::stage(intent, output, cancel, progress, owner)
+}
+
+/// Staged fresh eject operation. It does not reuse a completed writer owner or
+/// promote a disk number to authority; the helper independently admits the card.
+pub fn eject(
+    card: Choice,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+) -> Result<()> {
+    cancel.check()?;
+    super::ensure_unprivileged_gui()?;
+    crate::media_policy::validate_card_capacity(card.capacity)?;
+    ensure!(
+        allow_unmount,
+        "explicit non-forced unmount consent is required"
+    );
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    let intent = crate::native_eject_stream::Intent {
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::windows_launcher::installation(cancel)?;
+    crate::native_eject_client::eject(intent, cancel, owner)
 }
 
 #[cfg(test)]

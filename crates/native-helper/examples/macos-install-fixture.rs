@@ -187,7 +187,11 @@ mod fixture {
         ensure!(
             matches!(
                 case,
-                "--wrong-digest" | "--invalid-xz" | "--cancel-upload" | "--backup-absent-target"
+                "--wrong-digest"
+                    | "--invalid-xz"
+                    | "--cancel-upload"
+                    | "--backup-absent-target"
+                    | "--eject-absent-target"
             ),
             "unsupported source fixture case"
         );
@@ -207,6 +211,35 @@ mod fixture {
         let reader = channel.reader(Arc::new(AtomicBool::new(false)))?;
         let mut outgoing = Wire::new(channel);
         let mut incoming = Wire::new(reader);
+        if case == "--eject-absent-target" {
+            use nibos_card_installer::native_eject_stream as eject;
+            eject::begin(
+                &mut outgoing,
+                eject::Intent {
+                    card: Choice {
+                        bsd_name: "disk4294967295".into(),
+                        registry_id: 1,
+                        capacity: 32_000_000_000,
+                    },
+                    large_target_acknowledged: false,
+                    allow_unmount: true,
+                },
+            )?;
+            let eject::Event::Result { receipt } =
+                observed("eject_receipt", incoming.receive::<eject::Event>())?;
+            ensure!(
+                receipt.outcome == Outcome::Failed
+                    && !receipt.card_may_be_incomplete
+                    && receipt.error.is_some(),
+                "absent eject target was not rejected"
+            );
+            status("eject_target_rejection", 0)?;
+            observed("wire_ack", outgoing.send(eject::Command::Acknowledge {}))?;
+            drop(incoming);
+            drop(outgoing);
+            session.finish()?;
+            return finish_issuer(&mut input);
+        }
         if case == "--backup-absent-target" {
             use nibos_card_installer::native_backup_stream as backup;
             backup::begin(

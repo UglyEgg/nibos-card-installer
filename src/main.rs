@@ -794,6 +794,8 @@ fn run_ui() -> Result<()> {
             );
             return;
         };
+        let large_ack = ui.get_large_target_ack();
+        let allow_unmount = ui.get_unmount_ack();
         ui.set_busy(true);
         ui.set_ejecting(true);
         ui.set_eject_status(
@@ -801,7 +803,7 @@ fn run_ui() -> Result<()> {
         );
         let weak = weak.clone();
         std::thread::spawn(move || {
-            let result = target.eject();
+            let result = target.eject(large_ack, allow_unmount, &cancel::Token::default());
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     finish_eject(&ui, result);

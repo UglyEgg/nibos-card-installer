@@ -51,7 +51,11 @@ impl Card {
         !matches!(self, Self::Linux(_))
     }
     pub fn supports_eject(&self) -> bool {
-        cfg!(target_os = "linux") && matches!(self, Self::Linux(_))
+        match self {
+            Self::Linux(_) => cfg!(target_os = "linux"),
+            #[cfg(any(target_os = "macos", windows))]
+            _ => platform::physical_cards_available(),
+        }
     }
     fn ensure_enabled(&self) -> Result<()> {
         ensure!(
@@ -60,12 +64,27 @@ impl Card {
         );
         Ok(())
     }
-    pub fn eject(&self) -> Result<()> {
+    pub fn eject(
+        &self,
+        large_ack: bool,
+        allow_unmount: bool,
+        cancel: &cancel::Token,
+    ) -> Result<()> {
+        cancel.check()?;
         self.ensure_enabled()?;
         match self {
-            Self::Linux(card) => crate::backend::eject(card),
-            #[cfg(any(target_os = "macos", windows))]
-            _ => anyhow::bail!("native eject is not available; use your desktop file manager"),
+            Self::Linux(card) => {
+                let _ = (large_ack, allow_unmount);
+                crate::backend::eject(card)
+            }
+            #[cfg(target_os = "macos")]
+            Self::Macos(card) => {
+                platform::macos_install::eject(card.clone(), large_ack, allow_unmount, cancel)
+            }
+            #[cfg(windows)]
+            Self::Windows(card) => {
+                platform::windows_install::eject(card.clone(), large_ack, allow_unmount, cancel)
+            }
         }
     }
     pub fn stage_backup(
@@ -140,12 +159,53 @@ impl From<target::InventoryEntry> for InventoryEntry {
     }
 }
 pub fn inventory() -> Result<Vec<InventoryEntry>> {
-    // Native previews currently return read-only observations with no target.
-    // Enabling native card choices is a separate qualification decision.
+    // Qualification gates the native producer itself. Disabled previews must
+    // not open candidate identity handles or silently turn replayed metadata
+    // into selectable intents. Helper admission remains independent and fresh.
+    #[cfg(target_os = "macos")]
+    if platform::physical_cards_available() {
+        return Ok(
+            platform::macos_inventory::inventory(&cancel::Token::default())?
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        );
+    }
+    #[cfg(windows)]
+    if platform::physical_cards_available() {
+        return Ok(
+            platform::windows_media::inventory(&cancel::Token::default())?
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        );
+    }
     Ok(crate::backend::inventory()?
         .into_iter()
         .map(Into::into)
         .collect())
+}
+#[cfg(target_os = "macos")]
+impl From<platform::macos_inventory::InventoryEntry> for InventoryEntry {
+    fn from(entry: platform::macos_inventory::InventoryEntry) -> Self {
+        Self {
+            label: entry.display(),
+            size: entry.size,
+            target: entry.choice.map(Card::Macos),
+            unavailable_reason: entry.unavailable_reason,
+        }
+    }
+}
+#[cfg(windows)]
+impl From<platform::windows_media::InventoryEntry> for InventoryEntry {
+    fn from(entry: platform::windows_media::InventoryEntry) -> Self {
+        Self {
+            label: entry.display(),
+            size: entry.size,
+            target: entry.choice.map(Card::Windows),
+            unavailable_reason: entry.unavailable_reason,
+        }
+    }
 }
 pub struct Progress {
     pub phase: String,
@@ -458,6 +518,12 @@ mod tests {
         });
         assert!(card.requires_unmount_consent());
         assert!(!card.supports_eject());
+        assert!(
+            card.eject(false, true, &cancel::Token::default())
+                .unwrap_err()
+                .to_string()
+                .contains("not enabled")
+        );
         assert!(
             Write::prepare(
                 &image(),
