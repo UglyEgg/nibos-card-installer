@@ -52,3 +52,8 @@ transport, eject and GUI connection remain separate implementation/qualification
 gates. The current managed helper still serves only its harmless read-only
 bootstrap probe. Do not add destructive methods to that interface without the
 required caller identity and operation authority checks.
+
+The separate [Authorization Services owner](macos-authorization.md) implements
+right request, noninteractive helper validation and scoped revocation underneath
+that future dispatcher. It is not caller authentication or positive installed
+operation qualification, and enables no bootstrap or GUI card action.

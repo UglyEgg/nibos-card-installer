@@ -4,6 +4,9 @@
 #[path = "../../../src/cancel.rs"]
 pub mod cancel;
 #[cfg(target_os = "macos")]
+#[path = "../../../src/platform/macos_authorization.rs"]
+pub mod macos_authorization;
+#[cfg(target_os = "macos")]
 #[path = "../../../src/platform/macos_claim.rs"]
 pub mod macos_claim;
 #[cfg(target_os = "macos")]
