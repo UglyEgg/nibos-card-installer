@@ -477,7 +477,7 @@ socket tests additionally exercise receipt acknowledgement, full closure,
 missing acknowledgement and trailing bytes. These are software protocol proofs;
 they do not establish actual driver ejection, consent dialogs or physical removal.
 
-## Owned-media eject fixture (pending native results)
+## Owned-media eject fixture (component evidence)
 
 The separately approved virtual-media workflow adds another new 64 MiB image
 for eject testing. Its CI-only worker consumes the inherited preparation capability
@@ -508,12 +508,14 @@ ordinary-user prompts, a physical reader, unplug behavior or handheld boot.
 
 The first Windows result at `d80416d` accepted the eject control and confirmed
 separate owned-container cleanup; the VHD container itself remained attached
-after the control. This is not physical-reader qualification. The Mac campaign
-is still unresolved: Apple Silicon stopped in the earlier partition exclusivity
-fixture, while Intel reached eject and returned a terminal error without a raw
-OS code. The diagnostic rerun identified `Disk Arbitration claim was lost` during
-post-eject teardown. The explicit exclusive-handle handoff corrects that lifecycle;
-its new native controls and successful image removal still await results.
+after the control. This is not physical-reader qualification. Earlier Mac runs
+identified `Disk Arbitration claim was lost` during post-eject teardown. After
+the exclusive-handle handoff, both Mac architectures passed the independent
+eject fixture at `63ef3f6`: busy rejection, refusal of unproven exclusivity,
+kernel exclusion after arbitration handoff, successful image removal and an
+unchanged backing-file hash. Apple Silicon passed the aggregate job. Intel's
+aggregate job still failed when detaching a different read-only filesystem
+fixture; its successful eject result does not erase that failure.
 
 Nonexclusive whole-writer controls use separate new images from the positive
 exclusive-open tests. Even opening and closing an ordinary whole-disk writer can
@@ -527,3 +529,11 @@ from writable-data teardown. A released writer's reappeared partition nodes do
 not establish an idle read-only preparation boundary. Independent eject evidence
 is collected on different new media after mandatory software prerequisites even
 if an earlier fixture fails; that failure remains an aggregate job failure.
+
+Filesystem fixture cleanup now explicitly requests one non-forced whole-disk
+unmount, checks native mount metadata and kernel state, refreshes the exact owned
+image mapping, then requests one non-forced detach and checks image absence.
+Any failure still fails the fixture. Bounded opener diagnostics include only
+process names and PIDs for that owned filesystem, never command arguments or file
+contents. This cleanup change awaits native results; the process responsible for
+the earlier Intel busy result has not been established.

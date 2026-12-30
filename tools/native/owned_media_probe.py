@@ -440,6 +440,51 @@ def validate_mac_mount(metadata, device, mount, mounted, native=None, whole_devi
         raise RuntimeError('unmounted owned filesystem still reports a mount point')
 
 
+def mac_fixture_openers(mount):
+    """Bounded process names/PIDs for this owned filesystem only, never argv/data."""
+    executable = Path('/usr/sbin/lsof')
+    if not executable.is_file():
+        return {'available': False, 'processes': []}
+    try:
+        run = subprocess.run([str(executable), '-nP', '-Fpc', '+f', '--', str(mount)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        if len(run.stdout) > 16384:
+            return {'available': True, 'output_truncated': True, 'processes': []}
+        processes, pid = {}, None
+        for line in run.stdout.decode(errors='replace').splitlines():
+            if re.fullmatch(r'p[0-9]{1,10}', line):
+                pid = int(line[1:])
+            elif pid is not None and line.startswith('c') and len(processes) < 32:
+                name = line[1:]
+                processes[pid] = name if re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', name) else '<other>'
+        return {'available': True, 'status': run.returncode,
+                'processes': [{'pid': pid, 'command': name} for pid, name in sorted(processes.items())]}
+    except Exception:
+        return {'available': False, 'processes': []}
+
+
+def cleanup_mac_fixture(attached, image, device, partitioned, mount, verify_unmounted):
+    """One non-forced unmount, verified idle mount state, one detach; no retry."""
+    def info():
+        value = plistlib.loads(command('/usr/bin/hdiutil', 'info', '-plist'))
+        if not isinstance(value.get('images'), list):
+            raise RuntimeError('owned image inventory is incomplete during cleanup')
+        return value
+    try:
+        if mac_device(attached, info(), image, partitioned) != device:
+            raise RuntimeError('owned filesystem mapping changed before unmount')
+        command('/usr/sbin/diskutil', 'unmountDisk', device)
+        verify_unmounted()
+        if mac_device(attached, info(), image, partitioned) != device:
+            raise RuntimeError('owned filesystem mapping changed before detach')
+        command('/usr/bin/hdiutil', 'detach', device)
+        if any(entry.get('image-path') == str(image.resolve()) for entry in info()['images']):
+            raise RuntimeError('owned filesystem image remains attached after cleanup')
+    except Exception as error:
+        detail = json.dumps(mac_fixture_openers(mount), separators=(',', ':'))
+        raise RuntimeError(f'owned filesystem cleanup failed: {error}; owned_openers={detail}') from error
+
+
 def mac_busy_probe(directory, partitioned=False, operation='write'):
     """A second, new 64 MiB image. No existing image/device is accepted."""
     suffixes = {'write': '', 'nonexclusive_writer': '-nonexclusive-writer', 'readonly': '-readonly-data'}
@@ -583,7 +628,8 @@ def mac_busy_probe(directory, partitioned=False, operation='write'):
             except Exception as error:
                 failures.append(error)
         try:
-            command('/usr/bin/hdiutil', 'detach', device)  # Never force detach.
+            cleanup_mac_fixture(attached, image, device, partitioned, mount,
+                                lambda: observe_mount(False))
         except Exception as error:
             failures.append(error)
     if failures:
