@@ -54,5 +54,26 @@ The downloaded artifact digest and package checksum also matched its report.
 This records build/audit evidence only; it predates the separate registration-source
 guard and does not qualify that guard or any installation/consent/hardware flow.
 
+## Owned package lifecycle fixture
+
+The separately approved disposable helper workflow now includes a package fixture.
+Ordinary development pushes still only build/audit packages. The owned fixture
+requires a new application namespace, absent Finder launcher and absent component
+receipts before installation. It checks the package against this job's actual built
+executables, repeats the native payload audit, then uses the standard installer.
+It verifies the complete installed inventory, root ownership/modes, signatures,
+unprivileged GUI build report and read-only protected-source preflight. It never
+registers a managed service, opens a card or requests a user authorization right.
+
+Removal uses only verified, unchanged file identities and exact owned component
+receipts. Foreign contents or changed entries fail cleanup; there is no privileged
+recursive deletion or modification of shared system ancestors. If the installer
+client times out or is killed, its transaction is unknown and no concurrent file
+removal is attempted. Such a run fails and leaves the disposable VM to be discarded.
+
+This fixture is implemented but awaits native results. It does not establish a
+real Finder launch, ordinary-user consent, managed activation, upgrade rollback
+or physical-card qualification. Those remain separate gates.
+
 Native tool references: [pkgbuild](https://keith.github.io/xcode-man-pages/pkgbuild.1.html)
 and [productbuild](https://keith.github.io/xcode-man-pages/productbuild.1.html).

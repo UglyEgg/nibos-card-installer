@@ -70,8 +70,9 @@ def package_component(contents):
     return path
 
 
-def audit(package, expanded, expected_hashes):
-    run('/usr/sbin/pkgutil', '--expand-full', package, expanded)
+def audit(package, expanded, expected_hashes, runner=None):
+    runner = runner or run
+    runner('/usr/sbin/pkgutil', '--expand-full', package, expanded)
     observations = set()
     for metadata in expanded.rglob('PackageInfo'):
         relative = package_component(metadata.read_bytes())
@@ -86,7 +87,7 @@ def audit(package, expanded, expected_hashes):
             raise ValueError('package payload contains an unexpected symlink')
         if (metadata.parent / 'Scripts').exists():
             raise ValueError('package contains installer scripts')
-        run('/usr/bin/codesign', '--verify', '--strict', '--deep', payload / relative.name)
+        runner('/usr/bin/codesign', '--verify', '--strict', '--deep', payload / relative.name)
         for path, expected in expected_hashes.items():
             path = Path(path)
             if path.is_relative_to(relative):

@@ -556,11 +556,13 @@ identity/class checks and explicit reference release. A zero busy count is not
 proof that no process holds the device. This count reflects asynchronous service
 registration/matching/termination, as described by
 [Apple's IOKit interface](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.h).
-Intel passed the diagnostic candidate at `89a567e` in
+Both Mac architectures passed the diagnostic candidate at `89a567e` in
 [run 52729112078](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52729112078),
 including SDK ABI checks and all six filesystem fixtures. Each recorded a zero
-busy count before successful detach. That passing observation does not explain
-the earlier Apple Silicon failure; its cancelled job has been retried separately.
+busy count before successful detach. The Apple Silicon retry also recorded zero
+before every successful detach. These passing observations do not explain the
+earlier busy-detach failures. Observation itself can change timing; the diagnostic
+addition is not presented as a demonstrated root-cause repair.
 The diagnostic changes introduce no probe request,
 state-changing control, wait, retry or forced detach. Missing diagnostics cannot
 turn a cleanup failure into success.
