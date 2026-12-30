@@ -43,6 +43,10 @@ def main():
         changed = plistlib.loads(original)
         changed[field] = value
         replacements.append(plistlib.dumps(changed))
+    # A legacy bootstrap-only plist cannot silently pass as an operation bundle.
+    changed = plistlib.loads(original)
+    changed['ProgramArguments'] = ['nibos-card-helper', '--native-service']
+    replacements.append(plistlib.dumps(changed))
     for data in replacements:
         try:
             plist.write_bytes(data)

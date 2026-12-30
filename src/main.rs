@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for_cancellable, inspect};
 use nibos_card_installer::provision;
@@ -939,6 +941,7 @@ fn main() -> Result<()> {
                 serde_json::json!({
                     "version": env!("CARGO_PKG_VERSION"), "protocol": nibos_card_installer::protocol::PROTOCOL_VERSION,
                     "dev_self_helper": cfg!(feature = "dev-self-helper"), "debug": cfg!(debug_assertions),
+                    "crt_static": cfg!(target_feature = "crt-static"),
                     "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
                     "physical_cards_available": nibos_card_installer::platform::physical_cards_available(),
                 })

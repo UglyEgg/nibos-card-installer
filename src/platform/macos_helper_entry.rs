@@ -1,5 +1,5 @@
-//! Managed bootstrap and separate staged operation service. The shipped plist
-//! uses only the read-only bootstrap; the GUI card backend remains disabled.
+//! Managed service with authenticated operation dispatch. Bundle assembly does
+//! not activate it, and the native GUI card backend remains disabled.
 use std::io;
 unsafe extern "C" {
     fn nibos_macos_service_main() -> i32;
@@ -16,6 +16,15 @@ pub fn run() -> io::Result<()> {
         Some("--native-bootstrap-version") => {
             println!(
                 "{{\"kind\":\"nibos-native-helper\",\"native_bootstrap_protocol\":1,\"physical_operations_available\":false}}"
+            );
+            Ok(())
+        }
+        Some("--native-operation-version") => {
+            println!(
+                "{}",
+                serde_json::json!({"kind":"nibos-native-helper","version":env!("CARGO_PKG_VERSION"),
+                    "native_bootstrap_protocol":1,"native_install_protocol":2,
+                    "physical_operations_available":true})
             );
             Ok(())
         }

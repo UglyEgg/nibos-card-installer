@@ -1,4 +1,4 @@
-# macOS helper bootstrap
+# macOS managed helper
 
 Status: the actual framework bridge compiled on both Mac architectures. A cold,
 unregistered development bundle reports `not_found` on the tested macOS 15 VMs;
@@ -13,8 +13,11 @@ Card operations remain disabled on both platforms.
 The GUI remains unprivileged. On macOS, Apple's `SMAppService` manages the fixed
 app-associated launch daemon. Registration is an explicit setup action subject to
 system approval; application startup, inventory and status never register a job.
-The daemon's only method is a fixed-size, read-only challenge/response. It accepts
-four integers, not paths, files, commands, image data or device identifiers.
+The bootstrap diagnostic method remains a fixed-size, read-only challenge/response.
+It accepts four integers, not paths, files, commands, image data or device identifiers.
+The development bundle now selects `--native-operation-service`, which retains
+that diagnostic interface and adds the authenticated, one-operation dispatcher.
+Assembly does not register it, and native GUI card actions remain disabled.
 
 The client uses the privileged system Mach-service namespace and verifies the
 kernel-reported peer UID is root, alongside its fresh 256-bit challenge. A returned
@@ -28,8 +31,11 @@ rejects before an `SMAppService` query or registration attempt. The first regist
 may return an error while recording pending approval; the report preserves that
 code alongside `approval_required`. That state does not mean the helper is active.
 
-This proves neither per-operation authorization nor device ownership. Those must
-be added before any write/backup/eject method. Registration or a successful root
+This proves neither per-operation authorization nor device ownership. The separate
+[staged operation service](native-installation.md) implements those boundaries
+and has installed source/absent-target rejection evidence. The packaged service
+now selects that entry, with managed activation and full-operation qualification
+still pending. Registration or a successful root
 probe cannot convert inventory observations into card authority. The existing
 same-user file session and Linux helper protocol retain their prior meanings.
 
@@ -75,10 +81,11 @@ The shipped native helper has its own minimal crate, `crates/native-helper`.
 It shares the actual platform entry points with the app but links no Slint UI.
 On Windows, build it with `RUSTFLAGS="-C target-feature=+crt-static"` and
 `--target x86_64-pc-windows-msvc`. Its version report must confirm the static CRT
-before the launcher can request elevation. The Mac helper still accepts only its
-bootstrap probe. The Windows helper additionally implements the bounded
-[installation dispatcher](native-installation.md); its desktop card actions are
-still disabled pending integration and qualification. Bootstrap success alone
+before the launcher can request elevation. The packaged Mac job selects its
+operation entry; neither app launch nor bundle assembly activates it.
+Both native helpers implement the staged bounded
+[installation dispatcher](native-installation.md); native desktop card actions are
+still disabled pending full qualification. Bootstrap success alone
 does not establish that either platform can install a card.
 
 `tools/native/helper_install_probe.py` and the opt-in

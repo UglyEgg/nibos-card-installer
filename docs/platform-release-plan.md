@@ -18,10 +18,10 @@ OTA and preserving an existing installation remain outside scope.
 |---|---|---|---|
 | Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Portable build and common tests; native desktop qualification pending | Portable builds and common tests; native desktop qualification pending |
 | Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Fresh native checks and composed lease producer; native admission qualification pending |
-| Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed helper/controller and rejection/cancellation tests implemented | Managed-helper bootstrap implemented; production install dispatcher/controller incomplete |
-| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives and owned VHD tests | Descriptor/claim/mounted-volume components passed on both architectures; exclusive data transition under test |
-| Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Disabled; full native integration, backup and eject pending | Disabled; full native integration, backup and eject pending |
-| Distribution | AppImage and Flatpak prototypes only | Release packaging/signing pending | Development app bundle only; release signing/notarization pending |
+| Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed dispatcher/controller and rejection/cancellation tests implemented | Installed rejection tests on both architectures; development bundle selects operation service, managed activation pending |
+| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Descriptor/claim/mounted-volume components; both architectures passed isolated eject; Intel filesystem-fixture cleanup remains unresolved |
+| Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending |
+| Distribution | AppImage and Flatpak prototypes only | Build-only unsigned MSI stage; native assembly and installation/signing qualification pending | Development app bundle only; release signing/notarization pending |
 
 Use the exact-candidate evidence in [native installation](native-installation.md),
 [native owned media](native-owned-media.md), and [release readiness](release-readiness.md)
@@ -30,25 +30,27 @@ it is not a test report.
 
 ## Remaining implementation order
 
-1. Finish the Mac mounted/busy-volume tests and retain failure causes. Keep claim
+1. Resolve the Mac partition/eject test findings and retain failure causes. Keep claim
    ownership tied to the same device through data I/O and cleanup. Do not relax
    identity or occupancy checks to make a fixture pass.
    The [exclusive data transition](macos-exclusive-data.md) adds competing-open and
    remount rejection controls; it is not complete production admission.
-2. Complete Mac system/volume ancestry admission and the authenticated installed
-   operation dispatcher/controller. Integrate the shared prepared-image transaction.
+2. Qualify the composed Mac admission and authenticated installed dispatcher through
+   actual operations. These components and the shared prepared-image transaction
+   are implemented; source completion is not media or package qualification.
    The [running-system protection component](macos-system-protection.md) is a
    read-only part of this gate; it does not establish target eligibility.
    [Fresh target facts and selection intents](macos-media-facts.md) separately
    check identity, capacity and known native media attributes; they are not leases.
    The [composed Mac media lease](macos-admission.md) joins these components but
-   is not yet connected to authenticated dispatch or qualified for native GUI use.
+   is connected to staged authenticated dispatch but is not qualified for native GUI use.
 3. Exercise the complete installed Windows and Mac write/flush/provision/readback
    transaction through their real entry points on disposable virtual media. Do not
    weaken shipped validation to admit a tiny test image as a production board image.
-4. Connect native card selection/review, optional backup, cancellation/results and
-   eject to the GUI. Replace disabled operations only after their required gates
-   pass. Add package installation/removal and authorization tests.
+4. Qualify the connected native card selection/review, optional backup,
+   cancellation/results and eject callbacks. Replace disabled operations only
+   after their required gates pass. Add package installation/removal, Mac service
+   activation and ordinary-user authorization tests.
 5. Complete release packages and external hardware/desktop qualification. Publish
    precise support baselines, outstanding limitations and release checksums.
 
@@ -73,6 +75,8 @@ work without a new, specific target approval.
 Linux distribution remains **AppImage and Flatpak only**. No .deb, .rpm or other
 Linux formats are planned. Windows and Mac packages must retain the unprivileged
 GUI and narrow installed-helper boundary.
+The [Windows development package](windows-packaging.md) builds without installing
+or activating anything; its artifact is not a release qualification.
 
 Failure history and proprietary Crucible campaigns remain in the private
 repository/VPS. Public source, ordinary regression tests and accurate qualification

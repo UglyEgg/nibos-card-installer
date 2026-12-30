@@ -1,0 +1,50 @@
+# Windows development package
+
+The build-only packaging stage targets Windows x64. It assembles an **unsigned
+development MSI**, not a release-qualified installer. Native card actions remain
+disabled until the full installed-operation gates pass. A package build cannot
+establish standard-user consent, a physical reader or handheld boot.
+
+The MSI places the standalone GUI, isolated helper and GPL license under the
+native `ProgramFiles64Folder/nibOS Card Installer` default location. This matches
+the fixed helper path resolved through the Windows known-folder API. The app
+continues checking ownership, ACLs, reparse points and retained identity before
+launching the helper. The package does not weaken directory permissions, register
+a service, run a custom action or start either application. A Start menu shortcut
+opens the GUI normally. Package installation needs administrator authorization to
+write Program Files; each card operation has its separate helper authorization.
+
+The GUI explicitly embeds `asInvoker` with `uiAccess=false`. Assembly extracts
+the actual PE manifest with the Windows SDK and rejects a missing, elevated or
+ambiguous execution-level declaration. This is a manifest check, not a test of
+the ordinary-user desktop or UAC dialog. Both binaries must be x64 PE32+ GUI-subsystem executables, report
+the matching version and use a static CRT; the builder rejects development
+self-helper builds. `standalone-core` statically links the XZ dependency.
+
+Use native Windows build tools, preinstalled WiX 3 and the Windows SDK:
+
+```powershell
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+cargo build --release --locked --target x86_64-pc-windows-msvc --features standalone-core --bin nibos-card-installer
+cargo build --release --locked --target x86_64-pc-windows-msvc --manifest-path crates/native-helper/Cargo.toml
+python tools/build_windows_package.py --gui target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe --helper crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe --output out/windows-package --wix-bin "$env:WIX\bin" --mt "<Windows SDK bin>\x64\mt.exe"
+```
+
+The output must be a new directory. Assembly works from private staging copies,
+runs only the fixed read-only identity commands, and publishes the completed MSI
+and a checksum report after successful compiler/linker validation. Existing
+output is never replaced. Builds perform no installation, elevation or media I/O.
+The CI artifact is a development test artifact; there is no GitHub Release action.
+
+The upgrade family has a fixed identifier. Downgrades are blocked, and a different
+package at the same three-part version must first be uninstalled. This avoids
+silently replacing one development candidate with another under the same version.
+Future version upgrades remove the old installation inside the MSI transaction
+so Windows Installer can restore it if installation fails. Actual installation,
+repair, upgrade rollback and removal remain unqualified until tested on an owned
+disposable Windows runner. Code signing, a polished setup UI and supported Windows
+desktop baselines remain release gates.
+
+References: [WiX package scope](https://docs.firegiant.com/wix3/xsd/wix/package/),
+[transactional upgrades](https://docs.firegiant.com/wix3/xsd/wix/majorupgrade/),
+and [MSVC UAC manifest settings](https://learn.microsoft.com/en-us/cpp/build/reference/manifestuac-embeds-uac-information-in-manifest).

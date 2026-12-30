@@ -243,7 +243,7 @@ static BOOL has_app_bundle(void) {
     if (![[NSSet setWithArray:plist.allKeys] isEqualToSet:keys]) return NO;
     if (![plist[@"Label"] isEqual:ServiceName]
         || ![plist[@"BundleProgram"] isEqual:@"Contents/MacOS/nibos-card-helper"]
-        || ![plist[@"ProgramArguments"] isEqual:@[@"nibos-card-helper", @"--native-service"]]
+        || ![plist[@"ProgramArguments"] isEqual:@[@"nibos-card-helper", @"--native-operation-service"]]
         || ![plist[@"MachServices"] isEqual:@{ServiceName: @YES}]
         || ![plist[@"ProcessType"] isEqual:@"Background"]) return NO;
     NSURL *helper = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/MacOS/nibos-card-helper"];

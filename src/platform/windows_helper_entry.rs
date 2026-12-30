@@ -91,7 +91,7 @@ pub(crate) fn mode(args: &[std::ffi::OsString]) -> io::Result<Mode> {
 pub(crate) fn version(install: bool) {
     println!(
         "{}",
-        serde_json::json!({"kind":"nibos-native-helper","native_bootstrap_protocol":1,
+        serde_json::json!({"kind":"nibos-native-helper","version":env!("CARGO_PKG_VERSION"),"native_bootstrap_protocol":1,
         "physical_operations_available":install,"crt_static":cfg!(target_feature="crt-static"),
         "native_control_protocol":1,"native_install_protocol":install.then_some(2)})
     );
