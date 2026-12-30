@@ -15,6 +15,41 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
+    def control_native(self,wait=0,identity=('owned-sid',False)):
+        native=fixture.Native.__new__(fixture.Native)
+        native.kernel=Mock(); native.adv=Mock(); native.token_identity=Mock(return_value=identity)
+        def created(*arguments):
+            process=arguments[-1]._obj; process.process=101; process.thread=102
+            return True
+        native.adv.CreateProcessWithTokenW.side_effect=created
+        native.kernel.ResumeThread.return_value=1
+        native.kernel.WaitForSingleObject.return_value=wait
+        native.kernel.GetExitCodeProcess.return_value=True
+        return native
+
+    def test_fixed_system_control_verifies_actual_child_and_never_kills_after_resume(self):
+        with patch.object(Path,'is_symlink',return_value=False),patch.object(Path,'is_file',return_value=True):
+            native=self.control_native()
+            report=native.system_startup_control(1,None,'C:/Windows','owned-sid')
+            self.assertTrue(report['owned_windows_system_command_completed'])
+            self.assertFalse(report['installed_gui_tested'])
+            native.token_identity.assert_called_once_with(101)
+            native.kernel.TerminateProcess.assert_not_called()
+            self.assertEqual(native.kernel.CloseHandle.call_count,2)
+            native=self.control_native(wait=258)
+            with self.assertRaisesRegex(RuntimeError,'observer not launched'):
+                native.system_startup_control(1,None,'C:/Windows','owned-sid')
+            native.kernel.TerminateProcess.assert_not_called()
+            self.assertEqual(native.kernel.CloseHandle.call_count,2)
+
+    def test_foreign_identity_cannot_resume_system_control(self):
+        native=self.control_native(identity=('foreign-sid',False))
+        with patch.object(Path,'is_symlink',return_value=False),patch.object(Path,'is_file',return_value=True):
+            with self.assertRaisesRegex(RuntimeError,'SID/elevation differs'):
+                native.system_startup_control(1,None,'C:/Windows','owned-sid')
+        native.kernel.ResumeThread.assert_not_called()
+        native.kernel.TerminateProcess.assert_called_once_with(101,1)
+
     def test_startup_metadata_is_bounded_ordered_and_not_a_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/'owned.startup'

@@ -189,3 +189,10 @@ file contents. These markers distinguish application entry, token inspection,
 host observation and receipt synchronization. They are diagnostics only and
 cannot authorize cleanup, count as a receipt or qualify a GUI. No desktop ACL,
 UAC policy or token restrictions are relaxed to obtain a passing result.
+The first marker diagnostic returned no marker. A fixed `System32/cmd.exe /d /c
+exit 0` control now uses the same newly owned account, native launch API,
+suspended-child SID/elevation check, minimal environment and creation flags
+before launching the observer. It neither runs an input script nor tests a GUI.
+A timed-out system control prevents observer startup and account cleanup, leaving
+the disposable VM for teardown. This is a comparison to locate the startup
+failure, not an alternate authorization or installer execution path.

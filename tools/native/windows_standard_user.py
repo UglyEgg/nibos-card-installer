@@ -199,6 +199,37 @@ class Native:
         finally:
             self.kernel.CloseHandle(token)
 
+    def system_startup_control(self, token, environment, system, sid):
+        """Fixed OS command, same native logon/flags, no input script or GUI claim."""
+        executable=Path(system)/'System32/cmd.exe'
+        if executable.is_symlink() or not executable.is_file():
+            raise RuntimeError('fixed Windows startup control is unavailable')
+        command=C.create_unicode_buffer(subprocess.list2cmdline([str(executable),'/d','/c','exit','0']))
+        startup=Startup(cb=C.sizeof(Startup)); process=Process(); resumed=False
+        try:
+            self.check(self.adv.CreateProcessWithTokenW(token,1,str(executable),command,0x08000404,
+                environment,system,C.byref(startup),C.byref(process)),'owned system-control suspended creation')
+            if self.token_identity(process.process)!=(sid,False):
+                raise RuntimeError('owned system-control child SID/elevation differs')
+            if self.kernel.ResumeThread(process.thread)!=1:
+                raise RuntimeError('owned system-control resume failed')
+            resumed=True
+            wait=self.kernel.WaitForSingleObject(process.process,30000)
+            if wait!=0:
+                raise RuntimeError('owned Windows system control did not complete; wait status '+str(wait)
+                    + '; observer not launched; no concurrent account cleanup')
+            code=U32()
+            self.check(self.kernel.GetExitCodeProcess(process.process,C.byref(code)),'owned system-control exit')
+            if code.value!=0: raise RuntimeError('owned Windows system control exited with status '+str(code.value))
+            return {'owned_windows_system_command_completed':True,'actual_standard_child_identity_checked':True,
+                    'installed_gui_tested':False}
+        finally:
+            if process.process and not resumed:
+                self.kernel.TerminateProcess(process.process,1)
+                self.kernel.WaitForSingleObject(process.process,5000)
+            for handle in (process.thread,process.process):
+                if handle: self.kernel.CloseHandle(handle)
+
     def users_group(self):
         sid = PTR()
         self.check(self.adv.ConvertStringSidToSidW('S-1-5-32-545', C.byref(sid)), 'built-in Users SID')
@@ -373,6 +404,13 @@ def probe():
             'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
             'NIBOS_STANDARD_USER_NONCE': nonce}
         block = C.create_unicode_buffer('\0'.join(k + '=' + v for k,v in sorted(environment.items())) + '\0\0')
+        # The marker-free timeout occurs before the observer reaches its first
+        # file operation. A fixed OS command distinguishes general new-logon
+        # startup from this executable's loader/runtime, without policy changes.
+        settled=False
+        control=native.system_startup_control(token,block,system,sid)
+        settled=True
+        print('OWNED_SYSTEM_STARTUP_CONTROL='+json.dumps(control,sort_keys=True),file=sys.stderr)
         worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
         if worker.is_symlink() or not worker.is_file() or worker.stat().st_file_attributes & 0x400:
             raise RuntimeError('fixed native observer is missing or aliased')
