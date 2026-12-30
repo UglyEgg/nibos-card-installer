@@ -13,16 +13,19 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import current_release_probe as release
 import owned_media_probe as media
+import fat_provision_observer as fat
 
 ROOT = Path(__file__).resolve().parents[2]
 INPUT = ROOT / 'out/native-full-image-input'
 CAPACITY = 8 * 1024**3
 MIB = 1024**2
+PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN5ZmKEUPNxLeq8mi7VYyk9F1oj1bV0G9Ae/s+H7Osnx nibos-ci'
 
 
 def hosted():
@@ -125,9 +128,9 @@ def inputs():
     return document
 
 
-def validate_result(result,image):
+def validate_result(result,image,case='complete-no-provision'):
     if (not isinstance(result,dict) or result.get('owned_virtual_bytes') != CAPACITY
-            or type(result['owned_virtual_bytes']) is not int or result.get('case') != 'complete-no-provision'
+            or type(result['owned_virtual_bytes']) is not int or result.get('case') != case
             or result.get('source_and_transaction_implementation') != 'product-library'
             or any(result.get(k) is not False for k in ('production_admission_tested','installed_helper_used',
                 'physical_reader_qualified','normal_user_consent_qualified'))):
@@ -150,7 +153,7 @@ def validate_result(result,image):
 class UnknownWorker(RuntimeError): pass
 
 
-def transferred_worker(worker,image,fd):
+def transferred_worker(worker,image,fd,case='complete-no-provision'):
     """Transfer the only data handle. Timeout never kills a writer or means cleanup."""
     read_gate = write_gate = None
     process = None
@@ -169,7 +172,7 @@ def transferred_worker(worker,image,fd):
         environment = {k:v for k,v in os.environ.items() if k != 'NIBOS_RELEASE_API_TOKEN'}
         environment['NIBOS_TEST_PREPARATION_GATE'] = str(handle)
         arguments = [str(worker),'--owned-supported-image',str(INPUT/image['name']),
-                     image['compressed_sha256'],str(image['compressed_bytes']),'complete-no-provision']
+                     image['compressed_sha256'],str(image['compressed_bytes']),case]
         try:
             process = subprocess.Popen(arguments,stdin=fd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                 close_fds=True,env=environment,**options)
@@ -209,6 +212,52 @@ def verify_zero(fd,offset):
         data = os.read(fd,min(MIB,left))
         if not data or data != bytes(len(data)): raise RuntimeError('fresh-data clearing did not survive release')
         left -= len(data)
+
+
+def boot_span(image):
+    prefix=source_prefix(INPUT/image['name'])
+    source_data_start(prefix,image['raw_bytes'])  # Includes GPT/table CRCs and ordered labels.
+    table=int.from_bytes(prefix[584:592],'little')*512
+    entry=prefix[table+128:table+256]
+    start=int.from_bytes(entry[32:40],'little')*512
+    length=(int.from_bytes(entry[40:48],'little')+1)*512-start
+    if length!=128*MIB or start<512 or start+length>image['raw_bytes']:
+        raise RuntimeError('unexpected independently observed boot partition span')
+    return start,length
+
+
+def verify_provisioned(fd,image):
+    """All non-boot source bytes + independent FAT root file; never mounts/writes."""
+    start,length=boot_span(image)
+    with lzma.open(INPUT/image['name'],'rb') as source:
+        offset=0; expected_hash=hashlib.sha256()
+        os.lseek(fd,0,os.SEEK_SET)
+        while offset<image['raw_bytes']:
+            count=min(MIB,image['raw_bytes']-offset)
+            expected=source.read(count)
+            actual=bytearray()
+            while len(actual)<count:
+                data=os.read(fd,count-len(actual))
+                if not data: raise RuntimeError('short provisioned image readback')
+                actual.extend(data)
+            if len(expected)!=count: raise RuntimeError('short independent provisioned-image source')
+            expected_hash.update(expected)
+            # Boot FAT metadata and the provision file may change. Every byte
+            # before/after that exact source partition must remain identical.
+            before=max(0,min(count,start-offset))
+            after=max(0,min(count,start+length-offset))
+            if actual[:before]!=expected[:before] or actual[after:]!=expected[after:]:
+                raise RuntimeError('provisioning changed a byte outside the boot partition')
+            offset+=count
+        if source.read(1) or expected_hash.hexdigest()!=image['raw_sha256']:
+            raise RuntimeError('provisioning source identity changed')
+    document=tomllib.loads(fat.provision_bytes(fd,start,length).decode('utf-8'))
+    expected={'wifi':{'ssid':'nibOS CI network','password':'synthetic-only-password'},
+              'ssh':{'authorized_keys':[PUBLIC_KEY]}}
+    if document!=expected: raise RuntimeError('independent first-boot settings differ from synthetic inputs')
+    verify_zero(fd,image['data_start']); verify_zero(fd,CAPACITY-MIB)
+    return {'all_outside_boot_bytes_matched':True,'independent_fat_root_file_matched':True,
+            'wifi_name_password_and_ssh_key_matched':True,'fresh_data_markers_cleared':True}
 
 
 def cleanup_owned(api,handle,physical,expected,backing,identity,folder,attached,settled):
@@ -304,13 +353,21 @@ def probe():
             observations.append({'image':image['name'],'raw_bytes':image['raw_bytes'],'raw_sha256':digest,
                 'native_transaction_completed':True,'independent_all_image_bytes_matched':True,
                 'fresh_data_markers_cleared':True,'shared_release_completed':True})
+            fd=opened(True); settled=False
+            receipt=validate_result(transferred_worker(worker,image,fd,'complete'),image,'complete')
+            settled=True
+            if receipt['outcome']!='complete' or receipt['card_may_be_incomplete'] or receipt.get('error') is not None:
+                raise RuntimeError('provisioned full-image transaction did not complete')
+            reader=opened(False)
+            try: observations[-1]['provisioning']=verify_provisioned(reader,image)
+            finally: os.close(reader)
     except Exception as error: failures.append(error)
     try: cleanup_owned(api,handle,physical,expected,backing,identity,folder,attached,settled)
     except Exception as error: failures.append(error)
     if failures: raise ExceptionGroup('owned full-image transaction or cleanup failed',failures)
     return {'candidate':os.environ.get('GITHUB_SHA'),'release':document['release'],'owned_virtual_bytes':CAPACITY,
         'virtual_disks_created':1,'images':observations,'owned_vhd_detached_and_removed':True,
-        'worker_sha256':hashlib.sha256(worker.read_bytes()).hexdigest(),'provisioning_tested':False,
+        'worker_sha256':hashlib.sha256(worker.read_bytes()).hexdigest(),'provisioning_tested':True,
         'backup_tested':False,'partition_arrival_qualified':False,'production_admission_tested':False,
         'installed_helper_used':False,'physical_reader_qualified':False,'hardware_qualified':False}
 

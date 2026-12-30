@@ -244,7 +244,11 @@ mod owned {
         let settings = if case == "complete-no-provision" {
             None
         } else {
-            Settings::from_form("nibOS CI network", "synthetic-only-password", "")?
+            Settings::from_form(
+                "nibOS CI network",
+                "synthetic-only-password",
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN5ZmKEUPNxLeq8mi7VYyk9F1oj1bV0G9Ae/s+H7Osnx nibos-ci",
+            )?
         };
         let transaction = Ready::prepare(source, lease, settings)?;
         let confirmation = if case == "wrong-confirmation" {

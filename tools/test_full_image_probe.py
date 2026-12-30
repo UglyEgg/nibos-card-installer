@@ -2,6 +2,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import lzma
 import os
 from pathlib import Path
 import struct
@@ -17,6 +18,41 @@ fixture=importlib.util.module_from_spec(spec); spec.loader.exec_module(fixture)
 
 
 class FullImageProbeTests(unittest.TestCase):
+    def test_provisioning_oracle_checks_all_inputs_and_rejects_nonboot_changes(self):
+        from test_fat_provision_observer import FatProvisionObserverTests
+        with tempfile.TemporaryDirectory() as temporary:
+            folder=Path(temporary); actual=folder/'owned-ordinary-file'
+            payload=('[wifi]\nssid = "nibOS CI network"\npassword = "synthetic-only-password"\n'
+                     '[ssh]\nauthorized_keys = ["'+fixture.PUBLIC_KEY+'"]\n').encode()
+            with actual.open('w+b') as stream:
+                meta=FatProvisionObserverTests().fixture(stream,payload=payload)
+                stream.seek(0); stream.write(b'P'*512)
+                end=meta['start']+meta['length']
+                stream.seek(end); stream.write(b'S'*fixture.MIB); stream.flush()
+            raw=actual.read_bytes(); capacity=len(raw)+3*fixture.MIB
+            compressed=folder/'ordinary.img.xz'; compressed.write_bytes(lzma.compress(raw,preset=0))
+            image={'name':compressed.name,'raw_bytes':len(raw),'raw_sha256':hashlib.sha256(raw).hexdigest(),
+                   'data_start':len(raw)+fixture.MIB}
+            with actual.open('r+b') as stream: stream.truncate(capacity)
+            with patch.object(fixture,'INPUT',folder),patch.object(fixture,'CAPACITY',capacity), \
+                    patch.object(fixture,'boot_span',return_value=(meta['start'],meta['length'])):
+                with actual.open('rb',buffering=0) as stream:
+                    self.assertTrue(fixture.verify_provisioned(stream.fileno(),image)['wifi_name_password_and_ssh_key_matched'])
+                for offset in (17,end+17):
+                    with actual.open('r+b') as stream:
+                        stream.seek(offset); old=stream.read(1); stream.seek(offset); stream.write(b'X')
+                    with actual.open('rb',buffering=0) as stream,self.assertRaisesRegex(RuntimeError,'outside the boot'):
+                        fixture.verify_provisioned(stream.fileno(),image)
+                    with actual.open('r+b') as stream: stream.seek(offset); stream.write(old)
+                # All non-boot bytes still agree, but the independently read
+                # provision file contains a different synthetic password.
+                with actual.open('r+b') as stream:
+                    changed=payload.replace(b'synthetic-only-password',b'different-only-password')
+                    self.assertEqual(len(changed),len(payload))
+                    stream.seek(meta['start']+(1+2*20+2)*512); stream.write(changed)
+                with actual.open('rb',buffering=0) as stream,self.assertRaisesRegex(RuntimeError,'synthetic inputs'):
+                    fixture.verify_provisioned(stream.fileno(),image)
+
     def test_unapproved_or_wrong_host_cannot_create_inputs_or_native_media(self):
         with patch.object(fixture,'hosted',side_effect=RuntimeError('wrong host')), \
              patch.object(fixture.media,'windows_api') as native, patch.object(fixture.release,'metadata') as network:

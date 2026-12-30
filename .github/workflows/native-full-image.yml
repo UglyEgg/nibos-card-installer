@@ -67,6 +67,7 @@ jobs:
       - name: Require source, scope, cleanup and independent-readback controls before creating media
         run: |
           python -m unittest discover -s tools -p 'test_full_image_probe.py'
+          python -m unittest discover -s tools -p 'test_fat_provision_observer.py'
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml
@@ -107,6 +108,7 @@ jobs:
       - name: Require ownership, unknown-writer and independent-readback controls before creating media
         run: |
           python -m unittest discover -s tools -p 'test_*full_image_probe.py'
+          python -m unittest discover -s tools -p 'test_fat_provision_observer.py'
           cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
           cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
           cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml
