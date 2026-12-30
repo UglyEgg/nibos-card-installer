@@ -72,12 +72,20 @@ jobs:
           call "$vcvars" >nul
           if errorlevel 1 exit /b %errorlevel%
           cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE tools\native\windows_logon_control.c /Foout\windows-logon-control\control.obj /Feout\windows-logon-control\control.exe /link user32.lib shell32.lib ole32.lib
+          if errorlevel 1 exit /b %errorlevel%
+          cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE /DNIBOS_CONTROL_KIND=0 tools\native\windows_logon_control.c /Foout\windows-logon-control\kernel-control.obj /Feout\windows-logon-control\kernel-control.exe
+          if errorlevel 1 exit /b %errorlevel%
+          cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE /DNIBOS_CONTROL_KIND=1 tools\native\windows_logon_control.c /Foout\windows-logon-control\desktop-control.obj /Feout\windows-logon-control\desktop-control.exe /link user32.lib
           exit /b %errorlevel%
           "@ | Set-Content -LiteralPath 'out/windows-logon-control/build.cmd' -Encoding ascii
             & $env:ComSpec /d /c out\windows-logon-control\build.cmd
             if ($LASTEXITCODE -ne 0) { throw 'Native C startup control build failed before account creation' }
             & $dumpbin /nologo /dependents out/windows-logon-control/control.exe > observer-native-control-imports.txt
             if ($LASTEXITCODE -ne 0) { throw 'Native C control import observation failed' }
+            & $dumpbin /nologo /dependents out/windows-logon-control/kernel-control.exe > observer-native-kernel-imports.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Kernel control import observation failed' }
+            & $dumpbin /nologo /dependents out/windows-logon-control/desktop-control.exe > observer-native-desktop-imports.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop control import observation failed' }
           }
       - name: Use only one fresh standard account and remove its exact profile and SID
         run: python tools/native/windows_standard_user.py --run-approved-standard-user-preflight > standard-user-preflight.json
@@ -95,4 +103,6 @@ jobs:
             observer-dynamic-imports.txt
             observer-static-imports.txt
             observer-native-control-imports.txt
+            observer-native-kernel-imports.txt
+            observer-native-desktop-imports.txt
           if-no-files-found: warn

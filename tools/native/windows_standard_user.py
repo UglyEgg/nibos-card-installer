@@ -255,14 +255,25 @@ class Native:
             for handle in (process.thread,process.process):
                 if handle: self.kernel.CloseHandle(handle)
 
-    def native_startup_control(self, token, environment, system, sid, grant, temporary, nonce, state):
+    def native_startup_control(self, token, environment, system, sid, grant, temporary, nonce, state, mode='full'):
         """Fixed MSVC /MT control separates native startup from the Rust observer."""
-        executable = ROOT / 'out/windows-logon-control/control.exe'
-        marker = temporary / ('nibos-c-startup-' + nonce + '.txt')
+        variants = {'kernel': ('kernel-control.exe', 'nibos-c-kernel-startup-', b'entered\nkernel-only\ndone\n'),
+                    'desktop': ('desktop-control.exe', 'nibos-c-desktop-startup-', b'entered\ndesktop\ndone\n'),
+                    'full': ('control.exe', 'nibos-c-startup-', b'entered\ndesktop\nknown-folder\ndone\n')}
+        if type(mode) is not str or mode not in variants:
+            raise RuntimeError('unsupported fixed native startup control')
+        filename, prefix, expected = variants[mode]
+        executable = ROOT / 'out/windows-logon-control' / filename
+        marker = temporary / (prefix + nonce + '.txt')
         if (len(nonce) != 32 or any(c not in '0123456789abcdef' for c in nonce)
                 or executable.is_symlink() or not executable.is_file() or executable.stat().st_file_attributes & 0x400
                 or os.path.lexists(marker)):
             raise RuntimeError('fixed native control or new marker identity is invalid')
+        effective = self.observer_access(token, executable)
+        print('OWNED_NATIVE_CONTROL_ACCESS=' + json.dumps({'kind': mode} | effective, sort_keys=True), file=sys.stderr)
+        if any(effective.get(key) is not True for key in ('new_user_read_execute_access_verified',
+                'new_user_station_metadata_access_verified', 'new_user_desktop_window_access_verified')):
+            raise RuntimeError('fresh user lacks effective native-control or interactive-object access')
         command = C.create_unicode_buffer(subprocess.list2cmdline([str(executable)]))
         startup = Startup(cb=C.sizeof(Startup), desktop=grant.launch_desktop())
         process, resumed = Process(), False
@@ -285,10 +296,11 @@ class Native:
             if code.value != 0: raise RuntimeError('native-control exit status ' + str(code.value))
             value = marker.lstat()
             if (not stat.S_ISREG(value.st_mode) or value.st_nlink != 1 or value.st_file_attributes & 0x400
-                    or value.st_size != 34 or marker.read_bytes() != b'entered\ndesktop\nknown-folder\ndone\n'):
+                    or value.st_size != len(expected) or marker.read_bytes() != expected):
                 raise RuntimeError('native-control marker is not the exact complete observation')
             return {'native_c_control_completed': True, 'actual_standard_child_identity_checked': True,
-                    'current_visible_desktop_verified': True, 'known_folder_query_completed': True,
+                    'current_visible_desktop_verified': mode != 'kernel', 'known_folder_query_completed': mode == 'full',
+                    'native_control_kind': mode,
                     'installed_gui_tested': False}
         finally:
             if process.process and not resumed:
@@ -565,13 +577,14 @@ def probe():
             native.ensure_users_only(name, sid)
             grant = DesktopGrant(native, token, sid)
             grant.apply()
-            control_state = {'settled': True}
-            settled = False
-            try:
-                control = native.native_startup_control(token, block, system, sid, grant, temporary, nonce, control_state)
-            finally:
-                settled = control_state['settled']
-            print('OWNED_NATIVE_STARTUP_CONTROL=' + json.dumps(control, sort_keys=True), file=sys.stderr)
+            for control_mode in ('kernel', 'desktop', 'full'):
+                control_state = {'settled': True}
+                settled = False
+                try:
+                    control = native.native_startup_control(token, block, system, sid, grant, temporary, nonce, control_state, control_mode)
+                finally:
+                    settled = control_state['settled']
+                print('OWNED_NATIVE_STARTUP_CONTROL=' + json.dumps(control, sort_keys=True), file=sys.stderr)
         worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
         if worker.is_symlink() or not worker.is_file() or worker.stat().st_file_attributes & 0x400:
             raise RuntimeError('fixed native observer is missing or aliased')
