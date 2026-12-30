@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 import subprocess
+import shlex
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -63,6 +65,30 @@ class PackagingTests(unittest.TestCase):
         manifest = json.loads((packaging.ROOT / f'packaging/flatpak/{packaging.APP_ID}.json').read_text())
         self.assertEqual(set(manifest['finish-args']), {'--socket=wayland', '--socket=fallback-x11', '--share=ipc', '--device=dri', '--share=network', '--talk-name=io.github.UglyEgg.NibosCardHost1'})
         self.assertTrue(any('--no-default-features' in line for line in manifest['modules'][-1]['build-commands']))
+
+    def test_flatpak_build_enables_the_binarys_declared_features_without_development_elevation(self):
+        manifest = json.loads((packaging.ROOT / f'packaging/flatpak/{packaging.APP_ID}.json').read_text())
+        cargo = tomllib.loads((packaging.ROOT / 'Cargo.toml').read_text())
+        required = set(next(binary for binary in cargo['bin'] if binary['name'] == 'nibos-card-installer')['required-features'])
+        commands = [shlex.split(line) for line in manifest['modules'][-1]['build-commands'] if line.startswith('cargo build ')]
+        self.assertEqual(len(commands), 1)
+        def features(command):
+            enabled = set() if '--no-default-features' in command else {'default'}
+            for index, word in enumerate(command):
+                if word == '--features': enabled.update(command[index + 1].split(','))
+            pending = list(enabled)
+            while pending:
+                for dependency in cargo['features'].get(pending.pop(), []):
+                    if dependency not in enabled:
+                        enabled.add(dependency); pending.append(dependency)
+            return enabled
+        command = commands[0]
+        self.assertEqual(command[command.index('--bin') + 1], 'nibos-card-installer')
+        self.assertTrue(required <= features(command))
+        self.assertNotIn('dev-self-helper', features(command))
+        # The previous manifest must actually fail the same contract check.
+        known_bad = shlex.split('cargo build --release --locked --offline --no-default-features --bin nibos-card-installer')
+        self.assertFalse(required <= features(known_bad))
 
     def test_polkit_is_fixed_helper_admin_only_and_not_retained(self):
         root = ET.parse(packaging.ROOT / f'packaging/host/{packaging.APP_ID}.policy').getroot()

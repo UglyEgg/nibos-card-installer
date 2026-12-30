@@ -538,5 +538,13 @@ unmount, checks native mount metadata and kernel state, refreshes the exact owne
 image mapping, then requests one non-forced detach and checks image absence.
 Any failure still fails the fixture. Bounded opener diagnostics include only
 process names and PIDs for that owned filesystem, never command arguments or file
-contents. This cleanup change awaits native results; the process responsible for
-the earlier Intel busy result has not been established.
+contents. Intel passed the aggregate media suite with this cleanup protocol at
+`08a7811` in [run 52720709385](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52720709385),
+including every filesystem fixture and detachment check. The process responsible
+for the earlier busy result has not been established; one passing rerun does not
+identify it. Apple Silicon's initially cancelled job was retried separately. That
+rerun passed the earlier fixtures but failed to detach the separate partitioned
+nonexclusive-writer control, even after explicit unmount and verification. Scoped
+filesystem opener diagnostics found no processes; that does not rule out raw-device
+openers or an in-kernel transition. The aggregate remains failed and the cleanup
+cause unresolved. Its earlier `63ef3f6` result remains separate evidence.

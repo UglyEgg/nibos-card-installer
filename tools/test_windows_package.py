@@ -23,8 +23,10 @@ class WindowsPackageTests(unittest.TestCase):
         self.assertTrue(product.find("w:Upgrade/w:UpgradeVersion[@Property='SAMEVERSIONFOUND']", ns) is not None)
         for tag in ('CustomAction', 'ServiceInstall', 'ServiceControl', 'Permission', 'PermissionEx'):
             self.assertEqual(document.findall('.//w:' + tag, ns), [])
-        shortcut = product.find('.//w:Shortcut', ns)
-        self.assertEqual(shortcut.attrib['Target'], '[#GuiFile]')
+        shortcut = product.find(".//w:File[@Id='GuiFile']/w:Shortcut", ns)
+        self.assertEqual(shortcut.attrib['Advertise'], 'yes')
+        self.assertNotIn('Target', shortcut.attrib)
+        self.assertEqual(document.findall('.//w:RegistryValue', ns), [])
 
     def test_numeric_versions_fail_closed_instead_of_silently_truncating(self):
         self.assertEqual(package.version_number('255.255.65535'), '255.255.65535')

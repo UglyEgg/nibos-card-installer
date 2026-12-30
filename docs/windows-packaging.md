@@ -11,7 +11,8 @@ the fixed helper path resolved through the Windows known-folder API. The app
 continues checking ownership, ACLs, reparse points and retained identity before
 launching the helper. The package does not weaken directory permissions, register
 a service, run a custom action or start either application. A Start menu shortcut
-opens the GUI normally. Package installation needs administrator authorization to
+uses the GUI file's MSI advertised entry point, with no per-user registry marker.
+Package installation needs administrator authorization to
 write Program Files; each card operation has its separate helper authorization.
 
 The GUI explicitly embeds `asInvoker` with `uiAccess=false`. Assembly extracts

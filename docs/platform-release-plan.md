@@ -19,9 +19,9 @@ OTA and preserving an existing installation remain outside scope.
 | Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Portable build and common tests; native desktop qualification pending | Portable builds and common tests; native desktop qualification pending |
 | Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Fresh native checks and composed lease producer; native admission qualification pending |
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed dispatcher/controller and rejection/cancellation tests implemented | Installed rejection tests on both architectures; development bundle selects operation service, managed activation pending |
-| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Descriptor/claim/mounted-volume components; both architectures passed isolated eject; Intel filesystem-fixture cleanup remains unresolved |
+| Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Both architectures passed isolated eject; explicit cleanup passed Intel, Apple Silicon negative-writer fixture teardown remains unresolved |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending |
-| Distribution | AppImage and Flatpak prototypes only | Build-only unsigned MSI stage; native assembly and installation/signing qualification pending | Development app bundle only; release signing/notarization pending |
+| Distribution | AppImage and Flatpak prototypes only | Build-only unsigned MSI stage; native assembly and installation/signing qualification pending | Build-only unsigned PKG stage; native assembly, installation and release signing/notarization pending |
 
 Use the exact-candidate evidence in [native installation](native-installation.md),
 [native owned media](native-owned-media.md), and [release readiness](release-readiness.md)
@@ -77,6 +77,8 @@ Linux formats are planned. Windows and Mac packages must retain the unprivileged
 GUI and narrow installed-helper boundary.
 The [Windows development package](windows-packaging.md) builds without installing
 or activating anything; its artifact is not a release qualification.
+The [Mac development package](macos-packaging.md) likewise preserves the fixed
+protected namespace, with a separate user-level Finder launcher and no activation.
 
 Failure history and proprietary Crucible campaigns remain in the private
 repository/VPS. Public source, ordinary regression tests and accurate qualification

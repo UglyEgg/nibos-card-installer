@@ -8,11 +8,13 @@ Installed-host authorization, portal transport and card operations still need qu
 ## AppImage inputs
 
 Build on the chosen oldest supported runtime baseline, with locked dependencies and the
-default features (never `dev-self-helper`). The current Fedora development build does not
+the desktop feature for the GUI (never `dev-self-helper`) and isolated host-component
+builds without desktop features. The current Fedora development build does not
 establish a portable distribution baseline.
 
 ```sh
-cargo build --release --locked --no-default-features --bins
+cargo build --release --locked --no-default-features --features desktop,standalone-core --bin nibos-card-installer
+cargo build --release --locked --no-default-features --features standalone-core --bin nibos-card-helper --bin nibos-card-broker
 python3 tools/package_linux.py appdir \
   --binary target/release/nibos-card-installer \
   --helper target/release/nibos-card-helper \
@@ -78,12 +80,15 @@ The tool stages only known source directories, not `.git`, `out`, card images or
 
 ```sh
 python3 tools/package_linux.py flatpak-source --output out/linux/flatpak-input
-flatpak-builder --user --force-clean --state-dir=out/linux/flatpak-state --repo=out/linux/flatpak-repo \
+flatpak-builder --user --jobs=1 --force-clean --state-dir=out/linux/flatpak-state --repo=out/linux/flatpak-repo \
   out/linux/flatpak-build \
   out/linux/flatpak-input/io.github.UglyEgg.NibosCardInstaller.json
 flatpak build-bundle out/linux/flatpak-repo out/linux/nibos-card-installer-preview.flatpak \
   io.github.UglyEgg.NibosCardInstaller
 ```
+
+Build containers without `/dev/fuse` can add `--disable-rofiles-fuse` to
+flatpak-builder. That changes build-cache handling, not the app's sandbox grants.
 
 Offline vendoring fails clearly if locked crates are absent; populate a build cache explicitly
 before retrying. Missing SDKs/extensions are build blockers, not reasons to install silently.

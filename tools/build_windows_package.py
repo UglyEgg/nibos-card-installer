@@ -84,15 +84,15 @@ def source(version):
     add(programs, 'Directory', Id='ApplicationProgramsFolder', Name='nibOS Card Installer')
     for name, identifier in [('nibos-card-installer.exe', 'Gui'), ('nibos-card-helper.exe', 'Helper'), ('LICENSE.txt', 'License')]:
         component = add(installed, 'Component', Id=identifier, Guid='*', Win64='yes')
-        add(component, 'File', Id=identifier + 'File', Source='$(var.Payload)/' + name, KeyPath='yes')
-    shortcut = add(installed, 'Component', Id='MenuShortcut', Guid='*', Win64='yes')
-    add(shortcut, 'Shortcut', Id='ApplicationShortcut', Directory='ApplicationProgramsFolder',
-        Name='nibOS Card Installer', Target='[#GuiFile]', WorkingDirectory='INSTALLFOLDER')
-    add(shortcut, 'RemoveFolder', Id='RemoveMenu', Directory='ApplicationProgramsFolder', On='uninstall')
-    add(shortcut, 'RegistryValue', Root='HKLM', Key='Software\\nibOS Card Installer',
-        Name='StartMenuShortcut', Type='integer', Value='1', KeyPath='yes')
+        file = add(component, 'File', Id=identifier + 'File', Source='$(var.Payload)/' + name, KeyPath='yes')
+        if identifier == 'Gui':
+            # A per-machine advertised entry uses this file's MSI key path.
+            # A non-advertised entry would require a per-user HKCU key (ICE43).
+            add(file, 'Shortcut', Id='ApplicationShortcut', Directory='ApplicationProgramsFolder',
+                Name='nibOS Card Installer', Advertise='yes', WorkingDirectory='INSTALLFOLDER')
+            add(component, 'RemoveFolder', Id='RemoveMenu', Directory='ApplicationProgramsFolder', On='uninstall')
     feature = add(product, 'Feature', Id='Complete', Title='nibOS Card Installer', Level='1', Absent='disallow')
-    for identifier in ('Gui', 'Helper', 'License', 'MenuShortcut'):
+    for identifier in ('Gui', 'Helper', 'License'):
         add(feature, 'ComponentRef', Id=identifier)
     # No custom action, service registration, GUI launch, raw-device access or
     # ACL weakening. The native Program Files ACL is checked again by the app.
