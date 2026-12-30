@@ -3,6 +3,7 @@ fn main() {
         cc::Build::new()
             .file("src/platform/macos_service.m")
             .file("src/platform/macos_authorization.m")
+            .file("src/platform/macos_namespace.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .flag("-Werror")
@@ -10,6 +11,7 @@ fn main() {
             .compile("nibos_macos_service");
         println!("cargo:rerun-if-changed=src/platform/macos_service.m");
         println!("cargo:rerun-if-changed=src/platform/macos_authorization.m");
+        println!("cargo:rerun-if-changed=src/platform/macos_namespace.m");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=Security");

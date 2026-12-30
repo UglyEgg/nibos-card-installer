@@ -25,6 +25,8 @@ pub mod macos_helper_entry;
 pub mod macos_lease;
 #[cfg(any(target_os = "macos", test))]
 pub mod macos_media;
+#[cfg(target_os = "macos")]
+pub mod macos_namespace;
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod metadata_process;
 pub mod native_bootstrap;

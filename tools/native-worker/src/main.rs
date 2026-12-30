@@ -18,6 +18,9 @@ pub mod macos_lease;
 #[cfg(target_os = "macos")]
 #[path = "../../../src/platform/macos_media.rs"]
 pub mod macos_media;
+#[cfg(target_os = "macos")]
+#[path = "../../../src/platform/macos_namespace.rs"]
+pub mod macos_namespace;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
 #[cfg(windows)]
