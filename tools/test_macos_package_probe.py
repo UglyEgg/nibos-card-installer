@@ -28,8 +28,8 @@ class MacPackageProbeTests(unittest.TestCase):
                 payload = b'owned unit-test package placeholder, never executable'
                 (inputs / filename).write_bytes(payload)
                 hashes = {}
-                for name, path in [('nibos-card-installer', root / 'target/debug/nibos-card-installer'),
-                                   ('nibos-card-helper', root / 'crates/native-helper/target/debug/nibos-card-helper')]:
+                for name, path in [('nibos-card-installer', root / 'out/macos-package-input/nibos-card-installer.app/Contents/MacOS/nibos-card-installer'),
+                                   ('nibos-card-helper', root / 'out/macos-package-input/nibos-card-installer.app/Contents/MacOS/nibos-card-helper')]:
                     path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(name.encode())
                     hashes[str(probe.package.PROTECTED_APP / 'Contents/MacOS' / name)] = hashlib.sha256(path.read_bytes()).hexdigest()
                 (inputs / 'package.json').write_text(json.dumps({'package': filename,
@@ -56,6 +56,34 @@ class MacPackageProbeTests(unittest.TestCase):
                     self.assertTrue(any('no concurrent cleanup' in str(item) for item in error.exception.exceptions))
                     command.assert_not_called()
                     self.assertEqual(run.call_count, 1)
+
+    def test_package_identity_uses_signed_bundle_and_rejects_unsigned_or_changed_payload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            hashes = {}
+            signed = root / 'out/macos-package-input/nibos-card-installer.app/Contents/MacOS'
+            signed.mkdir(parents=True)
+            for name in ('nibos-card-installer', 'nibos-card-helper'):
+                (signed / name).write_bytes(b'signed non-executable unit fixture ' + name.encode())
+                unsigned = root / 'target/debug' / name
+                unsigned.parent.mkdir(parents=True, exist_ok=True)
+                unsigned.write_bytes(b'pre-signing bytes ' + name.encode())
+                hashes[str(probe.package.PROTECTED_APP / 'Contents/MacOS' / name)] = probe.file_record(signed / name)['sha256']
+            report = {'payload_sha256': hashes}
+            with patch.object(probe, 'ROOT', root):
+                probe.verify_signed_source(report)
+                key = str(probe.package.PROTECTED_APP / 'Contents/MacOS/nibos-card-installer')
+                wrong = dict(hashes)
+                wrong[key] = probe.file_record(root / 'target/debug/nibos-card-installer')['sha256']
+                with self.assertRaises(RuntimeError):
+                    probe.verify_signed_source({'payload_sha256': wrong})
+                (signed / 'nibos-card-installer').write_bytes(b'changed after assembly')
+                with self.assertRaises(RuntimeError):
+                    probe.verify_signed_source(report)
+                (signed / 'nibos-card-installer').unlink()
+                (signed / 'nibos-card-installer').symlink_to(root / 'target/debug/nibos-card-installer')
+                with self.assertRaises(RuntimeError):
+                    probe.verify_signed_source(report)
 
     def test_unapproved_or_wrong_host_execution_cannot_reach_an_installer(self):
         script = Path(__file__).parent / 'native/macos_package_probe.py'
