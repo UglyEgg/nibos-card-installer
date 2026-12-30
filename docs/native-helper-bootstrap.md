@@ -13,7 +13,7 @@ Card operations remain disabled on both platforms.
 The GUI remains unprivileged. On macOS, Apple's `SMAppService` manages the fixed
 app-associated launch daemon. Registration is an explicit setup action subject to
 system approval; application startup, inventory and status never register a job.
-The daemon's only method is a fixed-size, read-only challenge/response. It accepts
+The packaged bootstrap daemon's method is a fixed-size, read-only challenge/response. It accepts
 four integers, not paths, files, commands, image data or device identifiers.
 
 The client uses the privileged system Mach-service namespace and verifies the
@@ -28,8 +28,10 @@ rejects before an `SMAppService` query or registration attempt. The first regist
 may return an error while recording pending approval; the report preserves that
 code alongside `approval_required`. That state does not mean the helper is active.
 
-This proves neither per-operation authorization nor device ownership. Those must
-be added before any write/backup/eject method. Registration or a successful root
+This proves neither per-operation authorization nor device ownership. The separate
+[staged operation service](native-installation.md) implements those boundaries
+and has installed source/absent-target rejection evidence; it remains separate
+from the packaged bootstrap service. Registration or a successful root
 probe cannot convert inventory observations into card authority. The existing
 same-user file session and Linux helper protocol retain their prior meanings.
 
@@ -75,10 +77,11 @@ The shipped native helper has its own minimal crate, `crates/native-helper`.
 It shares the actual platform entry points with the app but links no Slint UI.
 On Windows, build it with `RUSTFLAGS="-C target-feature=+crt-static"` and
 `--target x86_64-pc-windows-msvc`. Its version report must confirm the static CRT
-before the launcher can request elevation. The Mac helper still accepts only its
-bootstrap probe. The Windows helper additionally implements the bounded
-[installation dispatcher](native-installation.md); its desktop card actions are
-still disabled pending integration and qualification. Bootstrap success alone
+before the launcher can request elevation. The packaged Mac job still starts its
+bootstrap entry point; its separate operation entry is not activated by app launch
+or bundle assembly. Both native helpers additionally implement the staged bounded
+[installation dispatcher](native-installation.md); native desktop card actions are
+still disabled pending full qualification. Bootstrap success alone
 does not establish that either platform can install a card.
 
 `tools/native/helper_install_probe.py` and the opt-in

@@ -30,9 +30,11 @@ This establishes filesystem control and object binding, not publisher identity,
 runtime dependency safety, successful elevation or permission to access a card.
 The launcher retains this object through native process launch, compares the
 OS-returned process image with its native file identity, and requires that child
-to exit successfully. There is no privileged IPC or card dispatcher in this
-Windows bootstrap. Future IPC must authenticate the returned process handle,
-including when UAC uses another administrator account. Installation, standard-user UAC behavior and device
+to exit successfully. The bootstrap probe has no card dispatcher. The separate
+[staged operation controller](native-installation.md) authenticates its returned
+process and bounded channel and retains the same owner through cleanup.
+Standard-user UAC with alternate administrator credentials remains unqualified.
+Installation, standard-user UAC behavior and device
 admission remain separate qualification steps.
 
 The isolated native-worker test crate compiles this actual app module. Tests read

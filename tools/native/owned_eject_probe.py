@@ -79,6 +79,18 @@ def mac_probe(directory):
             raise RuntimeError('new owned eject image disappeared before its test')
         media.validate_mac_metadata(plistlib.loads(media.command('/usr/sbin/diskutil', 'info', '-plist', device)), device)
         raw = '/dev/r' + device.removeprefix('/dev/')
+        unproven = os.open(raw, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        try:
+            media.owned_control(unproven, 'macos_claimed_io::tests::owned_eject_rejects_unproven_exclusivity',
+                b'NIBOS_EJECT_EXCLUSIVE_CONTROL=unproven-rejected,released')
+        finally:
+            os.close(unproven)
+        # Transfer closes the preparation descriptor before the actual exclusive
+        # data constructor. Verify arbitration teardown leaves kernel exclusion.
+        media.owned_control(os.open(raw, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW),
+            'macos_claimed_io::tests::owned_eject_handoff_retains_exclusive_data',
+            b'NIBOS_EJECT_HANDOFF_CONTROL=claim-released,exclusive,contenders-rejected,data-closed',
+            transfer_preparation=True)
         contender = os.open(raw, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
             busy = eject_worker(os.open(raw, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW))
@@ -102,7 +114,8 @@ def mac_probe(directory):
             if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
                 raise RuntimeError('eject altered the owned backing file')
         result = {'busy_rejected': True, 'fresh_eject': ejected, 'owned_image_detached': True,
-                  'backing_file_unchanged': True}
+                  'backing_file_unchanged': True, 'unproven_exclusivity_rejected': True,
+                  'arbitration_handoff_retains_kernel_exclusion': True}
     except Exception as error:
         failures.append(error)
     try:

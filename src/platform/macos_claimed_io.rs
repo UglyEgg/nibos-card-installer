@@ -16,6 +16,9 @@ pub enum DataAccess {
     ReadOnly,
     ReadWrite,
 }
+// Only the successful O_EXLOCK constructor can produce this proof. A supplied
+// descriptor, claim or serialized intent cannot assert kernel exclusivity.
+struct ExclusiveData;
 
 fn raw_path(name: &str) -> io::Result<String> {
     let number = name
@@ -40,6 +43,7 @@ pub struct ClaimedIo {
     // Rust drops fields in declaration order: data closes before claim teardown.
     io: Option<SectorIo<NativeFile>>,
     claim: Option<Claim>,
+    exclusive: Option<ExclusiveData>,
 }
 impl ClaimedIo {
     /// Open once after preparation, before review/confirmation. Every preparation
@@ -64,7 +68,9 @@ impl ClaimedIo {
             .write(matches!(access, DataAccess::ReadWrite))
             .custom_flags(libc::O_EXLOCK | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(path)?;
-        Self::from_claimed(file, capacity, selected_registry_id, prepared_claim)
+        let mut data = Self::from_claimed(file, capacity, selected_registry_id, prepared_claim)?;
+        data.exclusive = Some(ExclusiveData);
+        Ok(data)
     }
     pub fn from_admitted(
         file: File,
@@ -96,6 +102,7 @@ impl ClaimedIo {
         Ok(Self {
             io: Some(io),
             claim: Some(claim),
+            exclusive: None,
         })
     }
     fn guarded<T>(
@@ -129,24 +136,43 @@ impl ClaimedIo {
     pub fn synchronize_incomplete(&mut self) -> io::Result<()> {
         self.guarded(|io| io.synchronize_incomplete())
     }
-    /// Eject through the held data capability, close it, then release the
-    /// arbitration claim. Never check media geometry after successful removal.
-    /// Both operation and teardown errors remain visible to the owner.
-    pub fn eject(mut self) -> io::Result<()> {
-        let operation = self.revalidate().and_then(|()| {
-            self.io
-                .take()
-                .ok_or_else(|| io::Error::other("data handle released"))?
-                .eject()
+    /// Transfer terminal ownership to the SAME exclusive descriptor. End the
+    /// arbitration actor before the intentional media removal: a successful
+    /// eject otherwise revokes its claim and falsely fails its health monitor.
+    /// O_EXLOCK protects the transition; no competing opener or mount is admitted.
+    fn prepare_eject(mut self) -> io::Result<SectorIo<NativeFile>> {
+        let ready = self.revalidate().and_then(|()| {
+            if self.exclusive.is_none() {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "eject requires proven exclusive data ownership",
+                ))
+            } else {
+                Ok(())
+            }
         });
-        let cleanup = self.release();
-        match (operation, cleanup) {
-            (Ok(()), result) => result,
-            (Err(error), Ok(())) => Err(error),
-            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
-                "eject failed: {error}; claim cleanup also failed: {cleanup}"
-            ))),
+        if let Err(primary) = ready {
+            return match self.release() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(io::Error::other(format!(
+                    "eject preparation failed: {primary}; cleanup also failed: {cleanup}"
+                ))),
+            };
         }
+        // Keep data open while joining arbitration teardown. A real lost claim
+        // still fails before any eject; do not ignore or reclassify that error.
+        self.claim
+            .take()
+            .ok_or_else(|| io::Error::other("claim released"))?
+            .release()?;
+        self.io
+            .take()
+            .ok_or_else(|| io::Error::other("data handle released"))
+    }
+    /// One consuming control after the ownership handoff. NativeFile checks the
+    /// exact retained insertion again. No claim/geometry check follows removal.
+    pub fn eject(self) -> io::Result<()> {
+        self.prepare_eject()?.eject()
     }
     /// Call flush/synchronize_incomplete first. Close the data descriptor before
     /// joining arbitration teardown; no detached claim reference can escape.
@@ -216,6 +242,64 @@ mod tests {
                 .kind(),
             io::ErrorKind::Interrupted
         );
+    }
+
+    #[test]
+    #[ignore = "requires a separately owned 64 MiB stdin capability on a disposable Mac runner"]
+    fn owned_eject_rejects_unproven_exclusivity() -> io::Result<()> {
+        use std::os::fd::AsFd;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let size = 64 * 1024 * 1024;
+        let (_, registry) = super::super::native_io::macos_binding::identity(&file, size, None)?;
+        let data = ClaimedIo::from_admitted(file, size, registry, crate::cancel::Token::default())?;
+        let error = data
+            .eject()
+            .expect_err("a supplied descriptor asserted exclusive ownership");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("proven exclusive"));
+        println!("NIBOS_EJECT_EXCLUSIVE_CONTROL=unproven-rejected,released");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires transferred owned 64 MiB stdin and parent-closed pipe gate"]
+    fn owned_eject_handoff_retains_exclusive_data() -> io::Result<()> {
+        use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let size = 64 * 1024 * 1024;
+        let (name, registry) = super::super::native_io::macos_binding::identity(&file, size, None)?;
+        let claim = Claim::acquire(&file, size, registry, true, crate::cancel::Token::default())?;
+        drop(file);
+        close_transferred_preparation()?;
+        let data = ClaimedIo::open_prepared(&name, size, registry, DataAccess::ReadOnly, claim)?;
+        let mut terminal = data.prepare_eject()?; // Actor is joined, claim released.
+        for path in [format!("/dev/{name}"), format!("/dev/r{name}")] {
+            for writable in [false, true] {
+                let error = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(writable)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                    .open(&path)
+                    .expect_err("eject handoff admitted a competing open");
+                assert_eq!(error.raw_os_error(), Some(libc::EBUSY));
+            }
+        }
+        terminal.revalidate()?;
+        drop(terminal); // No eject in this control; the next fresh operation tests it.
+        println!(
+            "NIBOS_EJECT_HANDOFF_CONTROL=claim-released,exclusive,contenders-rejected,data-closed"
+        );
+        Ok(())
     }
 
     #[test]

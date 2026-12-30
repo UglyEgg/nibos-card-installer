@@ -14,7 +14,9 @@ The `native-owned-media.yml` workflow is activated only on the dedicated
 development pushes and PRs cannot trigger native disk I/O. Manual dispatch, where
 available, also requires its confirmation input. The dedicated branch must advance
 only from a software-checked candidate; source changes are developed and checked
-on the normal development branch first. Source/ABI checks alone never authorize a
+in the normal development checkout first. The focused workflow requires native
+worker lint, component tests and ABI checks before creating media. Full desktop
+CI remains a separate development/release gate. Source/ABI checks alone never authorize a
 live run or qualify raw I/O.
 
 ## Exact proposed operation
@@ -55,8 +57,18 @@ exactly one whole-disk entity and its sole `s1` child in the owning attachment.
 Whole-device capacity/identity and child parentage are checked independently.
 Both filesystem fixtures require successful mounting before the rejection test
 and after ownership release. No fixture is enlarged or reused as a fallback.
+The ordinary whole-writer controls use separate new 64 MiB images; their
+asynchronous partition reprobes must not precede a positive exclusive transition
+on the same image. Those controls qualify only deficient writer-open acceptance
+and explicit detach, rather than a positive remount or exclusive lease.
 The VHD backing file is not a flat raw image, so Windows reports only native-handle
 readback, not an independent backing-file digest claim.
+
+The separate [terminal eject fixture](native-installation.md#owned-media-eject-fixture-pending-native-results)
+also uses only new 64 MiB media and transferred capabilities. Initial Windows
+driver-control acceptance and cleanup do not establish physical-reader removal;
+Mac eject remains unresolved. A passing earlier I/O candidate does not override
+a later failed or unqualified eject result.
 
 Any unknown ownership or topology blocks writing. No existing target is accepted
 as a retry fallback. Cleanup failures fail the test; a backing file is not deleted

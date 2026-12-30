@@ -436,8 +436,14 @@ The Darwin request number is checked against the runner's SDK header.
 This is an internal primitive, not an enabled desktop feature. Its caller must
 independently admit the target, hold the appropriate native claim and volume
 locks, unmount without force, and complete any outstanding synchronization.
-The lease layer closes data and explicitly releases the Mac arbitration claim or
-Windows volume locks after the terminal operation, including driver refusal.
+Windows closes data and explicitly releases volume locks after the terminal
+operation, including driver refusal. Mac eject requires the private proof made
+only by the successful `O_EXLOCK` data constructor. It first joins arbitration
+teardown while keeping that same exclusive handle open, then issues the terminal
+control through it. This prevents intentional removal from being misreported as
+a lost arbitration claim. A genuinely failed claim still rejects before eject;
+ordinary write/backup claim monitoring is unchanged. Supplied descriptors cannot
+assert this exclusive-data proof. No lock is relaxed or error silently ignored.
 Both primary and cleanup errors are retained. A shared transaction checks the
 live lease and lets cancellation win before its commit boundary. After commit,
 the terminal driver result wins over late cancellation. On any native eject
@@ -474,14 +480,19 @@ they do not establish actual driver ejection, consent dialogs or physical remova
 ## Owned-media eject fixture (pending native results)
 
 The separately approved virtual-media workflow adds another new 64 MiB image
-for eject testing. Its CI-only worker consumes the inherited raw capability,
-waits on a distinct pipe until the parent closes its copy, then performs one
-terminal eject without reopening a device path. The Windows test tool adds only
+for eject testing. Its CI-only worker consumes the inherited preparation capability
+and waits on a distinct pipe until the parent closes its copy. Mac then uses the
+actual prepared-data constructor to open the same registry-bound target exclusively
+under its retained claim; no arbitrary pathname is accepted. The terminal data
+handle is never reopened or substituted. Windows uses its inherited data handle.
+The Windows test tool adds only
 the SDK console API feature needed to own inherited standard input; the shipped
 helper dependency graph is unchanged. Local tests cover transfer cleanup and
 reject incomplete or contradictory fixture results.
 
-The Mac fixture first requires busy rejection with a deliberate competing open.
+Mac controls reject unproven exclusivity and verify that arbitration handoff
+still rejects raw/block competing opens through the retained kernel exclusion.
+The fixture then requires busy rejection with a deliberate competing open.
 It then closes that contender and starts a separate fresh operation, requiring
 actual owned-image detachment and an unchanged backing-file hash. Cleanup
 refreshes the exact new image-to-device mapping rather than trusting an old BSD
@@ -500,8 +511,9 @@ separate owned-container cleanup; the VHD container itself remained attached
 after the control. This is not physical-reader qualification. The Mac campaign
 is still unresolved: Apple Silicon stopped in the earlier partition exclusivity
 fixture, while Intel reached eject and returned a terminal error without a raw
-OS code. Fixture diagnostics now retain that bounded error without accepting it
-as a successful or qualified result.
+OS code. The diagnostic rerun identified `Disk Arbitration claim was lost` during
+post-eject teardown. The explicit exclusive-handle handoff corrects that lifecycle;
+its new native controls and successful image removal still await results.
 
 Nonexclusive whole-writer controls use separate new images from the positive
 exclusive-open tests. Even opening and closing an ordinary whole-disk writer can

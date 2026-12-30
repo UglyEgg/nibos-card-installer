@@ -1,6 +1,8 @@
 //! The parent-created 64 MiB virtual medium arrives on stdin. This terminal test
-//! owns that inherited handle, waits for parent closure, and never reopens a path.
-//! This is not production admission or an installer command.
+//! owns that inherited handle and waits for parent closure. Mac preparation then
+//! opens the same registry-bound disk exclusively under its retained claim, using
+//! the actual prepared-data constructor. No caller pathname is accepted. This is
+//! not production admission or an installer command.
 use std::{
     fs::File,
     io::{self, Read},
@@ -87,16 +89,25 @@ pub(super) fn run() -> io::Result<serde_json::Value> {
     }
     drop(gate);
     #[cfg(target_os = "macos")]
-    let result = {
-        let (_, registry) = crate::native_io::macos_binding::identity(&file, super::SIZE, None)?;
-        crate::macos_claimed_io::ClaimedIo::from_admitted(
-            file,
+    let result = (|| {
+        let (name, registry) = crate::native_io::macos_binding::identity(&file, super::SIZE, None)?;
+        let claim = crate::macos_claim::Claim::acquire(
+            &file,
             super::SIZE,
             registry,
+            true,
             crate::cancel::Token::default(),
+        )?;
+        drop(file); // Parent and actor clones are already closed as well.
+        crate::macos_claimed_io::ClaimedIo::open_prepared(
+            &name,
+            super::SIZE,
+            registry,
+            crate::macos_claimed_io::DataAccess::ReadOnly,
+            claim,
         )?
         .eject()
-    };
+    })();
     #[cfg(windows)]
     let result = crate::native_io::NativeFile::from_opened(file, super::SIZE)?.eject();
     let error_detail = result
