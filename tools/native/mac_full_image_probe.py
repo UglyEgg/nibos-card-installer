@@ -136,13 +136,15 @@ def probe():
             if fd is not None: os.close(fd)
     settled, failures, observations=True,[],[]
     try:
-        for image in document['images']:
+        for edition,image in enumerate(document['images'],1):
+            full.checkpoint('image_write_start',edition)
             fd=opened(True); settled=False
             result=full.transferred_worker(worker,image,fd)
             receipt=full.validate_result(result,image)
             settled=True  # Retained process exited and product lease release succeeded.
             if receipt['outcome']!='complete' or receipt['card_may_be_incomplete'] or receipt.get('error') is not None:
                 raise RuntimeError('owned full-image transaction did not complete')
+            full.checkpoint('image_released',edition)
             reader=opened(False)
             try:
                 digest=full.read_digest(reader,image['raw_bytes'])
@@ -160,11 +162,14 @@ def probe():
             observations.append({'image':image['name'],'raw_bytes':image['raw_bytes'],'raw_sha256':digest,
                 'native_transaction_completed':True,'independent_all_image_bytes_matched':True,
                 'backing_file_bytes_matched':True,'fresh_data_markers_cleared':True,'shared_release_completed':True})
+            full.checkpoint('image_verified',edition)
+            full.checkpoint('provision_write_start',edition)
             fd=opened(True); settled=False
             receipt=full.validate_result(full.transferred_worker(worker,image,fd,'complete'),image,'complete')
             settled=True
             if receipt['outcome']!='complete' or receipt['card_may_be_incomplete'] or receipt.get('error') is not None:
                 raise RuntimeError('provisioned full-image transaction did not complete')
+            full.checkpoint('provision_released',edition)
             reader=opened(False)
             try: observations[-1]['provisioning']=full.verify_provisioned(reader,image)
             finally: os.close(reader)
@@ -172,6 +177,7 @@ def probe():
             with backing.open('rb',buffering=0) as stream:
                 full.verify_provisioned(stream.fileno(),image)
             observations[-1]['provisioning']['backing_file_matched']=True
+            full.checkpoint('provision_verified',edition)
         import full_backup_probe
         backup_state={'settled':True}
         try: backup=full_backup_probe.checks(worker,opened,backup_state)

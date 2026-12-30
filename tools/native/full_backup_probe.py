@@ -97,15 +97,18 @@ def checks(worker,opened,state):
     if os.path.lexists(DIRECTORY): raise RuntimeError('preserve an existing backup fixture namespace')
     if shutil.disk_usage(full.ROOT/'out').free<full.CAPACITY+1024*full.MIB:
         raise RuntimeError('whole-card backup needs measured capacity plus 1 GiB free after image writes')
+    full.checkpoint('backup_hash_start')
     reader=opened(False)
     try: expected=full.read_digest(reader,full.CAPACITY)
     finally: os.close(reader)
     for interrupt in (False,True):
+        full.checkpoint('backup_interrupt_start' if interrupt else 'backup_capture_start')
         fd=opened(False); state['settled']=False
         command='--owned-backup-interrupt' if interrupt else '--owned-backup-complete'
         value=full.transferred_command(worker,[command],fd)
         result_scope(value,expected,interrupt)
         state['settled']=True  # Exact process exited; its actual RO source release completed.
+        full.checkpoint('backup_interrupt_released' if interrupt else 'backup_released')
         if interrupt:
             original=folder_identity(DIRECTORY)
             if any(DIRECTORY.iterdir()): raise RuntimeError('interrupted backup left staged or completed output')
@@ -114,10 +117,13 @@ def checks(worker,opened,state):
         else:
             verification=verify_archive(DIRECTORY,expected)
             remove_verified(DIRECTORY,verification)
+            full.checkpoint('backup_verified')
+    full.checkpoint('backup_unchanged_check')
     reader=opened(False)
     try:
         if full.read_digest(reader,full.CAPACITY)!=expected: raise RuntimeError('backup changed the owned card bytes')
     finally: os.close(reader)
+    full.checkpoint('backup_complete')
     return {'raw_bytes':full.CAPACITY,'raw_sha256':expected,'whole_capacity_capture_and_archive_verified':True,
             'independent_xz_and_manifest_verified':True,'interrupted_after_bytes':full.MIB,
             'interrupted_archive_and_manifest_absent':True,'card_bytes_unchanged':True,

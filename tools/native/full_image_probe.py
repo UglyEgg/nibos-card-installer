@@ -28,6 +28,19 @@ MIB = 1024**2
 PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN5ZmKEUPNxLeq8mi7VYyk9F1oj1bV0G9Ae/s+H7Osnx nibos-ci'
 
 
+def checkpoint(stage, edition=None):
+    """Bounded diagnostic milestones only; never a receipt or cleanup authority."""
+    stages={'image_write_start','image_released','image_verified',
+            'provision_write_start','provision_released','provision_verified',
+            'backup_hash_start','backup_capture_start','backup_released',
+            'backup_verified','backup_interrupt_start','backup_interrupt_released',
+            'backup_unchanged_check','backup_complete'}
+    if stage not in stages or (edition is not None and (type(edition) is not int or edition not in (1,2))):
+        raise ValueError('unsupported owned-media checkpoint')
+    print(json.dumps({'owned_media_checkpoint':stage,'edition':edition},sort_keys=True),
+          file=sys.stderr,flush=True)
+
+
 def hosted():
     media.require_hosted_runner(os.environ)
     if sys.platform not in ('win32', 'darwin'):
@@ -339,7 +352,8 @@ def probe():
         checked(api['attach'](handle,None,6,0,C.byref(attach),None),'owned VHD attachment')
         attached=True; expected=physical()
         if expected is None: raise RuntimeError('owned VHD attachment returned no disk')
-        for image in document['images']:
+        for edition,image in enumerate(document['images'],1):
+            checkpoint('image_write_start',edition)
             fd=opened(True)
             settled=False
             result=transferred_worker(worker,image,fd)
@@ -347,6 +361,7 @@ def probe():
             settled=True  # Exact worker exited and shared transaction reported release.
             if (receipt.get('outcome')!='complete' or receipt['card_may_be_incomplete']
                     or receipt.get('error') is not None): raise RuntimeError('full-image transaction failed: '+str(receipt.get('error'))[:512])
+            checkpoint('image_released',edition)
             reader=opened(False)
             try:
                 digest=read_digest(reader,image['raw_bytes'])
@@ -356,14 +371,18 @@ def probe():
             observations.append({'image':image['name'],'raw_bytes':image['raw_bytes'],'raw_sha256':digest,
                 'native_transaction_completed':True,'independent_all_image_bytes_matched':True,
                 'fresh_data_markers_cleared':True,'shared_release_completed':True})
+            checkpoint('image_verified',edition)
+            checkpoint('provision_write_start',edition)
             fd=opened(True); settled=False
             receipt=validate_result(transferred_worker(worker,image,fd,'complete'),image,'complete')
             settled=True
             if receipt['outcome']!='complete' or receipt['card_may_be_incomplete'] or receipt.get('error') is not None:
                 raise RuntimeError('provisioned full-image transaction did not complete')
+            checkpoint('provision_released',edition)
             reader=opened(False)
             try: observations[-1]['provisioning']=verify_provisioned(reader,image)
             finally: os.close(reader)
+            checkpoint('provision_verified',edition)
         import full_backup_probe
         backup_state={'settled':True}
         try: backup=full_backup_probe.checks(worker,opened,backup_state)

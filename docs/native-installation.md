@@ -107,9 +107,12 @@ The ARM Mac job in that run also passed full-size capture, independent archive
 verification, interrupted capture without output, unchanged card bytes and
 removal of the original image and owned backup files. Its artifact additionally
 confirms both editions' provisioned raw-device and backing-file observations.
-The Intel Mac full-size result remains pending. This composition does not
-qualify the installed helper's authenticated transport, normal OS consent or a
-physical card reader.
+The Intel Mac job was cancelled near its 60-minute job budget during the media
+step, without a completion artifact. Its full-size backup and cleanup remain
+unqualified. Future jobs have a 120-minute overall budget and bounded diagnostic
+milestones; individual child deadlines and refusal to clean up an unknown
+writer are unchanged. This composition does not qualify the installed helper's
+authenticated transport, normal OS consent or a physical card reader.
 
 Native backup capture reads storage in bounded 1 MiB blocks, separately from the
 16 KiB transport-frame limit. The output adapter splits larger writes, checking

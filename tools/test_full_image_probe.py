@@ -18,6 +18,21 @@ fixture=importlib.util.module_from_spec(spec); spec.loader.exec_module(fixture)
 
 
 class FullImageProbeTests(unittest.TestCase):
+    def test_checkpoints_are_bounded_metadata_and_do_not_replace_receipts(self):
+        import contextlib,io
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output),patch.object(fixture.sys,'stderr',new=io.StringIO()) as diagnostic:
+            fixture.checkpoint('image_write_start',1)
+            self.assertEqual(json.loads(diagnostic.getvalue()),
+                {'owned_media_checkpoint':'image_write_start','edition':1})
+            self.assertEqual(output.getvalue(),'')
+            before=diagnostic.getvalue()
+            for stage,edition in [('secret-value',None),('image_released',True),('image_released',3)]:
+                with self.assertRaises(ValueError): fixture.checkpoint(stage,edition)
+            self.assertEqual(diagnostic.getvalue(),before)
+        with self.assertRaises(RuntimeError):
+            fixture.validate_result({'owned_media_checkpoint':'image_released','edition':1},{})
+
     def test_provisioning_oracle_checks_all_inputs_and_rejects_nonboot_changes(self):
         from test_fat_provision_observer import FatProvisionObserverTests
         with tempfile.TemporaryDirectory() as temporary:
