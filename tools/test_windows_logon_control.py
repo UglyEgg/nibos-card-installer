@@ -50,7 +50,7 @@ class NativeStartupControlTests(unittest.TestCase):
         self.assertEqual(native.kernel.CloseHandle.call_count, 2)
         arguments = native.adv.CreateProcessWithTokenW.call_args.args
         self.assertEqual(arguments[4], 0x08000404)
-        self.assertTrue(arguments[2].endswith('out/windows-logon-control/control.exe'))
+        self.assertEqual(Path(arguments[2]), fixture.ROOT / 'out/windows-logon-control/control.exe')
 
     def test_unknown_resumed_native_control_never_kills_or_claims_completion(self):
         native = self.native(wait=258)
