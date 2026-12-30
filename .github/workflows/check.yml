@@ -40,6 +40,8 @@ jobs:
       - run: cargo run --locked --manifest-path tools/native-worker/Cargo.toml -- --build-info
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Verify both current official images through the real app and an independent XZ oracle
+        env:
+          NIBOS_RELEASE_API_TOKEN: ${{ github.token }}
         run: |
           cargo build --locked --bin nibos-card-installer
           python3 tools/native/current_release_probe.py --binary target/debug/nibos-card-installer > current-release-linux.json
@@ -94,6 +96,8 @@ jobs:
       - name: Read-only frontend identity
         run: cargo run --locked --bin nibos-card-installer -- --build-info > build-info.json
       - name: Verify both current official images through the real native app
+        env:
+          NIBOS_RELEASE_API_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           binary=target/debug/nibos-card-installer

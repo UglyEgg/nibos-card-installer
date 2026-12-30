@@ -44,6 +44,7 @@ jobs:
       - name: Check the packaged entry point without FUSE, a helper install or media access
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          NIBOS_RELEASE_API_TOKEN: ${{ github.token }}
         run: |
           out/linux-package/nibos-card-installer-linux-x86_64-development.AppImage --build-info > out/linux-package/build-info.json
           python -c "import json; d=json.load(open('out/linux-package/build-info.json')); assert d['os']=='linux' and d['arch']=='x86_64' and d['debug'] is False and d['dev_self_helper'] is False and d['protocol']=='1'"

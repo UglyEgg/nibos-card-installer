@@ -58,6 +58,13 @@ Implementation can proceed while hosted jobs wait, but pending or cancelled jobs
 supply no native runtime evidence. Distinguish fixture failures from product
 failures. Unknown cleanup or a lost terminal receipt is never success.
 
+The current-image CI probe optionally uses the workflow's read-only token for
+its exact upstream release-API request, avoiding shared-runner anonymous rate
+limits. API redirects are refused; neither asset/CDN requests nor the inspected
+application receive that credential. Local runs need no token. A rate-limited
+metadata query is an incomplete compatibility check, never image rejection or
+a passing result.
+
 ## Execution constraints and external gates
 
 The owner has no Mac or Windows machine. Hosted runners provide native compilation,

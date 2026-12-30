@@ -2,10 +2,13 @@ import copy
 import hashlib
 import importlib.util
 import lzma
+import http.server
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
+import urllib.request
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('current_release_probe', Path(__file__).parent / 'native/current_release_probe.py')
@@ -14,6 +17,60 @@ spec.loader.exec_module(probe)
 
 
 class CurrentReleaseProbeTests(unittest.TestCase):
+    def test_ci_credential_is_scoped_to_the_exact_metadata_request(self):
+        class Reply:
+            def geturl(self): return probe.API
+        with patch.dict(probe.os.environ, {'NIBOS_RELEASE_API_TOKEN': 'owned-fake-token'}):
+            with patch.object(probe.urllib.request, 'build_opener') as build:
+                build.return_value.open.return_value = Reply()
+                probe.response(probe.API)
+                request = build.return_value.open.call_args.args[0]
+                self.assertEqual(request.get_header('Authorization'), 'Bearer owned-fake-token')
+                self.assertNotIn('Authorization', request.headers)
+                self.assertIsInstance(build.call_args.args[0], probe.ReleaseApiRedirect)
+            for url in (probe.BASE + 'v1.0.0-beta5/SHA256SUMS',
+                        probe.API + '&other=1', 'https://api.github.com.example.invalid/releases'):
+                with patch.object(probe.urllib.request, 'urlopen') as opened:
+                    opened.return_value.geturl.return_value = url
+                    probe.response(url)
+                    self.assertIsNone(opened.call_args.args[0].get_header('Authorization'))
+
+    def test_unauthenticated_metadata_still_works_without_a_ci_credential(self):
+        with patch.dict(probe.os.environ, {}, clear=True), patch.object(probe.urllib.request, 'build_opener') as build:
+            build.return_value.open.return_value.geturl.return_value = probe.API
+            probe.response(probe.API)
+            self.assertIsNone(build.return_value.open.call_args.args[0].get_header('Authorization'))
+
+    def test_real_redirect_transport_cannot_forward_the_ci_credential(self):
+        observed = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_GET(self):
+                observed.append((self.path, self.headers.get('Authorization')))
+                self.send_response(302 if self.path == '/releases' else 200)
+                if self.path == '/releases': self.send_header('Location', '/redirected')
+                self.end_headers()
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        try:
+            url = 'http://127.0.0.1:' + str(server.server_port) + '/releases'
+            # Known-bad ordinary urllib transport really forwards a regular
+            # Authorization header. The same local receiver must see no second
+            # request when the actual probe uses its no-redirect API transport.
+            request = urllib.request.Request(url, headers={'Authorization': 'Bearer owned-fake-token'})
+            with urllib.request.urlopen(request, timeout=2): pass
+            self.assertEqual(observed, [('/releases', 'Bearer owned-fake-token'),
+                                        ('/redirected', 'Bearer owned-fake-token')])
+            observed.clear()
+            with patch.object(probe, 'API', url), patch.dict(probe.os.environ, {'NIBOS_RELEASE_API_TOKEN': 'owned-fake-token'}):
+                with self.assertRaisesRegex(RuntimeError, 'metadata redirect refused'):
+                    probe.response(url)
+            self.assertEqual(observed, [('/releases', 'Bearer owned-fake-token')])
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=2)
+        self.assertFalse(thread.is_alive())
+
     def catalog(self):
         tag = 'v1.0.0-beta5'
         names = ['dslot-1.0.0-beta5-rg-ds-plus.img.xz', 'nibos-1.0.0-beta5-rg-ds-plus.img.xz', 'SHA256SUMS']
@@ -62,9 +119,10 @@ class CurrentReleaseProbeTests(unittest.TestCase):
                        subprocess.CompletedProcess([], 1, b'', b'unrelated failure')):
             with patch.object(probe.subprocess, 'run', return_value=result), self.assertRaises(RuntimeError):
                 probe.inspect(Path('app'), Path('image'), Path('wrong-sums'), successful=False)
-        with patch.object(probe.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'image SHA-256 does not match SHA256SUMS')) as run:
+        with patch.dict(probe.os.environ, {'NIBOS_RELEASE_API_TOKEN': 'owned-fake-token'}), patch.object(probe.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'image SHA-256 does not match SHA256SUMS')) as run:
             probe.inspect(Path('app'), Path('image'), Path('wrong-sums'), successful=False)
             self.assertEqual(run.call_args.args[0], ['app', '--inspect', 'image', 'wrong-sums'])
+            self.assertNotIn('NIBOS_RELEASE_API_TOKEN', run.call_args.kwargs['env'])
 
 
 if __name__ == '__main__':

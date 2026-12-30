@@ -22,10 +22,26 @@ MAX_RAW = 32 * 1024 * 1024 * 1024
 CHUNK = 1024 * 1024
 
 
+class ReleaseApiRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError('release metadata redirect refused')
+
+
 def response(url):
     request = urllib.request.Request(url, headers={'User-Agent': 'nibos-card-installer-compatibility',
                                                   'Accept': 'application/vnd.github+json'})
-    result = urllib.request.urlopen(request, timeout=30)
+    if url == API:
+        # Workflow-provided read-only credential, never an ambient developer
+        # token. Keep it on this exact metadata request, not asset/CDN requests.
+        token = os.environ.get('NIBOS_RELEASE_API_TOKEN')
+        if token:
+            request.add_unredirected_header('Authorization', 'Bearer ' + token)
+        result = urllib.request.build_opener(ReleaseApiRedirect()).open(request, timeout=30)
+        if result.geturl() != API:
+            result.close()
+            raise RuntimeError('release metadata endpoint changed')
+    else:
+        result = urllib.request.urlopen(request, timeout=30)
     if not result.geturl().startswith('https://'):
         result.close()
         raise RuntimeError('download left HTTPS')
@@ -109,7 +125,9 @@ def independent_expansion(path):
 
 def inspect(binary, image, sums, successful=True):
     result = subprocess.run([str(binary), '--inspect', str(image), str(sums)],
-                            capture_output=True, timeout=300)
+                            capture_output=True, timeout=300,
+                            env={key: value for key, value in os.environ.items()
+                                 if key != 'NIBOS_RELEASE_API_TOKEN'})
     if len(result.stdout) > 16384 or len(result.stderr) > 16384:
         raise RuntimeError('inspection output exceeds its bound')
     if successful:
