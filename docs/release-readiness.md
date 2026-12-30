@@ -107,7 +107,9 @@ stage additionally passed a read-only backup of the complete 8 GiB provisioned
 fixture, independent archive/manifest validation, interrupted capture without
 published output, unchanged source bytes and cleanup in
 [run 52806260960](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52806260960).
-Native Mac full-size backup remains pending.
+The ARM Mac job in that same run passed full-size backup and interruption,
+including independent archive verification, unchanged source bytes and original
+image/backup-file cleanup. Intel Mac full-size backup remains pending.
 
 Candidate `976b4a1` passed the [four-platform software and current-image checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351666),
 including both official beta 5 editions and independent expanded-image checks.

@@ -44,7 +44,7 @@ impl Read for Input<'_> {
             return Ok(0);
         }
         loop {
-            self.cancel.check().map_err(io::Error::other)?;
+            self.cancel.check_io()?;
             let n = self.pending.read(bytes)?;
             if n > 0 {
                 self.remaining -= n as u64;
@@ -239,6 +239,27 @@ pub(crate) fn stage<C: SelectionIntent, O: OperationOwner>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_reader_preserves_typed_cause_and_pending_bytes() {
+        let token = cancel::Token::default();
+        let (_send, receive) = mpsc::channel();
+        let terminal = RefCell::new(None);
+        let mut input = Input {
+            receive: &receive,
+            terminal: &terminal,
+            pending: io::Cursor::new(vec![17; 512]),
+            remaining: 512,
+            cancel: &token,
+        };
+        token.request();
+        let mut bytes = [99; 512];
+        let error = input.read(&mut bytes).unwrap_err();
+        assert!(cancel::is_cancelled(&anyhow::Error::new(error)));
+        assert_eq!(bytes, [99; 512]);
+        assert_eq!(input.remaining, 512);
+        assert_eq!(input.pending.position(), 0);
+        assert!(terminal.borrow().is_none());
+    }
     use crate::{
         native_backup::ReadLease,
         native_stream::{self, Channel, Opening, tests::Memory},

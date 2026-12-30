@@ -78,7 +78,7 @@ impl<T: Channel> Write for Output<'_, T> {
         if bytes.is_empty() {
             return Ok(0);
         }
-        self.state.cancel.check().map_err(io::Error::other)?;
+        self.state.cancel.check_io()?;
         let count = bytes.len().min(crate::native_stream::SOURCE_CHUNK);
         let bytes = &bytes[..count];
         ensure_chunk(bytes).map_err(io::Error::other)?;

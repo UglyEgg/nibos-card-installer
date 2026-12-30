@@ -180,7 +180,7 @@ impl Read for Input {
             return Ok(0);
         }
         loop {
-            self.state.check().map_err(io::Error::other)?;
+            self.state.token.check_io()?;
             let n = self.current.read(buffer)?;
             if n > 0 {
                 return Ok(n);
@@ -633,6 +633,28 @@ impl Channel for crate::native_unix::AnonymousStream {
 pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
+    #[test]
+    fn io_boundary_upload_cancellation_preserves_typed_cause_and_pending_bytes() {
+        let (_send, receive) = mpsc::channel();
+        let state = Arc::new(State {
+            cancel: AtomicBool::new(false),
+            protocol_failed: AtomicBool::new(false),
+            token: cancel::Token::default(),
+            stop: Arc::new(AtomicBool::new(false)),
+            phase: AtomicU8::new(0),
+        });
+        state.cancel();
+        let mut input = Input {
+            receive,
+            state,
+            current: io::Cursor::new(vec![17; 512]),
+        };
+        let mut bytes = [99; 512];
+        let error = input.read(&mut bytes).unwrap_err();
+        assert!(cancel::is_cancelled(&anyhow::Error::new(error)));
+        assert_eq!(bytes, [99; 512]);
+        assert_eq!(input.current.position(), 0);
+    }
     pub(crate) struct Memory {
         send: mpsc::SyncSender<Vec<u8>>,
         receive: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,

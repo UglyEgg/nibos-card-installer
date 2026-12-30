@@ -41,6 +41,15 @@ impl Token {
             Ok(())
         }
     }
+    /// Keep the concrete cause as the I/O payload. Wrapping an anyhow::Error
+    /// here hides Cancelled from the standard error chain and get_ref().
+    pub(crate) fn check_io(&self) -> io::Result<()> {
+        if self.is_requested() {
+            Err(io::Error::other(Cancelled))
+        } else {
+            Ok(())
+        }
+    }
     pub fn commit(&self) -> Result<()> {
         match self
             .0
@@ -214,6 +223,27 @@ impl<W: AsRawFd> Drop for Writer<'_, W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn io_boundary_preserves_cancellation_without_reclassifying_other_failures() {
+        let token = Token::default();
+        token.check_io().unwrap();
+        token.request();
+        let error = token.check_io().unwrap_err();
+        assert!(error.get_ref().unwrap().is::<Cancelled>());
+        assert!(is_cancelled(
+            &anyhow::Error::new(error).context("stream failed")
+        ));
+        for kind in [
+            io::ErrorKind::Other,
+            io::ErrorKind::UnexpectedEof,
+            io::ErrorKind::BrokenPipe,
+        ] {
+            assert!(!is_cancelled(&anyhow::Error::new(io::Error::new(
+                kind,
+                "operation cancelled"
+            ))));
+        }
+    }
     #[test]
     fn publication_and_cancel_have_one_winner() {
         let token = Token::default();

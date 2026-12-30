@@ -103,8 +103,13 @@ passed capture of the actual 8 GiB provisioned fixture, independent XZ/manifest
 verification, interruption after 1 MiB with no published output, unchanged card
 bytes and exact VHD/backup-file removal in
 [run 52806260960](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52806260960).
-The native Mac full-size backup results remain pending. This composition does not qualify the installed helper's
-authenticated transport, normal OS consent or a physical card reader.
+The ARM Mac job in that run also passed full-size capture, independent archive
+verification, interrupted capture without output, unchanged card bytes and
+removal of the original image and owned backup files. Its artifact additionally
+confirms both editions' provisioned raw-device and backing-file observations.
+The Intel Mac full-size result remains pending. This composition does not
+qualify the installed helper's authenticated transport, normal OS consent or a
+physical card reader.
 
 Native backup capture reads storage in bounded 1 MiB blocks, separately from the
 16 KiB transport-frame limit. The output adapter splits larger writes, checking
