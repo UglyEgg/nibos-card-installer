@@ -153,7 +153,8 @@ def probe():
         if process.returncode or output or errors:
             raise RuntimeError('held code owner did not reject restoration and close')
         # Same separately approved root helper lifecycle scope; the fixture can
-        # only echo a nonce. It never receives forms, files or disk operations.
+        # echo a nonce and reject a deliberately invalid right. Its worker factory
+        # aborts if admission is reached; no valid grant, prompt or disk operation.
         existing = subprocess.run([SUDO, '-n', '/bin/launchctl', 'print', 'system/' + SERVICE],
                                   capture_output=True, timeout=30)
         if len(existing.stdout) + len(existing.stderr) > 16384 or existing.returncode == 0 or b'Could not find service' not in existing.stdout + existing.stderr:
@@ -175,6 +176,7 @@ def probe():
         command(SUDO, '-n', '/bin/launchctl', 'bootstrap', 'system', job)
         bootstrapped = True
         command(files[0], '--authenticated-probe')
+        command(files[0], '--reject-invalid-operation')
         command(FIXTURES / 'peer-stranger')
         command(files[0], '--authenticated-probe')
 
@@ -227,7 +229,8 @@ def probe():
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
-            'owned_namespace_removed': True, 'authorization_services_called': False,
+            'owned_namespace_removed': True, 'authorization_services_called': True,
+            'invalid_authorization_operation_rejected': True, 'valid_authorization_granted': False,
             'physical_operations_available': False, 'host_block_devices_opened': False}
 
 

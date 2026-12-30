@@ -3,8 +3,8 @@
 `platform::macos_authorization` implements scoped Authorization Services reference
 ownership. It is not connected to the bootstrap service or GUI card actions yet.
 It does not authenticate a caller, choose media or grant a device capability.
-An authenticated operation dispatcher and installed application trust policy
-remain required before using it for installation, backup or eject.
+The staged dispatcher and protected installed-code policy described below are
+not yet a qualified GUI backend for installation, backup or eject.
 
 After explicit operation review, an unprivileged application worker can request
 the fixed `system.privilege.admin` right. The bridge rejects root and unbundled
@@ -17,8 +17,8 @@ No authorization database rule, account or system policy is changed.
 
 The helper-side claim requires root and can only validate that existing right.
 It sets neither interaction nor extension flags: it cannot prompt or grant a
-missing right on behalf of the controller. The future dispatcher must bind the
-form to its authenticated connection and one admitted operation. An external
+missing right on behalf of the controller. The staged dispatcher binds the form to its authenticated connection and one
+admitted operation. An external
 form is a bearer credential, not proof of the sender's identity or card consent.
 It must never appear in argv, environment variables, files or diagnostics.
 
@@ -77,3 +77,10 @@ requesting a right, registering a service or opening media. These tests do not
 qualify a valid grant, an OS consent dialog, descriptor transfer through a live
 authorized XPC session, or a physical reader. Those remain separate gates before
 enabling the GUI's macOS card actions.
+
+The owned installed-code fixture also exercises a deliberately invalid external
+form through the pinned connection. It requires the helper's explicit right
+refusal, not a generic connection error or timeout, and repeats the attempt to
+check that denial releases its operation slot. Its worker factory aborts if
+reached. This negative control requests no right, displays no dialog and cannot
+open media; it does not qualify a valid authorized operation.

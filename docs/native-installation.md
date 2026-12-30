@@ -21,8 +21,11 @@ The unprivileged `native_client` controller now owns the common upload, review,
 cancellation and receipt exchange. Its platform owner must supply an already
 authenticated channel and retain the exact helper until its completion is checked.
 Windows uses this controller through its existing launcher and admission producer.
-Mac still requires its authenticated operation owner; extracting shared behavior
-does not enable its bootstrap service or desktop card actions.
+The staged Mac adapter now connects it to an authenticated XPC operation owner,
+anonymous socket transport and native lease. The packaged Mac service still
+registers only the read-only bootstrap; neither native desktop card backend is
+enabled by this shared implementation. See [Mac operation authorization](macos-authorization.md)
+for the staged service boundary and outstanding qualification gates.
 
 The client confirms only an exact image/capacity review and refuses completion
 without that review. A complete receipt must also report successful cleanup, no
@@ -116,9 +119,11 @@ an unrelated token. Cancellation during the Windows consent dialog still waits
 for that owned launch to return before cleanup, rather than claiming the dialog
 can be dismissed programmatically.
 
-Remaining gates include installed operation integration tests, macOS
-card claims, desktop integration, native packaging and full official-image
-installation/readback on disposable virtual media. Native consent dialogs,
+Remaining gates include complete installed operation integration, valid Mac
+authorization and descriptor handoff, desktop integration, native backup/eject,
+native packaging and full official-image installation/readback. The currently
+authorized hosted destructive tests are limited to newly created 64 MiB media;
+no full-size official-image device test is claimed or authorized by those results. Native consent dialogs,
 removable readers, card removal and booting an actual handheld require external
 testers; hosted CI cannot qualify those behaviors.
 

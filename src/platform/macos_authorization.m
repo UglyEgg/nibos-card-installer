@@ -19,7 +19,8 @@ static void clear_form(void *bytes) {
 static int status_code(OSStatus status) {
     if (status == errAuthorizationSuccess) return 0;
     if (status == errAuthorizationCanceled) return ECANCELED;
-    if (status == errAuthorizationDenied || status == errAuthorizationInteractionNotAllowed) return EACCES;
+    if (status == errAuthorizationDenied || status == errAuthorizationInteractionNotAllowed
+        || status == errAuthorizationInvalidRef) return EACCES;
     return EIO;
 }
 static int failed(AuthorizationRef authorization, OSStatus status) {

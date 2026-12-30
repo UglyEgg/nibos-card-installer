@@ -422,7 +422,12 @@ typedef NS_ENUM(NSUInteger, NibosOperationState) {
         volatile uint64_t *clear = words;
         for (size_t i = 0; i < 4; ++i) clear[i] = 0;
         self.ticket = ticket;
-        if (code) { [self complete:code]; reply(nil, self.result); return; }
+        if (code) {
+            [self complete:code];
+            // Distinguish this authenticated helper's explicit right refusal
+            // from a local trust error, unavailable service or lost RPC.
+            reply(nil, self.result == EACCES ? EAUTH : self.result); return;
+        }
         int endpoints[2] = {-1, -1};
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, endpoints) != 0) code = errno;
         for (unsigned i = 0; !code && i < 2; ++i) {

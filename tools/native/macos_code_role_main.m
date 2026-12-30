@@ -1,5 +1,6 @@
 // Harmless owned-runner executable: prove installed running-code role identity.
-// No service registration, authorization, commands, paths or device operations.
+// Hosted lifecycle only: peer echo and invalid-right rejection. No valid grant,
+// authorization prompt, device selection, path command or media I/O.
 #ifdef NDEBUG
 #error Role identity tests require assertions
 #endif
@@ -9,11 +10,24 @@
 #endif
 _Static_assert(NIBOS_TEST_ROLE == 0 || NIBOS_TEST_ROLE == 1, "fixed role");
 #include "../../src/platform/macos_code_internal.h"
+#include "../../src/platform/macos_operation_internal.h"
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
-int nibos_macos_service_main(void);
+// Any attempt to create a worker means an invalid right crossed admission.
+// These fixture callbacks cannot open media or execute an installer operation.
+static void *unexpected_create(int fd) { (void)close(fd); abort(); }
+static int unexpected_run(void *worker) { (void)worker; abort(); }
+static void unexpected_cleanup(void *worker) { (void)worker; abort(); }
+static const NibosOperationCallbacks callbacks = {
+    unexpected_create, unexpected_run, unexpected_cleanup, unexpected_cleanup
+};
+typedef struct { atomic_int released; } Monitor;
+static void lost(void *raw) { (void)raw; }
+static void released(void *raw) { Monitor *m = raw; atomic_fetch_add(&m->released, 1); }
 int nibos_macos_service_authenticated_probe(const uint64_t *nonce, uint32_t *uid);
 int main(int argc, const char **argv) {
     assert(argc == 1 || argc == 2);
@@ -25,9 +39,25 @@ int main(int argc, const char **argv) {
     if (argc == 2) {
         if (NIBOS_TEST_ROLE == 1 && !strcmp(argv[1], "--native-service")) {
             assert(geteuid() == 0);
-            return nibos_macos_service_main();
+            return nibos_macos_service_main_with_operations(&callbacks);
         }
-        assert(NIBOS_TEST_ROLE == 0 && !strcmp(argv[1], "--authenticated-probe"));
+        assert(NIBOS_TEST_ROLE == 0);
+        if (!strcmp(argv[1], "--reject-invalid-operation")) {
+            // No request/extension/UI: the helper must reject a nonexistent
+            // external form after peer authentication and release its slot.
+            // Repetition checks the next independent connection is not busy.
+            for (unsigned attempt = 0; attempt < 2; ++attempt) {
+                uint8_t form[32] = {0}; Monitor monitor = {0};
+                void *operation = (void *)1; int fd = 999;
+                int code = nibos_macos_operation_begin(form, sizeof(form),
+                    (NibosPeerMonitor){&monitor, lost, released}, &operation, &fd);
+                assert(code == EAUTH); // explicit authenticated helper refusal, not any error
+                assert(operation == NULL && fd == -1);
+                assert(atomic_load(&monitor.released) == 1);
+            }
+            return 0;
+        }
+        assert(!strcmp(argv[1], "--authenticated-probe"));
         uint64_t nonce[4] = {1, 2, 3, 4};
         uint32_t uid = UINT32_MAX;
         assert(nibos_macos_service_authenticated_probe(nonce, &uid) == 0 && uid == 0);
