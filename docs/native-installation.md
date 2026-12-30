@@ -597,3 +597,10 @@ with the application read-only, network/devices/buses removed, and only the owne
 input directory exposed read-only. This is application CLI/image compatibility,
 not installed Flatpak portal/helper, a newer UI build, card writing or boot proof.
 The native Windows/Mac compatibility steps are pending execution.
+
+The explicit Mac GUI helper setup controls and shared frontend passed the full
+software gate at `1987b8e` on Linux, Windows, Mac Intel and Mac ARM in
+[run 52740764026](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52740764026).
+The view tests use inert setup callbacks; native status/preflight checks do not
+request registration. These results do not qualify a real Service Management
+approval dialog or enable the Mac/Windows card-operation gates.

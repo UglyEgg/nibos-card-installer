@@ -14,6 +14,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_macos_package as package
+import macos_gui_probe
 from macos_namespace_probe import absent, guard
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -123,6 +124,7 @@ def probe():
                 installed = Path('/') / relative.parent / node.relative_to(payload)
                 expected[installed] = file_record(node)
         failures, install_attempted, installer_finished, owned_ids = [], False, False, None
+        gui_observer = None
         try:
             install_attempted = True
             result = subprocess.run([SUDO, '-n', '/usr/sbin/installer', '-pkg', str(source), '-target', '/'],
@@ -155,6 +157,11 @@ def probe():
                 raise RuntimeError('package unexpectedly activated or requested a managed service')
             command('/usr/bin/codesign', '--verify', '--strict', '--deep', APP)
             command('/usr/bin/codesign', '--verify', '--strict', '--deep', LAUNCHER)
+            gui_observer = macos_gui_probe.WindowObserver()
+            gui_startup = macos_gui_probe.probe(gui, gui_observer)
+            status_after_gui = json.loads(command(gui, '--native-helper-status').stdout)
+            if status_after_gui.get('state') not in ('not_registered', 'not_found'):
+                raise RuntimeError('idle GUI unexpectedly changed managed helper setup state')
         except Exception as error:
             failures.append(error)
         finally:
@@ -162,6 +169,8 @@ def probe():
                 failures.append(RuntimeError('installer completion is unknown; no concurrent cleanup attempted'))
             if install_attempted and installer_finished:
                 try:
+                    if gui_observer is not None and not gui_observer.settled:
+                        raise RuntimeError('owned GUI process exit is unknown; no package cleanup attempted')
                     if owned_ids is None:
                         raise RuntimeError('no verified installed identity; refuse cleanup')
                     actual = validate_owned_inventory(expected)
@@ -188,7 +197,7 @@ def probe():
         if failures:
             raise ExceptionGroup('owned package installation proof or cleanup failed', failures)
     return {'commit': os.environ.get('GITHUB_SHA'), 'package_sha256': report['sha256'],
-            'debug_payload': info.get('debug'),
+            'debug_payload': info.get('debug'), 'installed_gui_startup': gui_startup,
             'native_package_installed': True, 'installed_payload_verified': True,
             'protected_setup_source_verified': True, 'shared_ancestor_identity_and_modes_unchanged': True,
             'owned_payload_and_receipts_removed': True, 'managed_registration_requested': False,

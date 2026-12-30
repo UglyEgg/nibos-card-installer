@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from pathlib import Path
 import subprocess
 import shlex
@@ -60,6 +62,29 @@ class PackagingTests(unittest.TestCase):
                     packaging.image(stage, directory / 'linuxdeploy', directory / 'appimagetool', directory / 'output.AppImage', directory / 'runtime')
             self.assertFalse((directory / 'output.AppImage').exists())
             self.assertEqual((stage / 'packaging-inputs.json').read_bytes(), before)
+
+    @unittest.skipUnless(os.name == 'posix', 'fixture builder scripts require POSIX executable shebangs')
+    def test_real_packaging_cli_keeps_builder_chatter_out_of_its_json_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            binary, helper, broker, run = self.stage(directory)
+            stage = directory / 'AppDir'
+            with patch.object(packaging, 'run', side_effect=run):
+                packaging.appdir(binary, helper, broker, stage)
+            deploy, image_tool, runtime = (directory / name for name in ('deploy', 'image-tool', 'runtime'))
+            deploy.write_text('#!' + sys.executable + '\nprint("builder progress, not JSON")\n')
+            image_tool.write_text('#!' + sys.executable + '\nimport pathlib,sys\nprint("image builder progress")\npathlib.Path(sys.argv[-1]).write_bytes(b"owned test artifact, not an AppImage")\n')
+            deploy.chmod(0o700); image_tool.chmod(0o700); runtime.write_bytes(b'owned test runtime placeholder')
+            output = directory / 'owned-artifact'
+            result = subprocess.run([sys.executable, str(packaging.ROOT / 'tools/package_linux.py'),
+                'image', '--appdir', str(stage), '--linuxdeploy', str(deploy),
+                '--appimagetool', str(image_tool), '--runtime', str(runtime), '--output', str(output)],
+                capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['sha256'], packaging.sha(output))
+            self.assertEqual(report['file'], output.name)
+            self.assertNotIn('builder progress', result.stdout)
 
     def test_flatpak_has_no_host_escape_or_raw_device_permission(self):
         manifest = json.loads((packaging.ROOT / f'packaging/flatpak/{packaging.APP_ID}.json').read_text())

@@ -41,9 +41,8 @@ The upgrade family has a fixed identifier. MSI authoring blocks downgrades, and 
 package at the same three-part version must first be uninstalled. This avoids
 silently replacing one development candidate with another under the same version.
 Future version upgrades remove the old installation inside the MSI transaction
-so Windows Installer can restore it if installation fails. Actual installation,
-repair, upgrade rollback and removal remain unqualified until tested on an owned
-disposable Windows runner. Code signing, a polished setup UI and supported Windows
+so Windows Installer can restore it if installation fails. The owned-runner install/remove result below qualifies that narrow lifecycle.
+Repair, version upgrades and upgrade rollback remain unqualified. Code signing, a polished setup UI and supported Windows
 desktop baselines remain release gates.
 
 The native build at `4af5435` passed in
@@ -79,7 +78,27 @@ than recursive deletion. A timed-out installer has unknown completion and is
 never raced with an uninstall or blindly retried. Successful cleanup requires
 both owned directories and the upgrade-family registration to be absent.
 
-This fixture is pending native results. It does not qualify standard-user UAC,
+This fixture passed for candidate `723446f` in
+[run 52739559310](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52739559310).
+The installed payload, production helper trust, native advertised shortcut target
+and uninstall checks passed. The downloaded report was checked against the
+workflow artifact digest before parsing. It does not qualify standard-user UAC,
 interactive shortcut launch, repair, version upgrade/rollback, signing, physical
 readers or complete card transactions. Its local regression tests exercise guard,
 inventory and unknown-completion failures without running Windows Installer.
+
+The next owned-runner maintenance stage builds a second MSI with the same version
+and payload but a distinct product identity. While the first is installed, the
+peer must fail with the specific same-version launch condition, remain
+unregistered and leave the existing payload identities unchanged. An unrelated
+installer error is not accepted as this proof.
+
+The fixture then removes only its verified owned `LICENSE.txt` component and
+requests native MSI repair. Complete payload hashes, production helper trust and
+the advertised shortcut are checked again before uninstall. Each installer call
+has its own completion state: an uncertain peer or repair transaction prohibits
+concurrent cleanup even after a prior successful install. This maintenance stage passed for `976b4a1` in
+[run 52745360755](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745360755),
+including exact peer refusal, verified license repair, repeated production helper
+trust checks and clean uninstall. The artifact digest was verified before its
+report was parsed. It does not establish a version upgrade or rollback.

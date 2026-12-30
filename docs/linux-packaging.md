@@ -99,3 +99,32 @@ Do not call this preview a qualified card writer. The narrow host broker is impl
 installed authorization, actual portal descriptor transfer, inventory and eject still need
 qualification. The manifest must not be broadened to bypass that work. Keep the resulting
 preview private/local until those release requirements are met.
+
+## Hosted AppImage construction gate
+
+The Linux development package workflow builds the release GUI and isolated
+helper/broker on Ubuntu 24.04, stages an AppDir, then assembles an AppImage.
+`packaging/appimage/build-tools.json` pins versioned official release URLs,
+SHA-256 digests and sizes for linuxdeploy, appimagetool and the type-2 runtime.
+The hosted-only preparation tool verifies all bytes before making an input
+executable or extracting it. It rejects moving `continuous` tags, foreign tool
+origins, unbounded inputs and extracted entry points outside their owned tree.
+No build tool or native helper is installed on the user's host by this workflow.
+
+The resulting AppImage must execute its own `--build-info` entry point and pass
+both current official image inspections, independent XZ/raw-hash comparison and
+wrong-checksum controls. These checks use extract-and-run mode without FUSE and
+perform no discovery, helper authorization, card writes or mounts. The workflow
+retains exact tool identities, final AppImage hash and actual ELF/glibc metadata.
+It publishes a development workflow artifact only, never a GitHub Release.
+
+This construction gate passed for `976b4a1` in
+[run 52745351555](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555).
+The downloaded workflow artifact digest and enclosed AppImage checksum were
+verified independently. The packaged entry point inspected both beta 5 editions
+and rejected wrong checksums. Ubuntu 24.04 is its build
+baseline, not a claim of support for older glibc installations or a complete
+Linux desktop matrix. FUSE execution, graphical desktop integration, license and
+bundled-library audit, installation of the narrow host components, interactive
+polkit and physical readers remain release qualification gates. Flatpak remains
+the second Linux distribution format; no .deb, .rpm or other packages are built.

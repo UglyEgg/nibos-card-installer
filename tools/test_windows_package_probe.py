@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 spec = importlib.util.spec_from_file_location('windows_package_probe', Path(__file__).parent / 'native/windows_package_probe.py')
 probe = importlib.util.module_from_spec(spec)
@@ -66,7 +66,13 @@ class WindowsPackageProbeTests(unittest.TestCase):
             (inputs / 'package.json').write_text(json.dumps({'package': filename, 'version': '0.1.0',
                 'sha256': probe.digest(msi), 'payload_sha256': hashes,
                 'installed_or_elevated': False, 'hardware_qualified': False}))
+            peer_inputs = root / 'out/windows-package-peer'; peer_inputs.mkdir()
+            peer = peer_inputs / filename; peer.write_bytes(b'different non-executable unit MSI placeholder')
+            (peer_inputs / 'package.json').write_text(json.dumps({'package': filename, 'version': '0.1.0',
+                'sha256': probe.digest(peer), 'payload_sha256': hashes,
+                'installed_or_elevated': False, 'hardware_qualified': False}))
             code = '{11111111-1111-1111-1111-111111111111}'
+            peer_code = '{22222222-2222-2222-2222-222222222222}'
             def system_directory(buffer, size):
                 buffer.value = str(root / 'System32')
                 return len(buffer.value)
@@ -77,17 +83,43 @@ class WindowsPackageProbeTests(unittest.TestCase):
                  patch.object(probe, 'transaction', side_effect=RuntimeError('completion unknown; no concurrent cleanup')) as transaction, \
                  patch.object(probe, 'command') as command, patch.object(probe, 'inventory') as inventory:
                 native = native_class.return_value
-                native.property.side_effect = [code, '{' + probe.package.UPGRADE + '}', '0.1.0']
+                native.property.side_effect = [code, '{' + probe.package.UPGRADE + '}', '0.1.0',
+                                               peer_code, '{' + probe.package.UPGRADE + '}', '0.1.0']
                 native.msi.MsiQueryProductStateW.return_value = -1
                 with self.assertRaises(ExceptionGroup):
                     probe.probe()
                 self.assertEqual(transaction.call_count, 1)
                 self.assertEqual(transaction.call_args.args[1], '/i')
                 native.related_absent.assert_called_once()
-                native.msi.MsiQueryProductStateW.assert_called_once_with(code)
+                self.assertEqual(native.msi.MsiQueryProductStateW.call_args_list, [call(code), call(peer_code)])
                 native.shortcut.assert_not_called()
                 command.assert_not_called()
                 inventory.assert_not_called()
+
+    def test_later_uncertain_repair_cannot_reuse_an_earlier_install_completion(self):
+        owner = probe.OwnedInstaller(Path('owned-msiexec'))
+        with patch.object(probe, 'transaction', side_effect=[0, 1603, RuntimeError('unknown repair')]) as transaction:
+            self.assertEqual(owner.run('/i', Path('owned.msi'), Path('install.log')), 0)
+            self.assertTrue(owner.completed)
+            self.assertEqual(owner.run('/i', Path('peer.msi'), Path('peer.log')), 1603)
+            self.assertTrue(owner.completed)
+            with self.assertRaisesRegex(RuntimeError, 'unknown repair'):
+                owner.run('/fomus', '{11111111-1111-1111-1111-111111111111}', Path('repair.log'))
+            self.assertFalse(owner.completed, 'an unknown repair must prohibit cleanup even after a successful install')
+            self.assertEqual(transaction.call_count, 3)
+            self.assertTrue(all(c.args[1] != '/x' for c in transaction.call_args_list))
+
+    def test_peer_oracle_rejects_success_unrelated_failures_and_wrong_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / 'owned.log'
+            message = 'Uninstall the existing same-version development package first.'
+            for encoding in ('utf-8', 'utf-16'):
+                log.write_text(message, encoding=encoding)
+                probe.same_version_refusal(1603, log)
+                for status in (0, 1625, 3010):
+                    with self.assertRaises(RuntimeError): probe.same_version_refusal(status, log)
+            log.write_text('a different failure')
+            with self.assertRaises(RuntimeError): probe.same_version_refusal(1603, log)
 
     def test_inventory_rejects_extra_missing_changed_and_aliased_payload(self):
         with tempfile.TemporaryDirectory() as temporary:
