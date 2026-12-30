@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -100,7 +101,7 @@ static int run_byte_worker(void *raw) {
     assert(!atomic_exchange(&worker->started, true));
     uint8_t bytes[32] = {0};
     int result = exact_bytes(worker->fd, bytes, sizeof(bytes), 0);
-    if (!result && memcmp(bytes, "nibos-byte-only", 14)) result = EPROTO;
+    if (!result && memcmp(bytes, "nibos-byte-only", sizeof("nibos-byte-only") - 1)) result = EPROTO;
     if (!result) result = exact_bytes(worker->fd, bytes, sizeof(bytes), 1);
     if (!result && bytes[31] == 1) {
         // Active operation may only be cancelled cooperatively by control loss.
