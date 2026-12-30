@@ -360,7 +360,10 @@ def probe():
         if len(arguments) >= 1024: raise RuntimeError('owned child command exceeds native limit')
         command = C.create_unicode_buffer(arguments)
         startup = Startup(cb=C.sizeof(Startup))  # Inherit station; native API grants only this logon access.
-        native.check(native.adv.CreateProcessWithTokenW(token, 1, str(worker), command, 0x404,
+        # File-reporting console worker needs no console host in the new logon.
+        # This does not suppress the product GUI or relax visible-station checks.
+        creation_flags = 0x08000000 | 0x400 | 0x4  # NO_WINDOW | UNICODE_ENVIRONMENT | SUSPENDED
+        native.check(native.adv.CreateProcessWithTokenW(token, 1, str(worker), command, creation_flags,
             block, system, C.byref(startup), C.byref(info)), 'owned suspended child creation')
         settled = False
         if native.token_identity(info.process) != (sid, False):
