@@ -51,6 +51,14 @@ def build(profile, output):
         raise RuntimeError('macOS bootstrap assembly requires native macOS tools')
     binary = ROOT / 'target' / profile / 'nibos-card-installer'
     helper = ROOT / 'crates/native-helper/target' / profile / 'nibos-card-helper'
+    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
+    return assemble(binary, helper, output, version)
+
+
+def assemble(binary, helper, output, version):
+    """Unprivileged assembly shared by the shipped build and native fixtures."""
+    if sys.platform != 'darwin':
+        raise RuntimeError('macOS bootstrap assembly requires native macOS tools')
     if macho_arch(binary) != macho_arch(helper):
         raise RuntimeError('application and helper architectures differ')
     for executable in (binary, helper):
@@ -59,26 +67,25 @@ def build(profile, output):
     if output.suffix != '.app' or os.path.lexists(output):
         raise RuntimeError('choose a new .app output; existing paths are never replaced')
     output.parent.mkdir(parents=True, exist_ok=True)
-    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
     with tempfile.TemporaryDirectory(prefix='.nibos-macos-build-', dir=output.parent) as directory:
         bundle = Path(directory) / output.name
         executable_dir = bundle / 'Contents/MacOS'
         daemon_dir = bundle / 'Contents/Library/LaunchDaemons'
         executable_dir.mkdir(parents=True)
         daemon_dir.mkdir(parents=True)
-        shutil.copy2(binary, executable_dir / binary.name)
-        shutil.copy2(helper, executable_dir / helper.name)
-        info = {'CFBundleIdentifier': APP_ID, 'CFBundleExecutable': binary.name,
+        shutil.copy2(binary, executable_dir / 'nibos-card-installer')
+        shutil.copy2(helper, executable_dir / 'nibos-card-helper')
+        info = {'CFBundleIdentifier': APP_ID, 'CFBundleExecutable': 'nibos-card-installer',
                 'CFBundleName': 'nibOS Card Installer', 'CFBundlePackageType': 'APPL',
                 'CFBundleShortVersionString': version, 'CFBundleVersion': '1',
                 'LSMinimumSystemVersion': '13.0', 'NSHighResolutionCapable': True}
         daemon = {'Label': SERVICE_ID,
-                  'BundleProgram': 'Contents/MacOS/' + helper.name,
-                  'ProgramArguments': [helper.name, '--native-service'],
+                  'BundleProgram': 'Contents/MacOS/nibos-card-helper',
+                  'ProgramArguments': ['nibos-card-helper', '--native-service'],
                   'MachServices': {SERVICE_ID: True}, 'ProcessType': 'Background'}
         (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         (daemon_dir / (SERVICE_ID + '.plist')).write_bytes(plistlib.dumps(daemon))
-        for path, identifier in [(executable_dir / helper.name, SERVICE_ID), (bundle, APP_ID)]:
+        for path, identifier in [(executable_dir / 'nibos-card-helper', SERVICE_ID), (bundle, APP_ID)]:
             subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--options', 'runtime', '--identifier', identifier, str(path)], check=True, timeout=60)
         subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--deep', str(bundle)], check=True, timeout=60)
         # Reserve the destination exclusively before publishing this complete staging tree.

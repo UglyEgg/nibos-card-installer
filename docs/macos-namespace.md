@@ -94,7 +94,10 @@ They do not install those fixtures or qualify the positive protected-code factor
 The installed code factory fails on an uninstalled runner without mutation.
 
 A separate job in the approved owned-helper workflow installs only two harmless,
-ad-hoc runtime-signed fixture programs into a previously absent protected tree.
+ad-hoc runtime-signed fixture programs in a sealed application bundle into a
+previously absent protected tree. The fixture uses the same unprivileged bundle
+assembler as the real application. A missing resource seal must fail even with
+safe executable ownership and unchanged executable bytes.
 It verifies the actual installed-code factory and rejects the unrelated running
 test driver as either role. Each installed fixture also runs as an ordinary user,
 verifies its own running-code pin and rejects the opposite role. No installed

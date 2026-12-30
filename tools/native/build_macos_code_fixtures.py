@@ -41,6 +41,11 @@ def build():
         run('/usr/bin/codesign', '--force', '--sign', '-', '--identifier', identifier, *options, OUTPUT / name)
     # Apple Silicon linkers may supply an ad-hoc signature automatically.
     run('/usr/bin/codesign', '--remove-signature', OUTPUT / 'unsigned')
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from build_macos_bootstrap import assemble
+    assemble(OUTPUT / 'controller', OUTPUT / 'helper',
+             OUTPUT / 'nibos-card-installer.app', '0.1.0')
+
 
 
 if __name__ == '__main__':

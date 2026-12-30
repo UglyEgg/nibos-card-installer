@@ -39,13 +39,35 @@ def file_identity(path):
 def probe():
     guard()  # Must precede any administrator command or mutation.
     absent(DOMAIN)
-    sources = [FIXTURES / name for name in ('controller', 'helper')]
-    for path in [DRIVER, *sources]:
+    bundle = FIXTURES / 'nibos-card-installer.app'
+    relative_directories = [Path('.'), Path('Contents'), Path('Contents/MacOS'),
+                            Path('Contents/Library'), Path('Contents/Library/LaunchDaemons'),
+                            Path('Contents/_CodeSignature')]
+    relative_files = [Path('Contents/MacOS/nibos-card-installer'),
+                      Path('Contents/MacOS/nibos-card-helper'), Path('Contents/Info.plist'),
+                      Path('Contents/Library/LaunchDaemons/io.github.uglyegg.nibos-card-installer.helper.plist'),
+                      Path('Contents/_CodeSignature/CodeResources')]
+    # Refuse unknown, absent or aliased inputs before creating a root-owned tree.
+    if DRIVER.is_symlink() or not DRIVER.is_file() or bundle.is_symlink():
+        raise RuntimeError('build the fixed native code fixtures first')
+    expected = set(relative_directories[1:] + relative_files)
+    actual = {path.relative_to(bundle) for path in bundle.rglob('*')}
+    if actual != expected:
+        raise RuntimeError('sealed fixture has an unexpected inventory')
+    for path in relative_directories:
+        source = bundle / path
+        if source.is_symlink() or not source.is_dir():
+            raise RuntimeError('unsafe fixture directory')
+    sources = [bundle / path for path in relative_files]
+    for path in sources:
         if path.is_symlink() or not path.is_file():
-            raise RuntimeError('build the fixed native code fixtures first')
-    directories = [DOMAIN, APP, APP / 'Contents', APP / 'Contents/MacOS']
-    files = [directories[-1] / name for name in ('nibos-card-installer', 'nibos-card-helper')]
-    held = directories[-1] / 'controller-held'
+            raise RuntimeError('unsafe fixture file')
+    directories = [DOMAIN, *[APP / path for path in relative_directories]]
+    installed_files = [APP / path for path in relative_files]
+    files = installed_files[:2]
+    held = files[0].with_name('controller-held')
+    resource = APP / 'Contents/_CodeSignature/CodeResources'
+    held_resource = resource.with_name('CodeResources-held')
     directory_ids = {}
     file_ids = set()
     process = None
@@ -54,8 +76,8 @@ def probe():
         for path in directories:
             command(SUDO, '-n', '/bin/mkdir', '-m', '755', path)
             directory_ids[path] = identity(path)
-        for source, destination in zip(sources, files):
-            command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '755', source, destination)
+        for index, (source, destination) in enumerate(zip(sources, installed_files)):
+            command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '755' if index < 2 else '644', source, destination)
             value = file_identity(destination)
             file_ids.add(value)
             if value[2] != hashlib.sha256(source.read_bytes()).hexdigest():
@@ -63,6 +85,18 @@ def probe():
         command(DRIVER, '--installed-pair')
         for executable in files:
             command(executable)  # Ordinary user; assert own role and reject other role.
+        # Regression control for the original malformed fixture: all executable
+        # metadata remains safe, but removing the resource seal must reject.
+        absent(held_resource)
+        original_resource = file_identity(resource)
+        command(SUDO, '-n', '/bin/mv', resource, held_resource)
+        if file_identity(held_resource) != original_resource:
+            raise RuntimeError('resource seal changed while renaming')
+        command(DRIVER, '--reject-installed-code')
+        command(SUDO, '-n', '/bin/mv', held_resource, resource)
+        if file_identity(resource) != original_resource:
+            raise RuntimeError('resource seal was not restored')
+        command(DRIVER, '--installed-pair')
         # POSIX ownership and a valid signature cannot hide unsafe mode or ACL.
         command(SUDO, '-n', '/bin/chmod', '777', files[0])
         command(DRIVER, '--reject-installed-code')
@@ -126,7 +160,7 @@ def probe():
             for path, expected in directory_ids.items():
                 if identity(path) != expected:
                     raise RuntimeError('foreign fixture ancestor; refuse cleanup')
-            for path in [*files, held]:
+            for path in [*installed_files, held, held_resource]:
                 try:
                     value = file_identity(path)
                 except FileNotFoundError:
@@ -141,9 +175,9 @@ def probe():
             failures.append(error)
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
-    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True,
+    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True,
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True,
-            'write_acl_rejected': True, 'symlink_rejected': True,
+            'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
             'owned_namespace_removed': True, 'authorization_services_called': False,
             'physical_operations_available': False, 'host_block_devices_opened': False}
