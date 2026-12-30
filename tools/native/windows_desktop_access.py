@@ -20,6 +20,21 @@ def logon_sid_bytes(sid):
     return sid
 
 
+def integrity_rid(sid):
+    if type(sid) is not bytes or len(sid) != 12 or sid[:8] != b'\x01\x01\x00\x00\x00\x00\x00\x10':
+        raise RuntimeError('unsupported mandatory integrity SID')
+    return struct.unpack_from('<I', sid, 8)[0]
+
+
+def mandatory_label(ace):
+    if type(ace) is not bytes or len(ace) != 20:
+        raise RuntimeError('unsupported mandatory-label ACE size')
+    kind, flags, length, policy = struct.unpack_from('<BBHI', ace)
+    if kind != 17 or flags & ~0x1f or length != 20 or policy & ~7:
+        raise RuntimeError('unsupported mandatory-label ACE')
+    return {'integrity_rid': integrity_rid(ace[8:]), 'policy_mask': policy}
+
+
 def ace_fields(ace):
     if type(ace) is not bytes or not 16 <= len(ace) <= 76 or len(ace) % 4:
         raise RuntimeError('unsupported ACE size')
@@ -120,6 +135,7 @@ class DesktopGrant:
             (n.adv, 'GetSecurityDescriptorLength', [PTR], U32),
             (n.adv, 'GetSecurityDescriptorControl', [PTR, C.POINTER(C.c_uint16), C.POINTER(U32)], BOOL),
             (n.adv, 'GetSecurityDescriptorDacl', [PTR, C.POINTER(BOOL), C.POINTER(PTR), C.POINTER(BOOL)], BOOL),
+            (n.adv, 'GetSecurityDescriptorSacl', [PTR, C.POINTER(BOOL), C.POINTER(PTR), C.POINTER(BOOL)], BOOL),
             (n.adv, 'GetSecurityDescriptorOwner', [PTR, C.POINTER(PTR), C.POINTER(BOOL)], BOOL),
             (n.adv, 'GetSecurityDescriptorGroup', [PTR, C.POINTER(PTR), C.POINTER(BOOL)], BOOL),
             (n.adv, 'IsValidSid', [PTR], BOOL),
@@ -133,6 +149,8 @@ class DesktopGrant:
             (n.adv, 'SetSecurityDescriptorDacl', [PTR, BOOL, PTR, BOOL], BOOL),
             (n.adv, 'SetSecurityDescriptorControl', [PTR, C.c_uint16, C.c_uint16], BOOL),
             (n.adv, 'MakeSelfRelativeSD', [PTR, PTR, C.POINTER(U32)], BOOL),
+            (n.kernel, 'GetProcessId', [PTR], U32),
+            (n.kernel, 'GetProcessMitigationPolicy', [PTR, C.c_int, PTR, C.c_size_t], BOOL),
         ]
         for dll, name, args, result in definitions:
             function = getattr(dll, name)
@@ -206,6 +224,73 @@ class DesktopGrant:
                 raise RuntimeError('owned child logon SID differs from the bounded grant')
         finally:
             self.n.check(self.n.kernel.CloseHandle(token), 'owned child logon token close')
+
+    def object_label(self, state):
+        """Read LABEL_SECURITY_INFORMATION with existing READ_CONTROL only.
+
+        This does not request the audit SACL or enable a security privilege.
+        Returned labels are observations, never authority to change a policy.
+        """
+        self._identity(state)
+        n, wanted, length = self.n, U32(0x10), U32()
+        ok = n.user.GetUserObjectSecurity(state['handle'], C.byref(wanted), None, 0, C.byref(length))
+        if ok: raise RuntimeError('mandatory-label sizing unexpectedly returned an empty response')
+        status = 0 if ok else C.get_last_error()
+        if status != 122:
+            return {'query_status': status, 'label_present': None, 'integrity_rid': None, 'policy_mask': None}
+        if not 20 <= length.value <= 131072: raise RuntimeError('mandatory-label response exceeds bound')
+        data = C.create_string_buffer(length.value)
+        if not n.user.GetUserObjectSecurity(state['handle'], C.byref(wanted), data, len(data), C.byref(length)):
+            return {'query_status': C.get_last_error(), 'label_present': None, 'integrity_rid': None, 'policy_mask': None}
+        if not 20 <= length.value <= len(data): raise RuntimeError('mandatory-label response length changed')
+        n.check(n.adv.IsValidSecurityDescriptor(data), 'mandatory-label descriptor validation')
+        if n.adv.GetSecurityDescriptorLength(data) != length.value: raise RuntimeError('mandatory-label descriptor size differs')
+        present, acl, defaulted = BOOL(), PTR(), BOOL()
+        n.check(n.adv.GetSecurityDescriptorSacl(data, C.byref(present), C.byref(acl), C.byref(defaulted)), 'mandatory-label observation')
+        if not present.value or not acl:
+            return {'query_status': 0, 'label_present': False, 'integrity_rid': None, 'policy_mask': None}
+        self._inside(data, acl, 8)
+        size = int.from_bytes(C.string_at(acl.value + 2, 2), 'little')
+        self._inside(data, acl, size)
+        n.check(n.adv.IsValidAcl(acl), 'mandatory-label ACL validation')
+        facts = AclSize()
+        n.check(n.adv.GetAclInformation(acl, C.byref(facts), C.sizeof(facts), 2), 'mandatory-label ACL sizes')
+        if not 8 <= facts.used <= size <= 65535 or facts.used + facts.free != size or facts.count > 1:
+            raise RuntimeError('mandatory-label ACL is outside its bound')
+        if facts.count == 0:
+            return {'query_status': 0, 'label_present': False, 'integrity_rid': None, 'policy_mask': None}
+        ace = PTR()
+        n.check(n.adv.GetAce(acl, 0, C.byref(ace)), 'mandatory-label ACE observation')
+        self._inside(data, ace, 20)
+        if not acl.value + 8 <= ace.value or ace.value + 20 > acl.value + facts.used:
+            raise RuntimeError('mandatory-label ACE lies outside its ACL')
+        return {'query_status': 0, 'label_present': True} | mandatory_label(C.string_at(ace, 20))
+
+    def startup_metadata(self, process, pid, account_sid):
+        """Read-only queries against the exact retained fresh-user child."""
+        n = self.n
+        if (type(pid) is not int or pid <= 0 or n.kernel.GetProcessId(process) != pid
+                or n.token_identity(process) != (account_sid, False)):
+            raise RuntimeError('refuse startup metadata for a foreign or elevated child')
+        token = PTR()
+        n.check(n.adv.OpenProcessToken(process, 0x8, C.byref(token)), 'owned child integrity token query')
+        try:
+            data, length = C.create_string_buffer(4096), U32()
+            n.check(n.adv.GetTokenInformation(token, 25, data, len(data), C.byref(length)), 'owned child integrity query')
+            if not C.sizeof(SidAttributes) <= length.value <= len(data):
+                raise RuntimeError('child integrity response exceeds bound')
+            label = C.cast(data, C.POINTER(SidAttributes)).contents
+            if not label.attributes & 0x20: raise RuntimeError('child token lacks an integrity label')
+            rid = integrity_rid(self._sid(data, label.sid, length.value))
+        finally:
+            n.check(n.kernel.CloseHandle(token), 'owned child integrity token close')
+        flags = U32()
+        ok = n.kernel.GetProcessMitigationPolicy(process, 4, C.byref(flags), C.sizeof(flags))
+        status = 0 if ok else C.get_last_error()
+        return {'child_integrity_rid': rid, 'mitigation_query_status': status,
+                'win32k_syscalls_disabled': bool(flags.value & 1) if ok else None,
+                'system_call_policy_flags': flags.value if ok else None,
+                'interactive_object_labels': {s['kind']: self.object_label(s) for s in self.states}}
 
     def _snapshot(self, handle):
         n = self.n

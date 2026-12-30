@@ -284,6 +284,8 @@ class Native:
             if self.token_identity(process.process) != (sid, False):
                 raise RuntimeError('native-control child SID or elevation differs')
             grant.verify_child(process.process, sid)
+            metadata = grant.startup_metadata(process.process, process.pid, sid)
+            print('OWNED_NATIVE_STARTUP_POLICY=' + json.dumps({'kind': mode} | metadata, sort_keys=True), file=sys.stderr)
             if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
             resumed = True
             wait = self.kernel.WaitForSingleObject(process.process, 30000)

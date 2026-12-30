@@ -33,6 +33,8 @@ class NativeStartupControlTests(unittest.TestCase):
     def invoke(self, native, marker=b'entered\ndesktop\nknown-folder\ndone\n', alias=False, existing=False, mode='full'):
         grant, state = Mock(), {'settled': True}
         grant.launch_desktop.return_value = 'WinSta0\\Default'
+        grant.startup_metadata.return_value = {'child_integrity_rid': 8192, 'mitigation_query_status': 0,
+            'win32k_syscalls_disabled': False, 'system_call_policy_flags': 0, 'interactive_object_labels': {}}
         self.grant, self.state = grant, state
         info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(marker), st_file_attributes=0)
         with patch.object(Path, 'is_symlink', return_value=alias), patch.object(Path, 'is_file', return_value=True), \
@@ -63,6 +65,7 @@ class NativeStartupControlTests(unittest.TestCase):
         self.assertFalse(result['installed_gui_tested'])
         self.assertTrue(self.state['settled'])
         self.grant.verify_child.assert_called_once_with(101, 'owned-sid')
+        self.grant.startup_metadata.assert_called_once_with(101, 103, 'owned-sid')
         native.kernel.TerminateProcess.assert_not_called()
         self.assertEqual(native.kernel.CloseHandle.call_count, 2)
         arguments = native.adv.CreateProcessWithTokenW.call_args.args

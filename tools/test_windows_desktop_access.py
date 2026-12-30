@@ -24,6 +24,105 @@ def ace(subject, mask=1, kind=0, flags=0):
 
 
 class DesktopAccessTests(unittest.TestCase):
+    def test_integrity_labels_are_numeric_observations_not_account_or_logon_sids(self):
+        label_sid = sid(8192, authority=16)
+        label = struct.pack('<BBHI', 17, 0, 20, 1) + label_sid
+        self.assertEqual(access.integrity_rid(label_sid), 8192)
+        self.assertEqual(access.mandatory_label(label), {'integrity_rid': 8192, 'policy_mask': 1})
+        for value in [LOGON, sid(18), label_sid[:-1], label_sid + b'\0']:
+            with self.assertRaises(RuntimeError): access.integrity_rid(value)
+        for value in [label[:-1], struct.pack('<BBHI', 0, 0, 20, 1) + label_sid,
+                      struct.pack('<BBHI', 17, 0, 20, 8) + label_sid]:
+            with self.assertRaises(RuntimeError): access.mandatory_label(value)
+
+    def test_child_policy_query_reads_only_the_owned_token_and_mitigation(self):
+        grant, _ = self.grant()
+        n = grant.n
+        n.token_identity.return_value = ('owned', False)
+        n.kernel.GetProcessId.return_value = 123
+        n.adv.IsValidSid.return_value = True
+        n.adv.GetLengthSid.return_value = 12
+        def token(process, rights, result):
+            self.assertEqual((process, rights), (111, 8)); result._obj.value = 222
+            return True
+        n.adv.OpenProcessToken.side_effect = token
+        def information(token, kind, data, size, length):
+            self.assertEqual((token.value, kind, size), (222, 25, 4096))
+            subject = sid(8192, authority=16)
+            pointer = C.addressof(data) + C.sizeof(access.SidAttributes)
+            value = access.SidAttributes(pointer, 0x20)
+            C.memmove(data, C.byref(value), C.sizeof(value)); C.memmove(pointer, subject, len(subject))
+            length._obj.value = C.sizeof(value) + len(subject)
+            return True
+        n.adv.GetTokenInformation.side_effect = information
+        def policy(process, kind, flags, size):
+            self.assertEqual((process, kind, size), (111, 4, 4)); flags._obj.value = 1
+            return True
+        n.kernel.GetProcessMitigationPolicy.side_effect = policy
+        grant.object_label = Mock(return_value={'query_status': 0, 'label_present': False,
+                                              'integrity_rid': None, 'policy_mask': None})
+        result = grant.startup_metadata(111, 123, 'owned')
+        self.assertEqual(result['child_integrity_rid'], 8192)
+        self.assertTrue(result['win32k_syscalls_disabled'])
+        self.assertEqual(result['mitigation_query_status'], 0)
+        self.assertEqual(grant.object_label.call_count, 2)
+        n.kernel.CloseHandle.assert_called_once()
+        n.kernel.SetProcessMitigationPolicy.assert_not_called()
+        n.adv.SetTokenInformation.assert_not_called()
+        n.user.SetUserObjectSecurity.assert_not_called()
+
+    def test_foreign_child_cannot_reach_policy_or_label_queries(self):
+        for actual_pid, identity in [(124, ('owned', False)), (123, ('foreign', False)), (123, ('owned', True))]:
+            grant, _ = self.grant(); grant.n.kernel.GetProcessId.return_value = actual_pid
+            grant.n.token_identity.return_value = identity; grant.object_label = Mock()
+            with self.assertRaisesRegex(RuntimeError, 'foreign or elevated'): grant.startup_metadata(111, 123, 'owned')
+            grant.n.adv.OpenProcessToken.assert_not_called()
+            grant.n.kernel.GetProcessMitigationPolicy.assert_not_called(); grant.object_label.assert_not_called()
+
+    def test_label_query_denial_is_unknown_and_does_not_request_security_privileges(self):
+        grant, _ = self.grant()
+        grant.n.user.GetUserObjectSecurity.return_value = False
+        with patch.object(access.C, 'get_last_error', return_value=5, create=True):
+            result = grant.object_label(grant.states[0])
+        self.assertEqual(result, {'query_status': 5, 'label_present': None, 'integrity_rid': None, 'policy_mask': None})
+        args = grant.n.user.GetUserObjectSecurity.call_args.args
+        self.assertEqual((args[0], args[1]._obj.value, args[2], args[3]), ('station', 0x10, None, 0))
+        grant.n.adv.AdjustTokenPrivileges.assert_not_called()
+        grant.n.user.SetUserObjectSecurity.assert_not_called()
+
+    def test_label_only_descriptor_is_bounded_and_never_written(self):
+        grant, _ = self.grant(); n = grant.n
+        entry = struct.pack('<BBHI', 17, 0, 20, 1) + sid(12288, authority=16)
+        acl = struct.pack('<BBHHH', 2, 0, 28, 1, 0) + entry
+        descriptor = struct.pack('<BBHIIII', 1, 0, 0x8010, 0, 0, 20, 0) + acl
+        address = []
+        def security(handle, requested, data, size, length):
+            self.assertEqual((handle, requested._obj.value), ('desktop', 0x10))
+            length._obj.value = len(descriptor)
+            if data is None: return False
+            C.memmove(data, descriptor, len(descriptor)); address.append(C.addressof(data))
+            return True
+        n.user.GetUserObjectSecurity.side_effect = security
+        n.adv.IsValidSecurityDescriptor.return_value = True
+        n.adv.GetSecurityDescriptorLength.return_value = len(descriptor)
+        n.adv.IsValidAcl.return_value = True
+        def sacl(data, present, pointer, defaulted):
+            present._obj.value = 1; pointer._obj.value = address[-1] + 20
+            return True
+        n.adv.GetSecurityDescriptorSacl.side_effect = sacl
+        def facts(pointer, result, size, kind):
+            result._obj.count, result._obj.used, result._obj.free = 1, 28, 0
+            return True
+        n.adv.GetAclInformation.side_effect = facts
+        def getace(pointer, index, result):
+            result._obj.value = address[-1] + 28
+            return True
+        n.adv.GetAce.side_effect = getace
+        with patch.object(access.C, 'get_last_error', return_value=122, create=True):
+            result = grant.object_label(grant.states[1])
+        self.assertEqual(result, {'query_status': 0, 'label_present': True, 'integrity_rid': 12288, 'policy_mask': 1})
+        n.adv.AdjustTokenPrivileges.assert_not_called(); n.user.SetUserObjectSecurity.assert_not_called()
+
     def entries(self):
         return (ace(sid(18), kind=1), ace(sid(32, 544), mask=0xf037f), ace(sid(4), flags=0x10))
 
