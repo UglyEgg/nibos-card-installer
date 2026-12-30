@@ -116,26 +116,35 @@ class OwnedMediaGuards(unittest.TestCase):
             mount = Path(directory) / 'mount'
             mount.mkdir()
             whole, child = '/dev/disk7', '/dev/disk7s1'
+            parent = {'DeviceNode': whole, 'WholeDisk': True, 'VirtualOrPhysical': 'Virtual', 'TotalSize': probe.SIZE}
             metadata = {'DeviceNode': child, 'WholeDisk': False, 'ParentWholeDisk': 'disk7',
                         'VirtualOrPhysical': 'Virtual', 'TotalSize': probe.SIZE - 1048576}
             native = {'device': whole, 'filesystem_device': child, 'snapshot_complete': True,
                       'capacity': probe.SIZE, 'mount_points': []}
-            probe.validate_mac_mount(metadata, child, mount, False, native, whole)
+            probe.validate_mac_mount(metadata, child, mount, False, native, whole, parent)
             probe.validate_mac_mount(metadata | {'Mounted': True, 'MountPoint': str(mount)}, child, mount,
-                                     True, native | {'mount_points': [str(mount)]}, whole)
+                                     True, native | {'mount_points': [str(mount)]}, whole, parent)
+            # Observed Intel MBR/FAT child: this whole-media property is absent.
+            missing_kind = {key:value for key,value in metadata.items() if key != 'VirtualOrPhysical'}
+            probe.validate_mac_mount(missing_kind | {'TotalSize': 67108352}, child, mount, False, native, whole, parent)
             for change in [{'DeviceNode':'/dev/disk0s1'}, {'WholeDisk':True},
                            {'ParentWholeDisk':'disk0'}, {'ParentWholeDisk':None},
-                           {'VirtualOrPhysical':'Physical'}, {'TotalSize':0},
+                           {'VirtualOrPhysical':'Physical'}, {'VirtualOrPhysical':'Unknown'}, {'TotalSize':0},
                            {'TotalSize':probe.SIZE}, {'TotalSize':True}]:
                 with self.assertRaises(RuntimeError):
-                    probe.validate_mac_mount(metadata | change, child, mount, False, native, whole)
+                    probe.validate_mac_mount(metadata | change, child, mount, False, native, whole, parent)
             for change in [{'device':'/dev/disk0'}, {'filesystem_device':'/dev/disk0s1'},
                            {'filesystem_device':None}, {'snapshot_complete':False},
                            {'mount_points':[str(mount)]}]:
                 with self.assertRaises(RuntimeError):
-                    probe.validate_mac_mount(metadata, child, mount, False, native | change, whole)
+                    probe.validate_mac_mount(metadata, child, mount, False, native | change, whole, parent)
             with self.assertRaises(RuntimeError):
-                probe.validate_mac_mount(metadata, child, mount, False, None, whole)
+                probe.validate_mac_mount(metadata, child, mount, False, None, whole, parent)
+            for wrong_parent in [None, {}, parent | {'VirtualOrPhysical':None}, parent | {'VirtualOrPhysical':'Physical'},
+                                 parent | {'DeviceNode':'/dev/disk0'}, parent | {'WholeDisk':False},
+                                 parent | {'TotalSize':probe.SIZE-512}]:
+                with self.assertRaises(RuntimeError):
+                    probe.validate_mac_mount(missing_kind, child, mount, False, native, whole, wrong_parent)
     def test_owned_busy_mount_requires_exact_state_path_and_virtual_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             mount = Path(directory) / 'mount'

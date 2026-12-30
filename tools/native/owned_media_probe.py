@@ -61,7 +61,10 @@ def mac_device(attached, info, image, partitioned=False):
     return whole[0]
 
 
-def validate_mac_partition(metadata, device, whole_device):
+def validate_mac_partition(metadata, device, whole_device, whole_metadata):
+    if not isinstance(whole_metadata, dict):
+        raise RuntimeError('child observation requires independent whole-image metadata')
+    validate_mac_metadata(whole_metadata, whole_device)
     detail = {'exact_child': device == whole_device + 's1',
               'node_matches': metadata.get('DeviceNode') == device,
               'whole_disk_false': metadata.get('WholeDisk') is False,
@@ -72,7 +75,10 @@ def validate_mac_partition(metadata, device, whole_device):
                                       else '<invalid>'),
               'total_size': metadata.get('TotalSize') if type(metadata.get('TotalSize')) is int else None}
     if (not all(detail[key] for key in ('exact_child', 'node_matches', 'whole_disk_false', 'parent_matches'))
-            or detail['virtual_or_physical'] != 'Virtual'
+            # diskutil omits this whole-media property on an observed MBR child.
+            # Parent ownership above is positive evidence; absence is not itself
+            # virtual evidence. Explicitly contradictory/unknown values reject.
+            or detail['virtual_or_physical'] not in ('Virtual', None)
             or detail['total_size'] is None or not 0 < detail['total_size'] < SIZE):
         raise RuntimeError('owned child filesystem identity or parent is inconsistent: ' + json.dumps(detail))
 
@@ -381,11 +387,11 @@ def rust_mount_state(fd, partitioned=False):
     return json.loads(run.stdout)
 
 
-def validate_mac_mount(metadata, device, mount, mounted, native=None, whole_device=None):
+def validate_mac_mount(metadata, device, mount, mounted, native=None, whole_device=None, whole_metadata=None):
     if whole_device is None:
         validate_mac_identity(metadata, device)
     else:
-        validate_mac_partition(metadata, device, whole_device)
+        validate_mac_partition(metadata, device, whole_device, whole_metadata)
     if native is not None:
         points = native.get('mount_points')
         if (native.get('snapshot_complete') is not True or native.get('device') != (whole_device or device)
@@ -479,7 +485,7 @@ def mac_busy_probe(directory, partitioned=False):
             filesystem_metadata = (plistlib.loads(command('/usr/sbin/diskutil', 'info', '-plist', filesystem))
                                    if partitioned else metadata())
             validate_mac_mount(filesystem_metadata, filesystem, mount, mounted, state,
-                               device if partitioned else None)
+                               device if partitioned else None, metadata() if partitioned else None)
         finally:
             os.close(observed)
 

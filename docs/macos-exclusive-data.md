@@ -35,7 +35,13 @@ The first Intel attempt at `7808507` stopped at attachment/image ownership
 correlation before the child control ran (run `52643423218`, job `162910596755`).
 The two projections are now compared by exact entity set and count rather than
 order, with bounded mismatch diagnostics. Unexpected or mounted entities still
-reject. This correction needs a new native result.
+reject. The `9448292` run passed correlation and then stopped at the child
+metadata guard. Diagnostic candidate `4b35cfe` established that the MBR child
+omits `VirtualOrPhysical`, while child identity, parent and bounded size agree.
+The guard now requires independent positive whole-image virtual/identity/capacity
+metadata and exact child parentage. It allows that observed child-field omission;
+explicit physical, unknown or contradictory values still reject. Complete child
+controls remain pending on the corrected candidate.
 
 The mounted tests transfer their preparation descriptor to a dedicated child
 process. A pipe acknowledges that the parent closed its alias; the child then
