@@ -334,8 +334,10 @@ releases the test issuer's original authorization reference. Staging entries and
 the owned protected namespace must be cleaned up. The shared issuer utility accepts
 only pipes, never form paths or caller commands; it remains outside shipped code.
 
-This stage is not yet natively qualified. Its authorizations are root-created
-fixture inputs, not ordinary-user consent. It does not qualify native card
+This bounded stage passed on Intel and Apple Silicon in
+[run 52691295452](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52691295452)
+at `7810101`, including native strict lint and exact architecture checks.
+Its authorizations are root-created fixture inputs, not ordinary-user consent. It does not qualify native card
 admission, writing, readback, removal, eject, backup or the production GUI. The
 packaged Mac plist remains the read-only bootstrap and desktop card actions stay
 disabled. These tests neither open host block devices nor expand the separately
