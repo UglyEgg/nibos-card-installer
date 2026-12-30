@@ -1,0 +1,66 @@
+name: Linux development AppImage (build only)
+on:
+  push:
+    branches: [native-linux-package, native-install-stream]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-appimage-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      ARCH: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install build libraries on this disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config liblzma-dev libfontconfig1-dev libfreetype6-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev file
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt
+      - name: Require packaging guards before preparing executable build tools
+        run: |
+          cargo fmt --all -- --check
+          python -m unittest discover -s tools -p 'test_*.py'
+          python tools/prepare_appimage_tools.py --prepare-hosted-tools
+      - name: Build actual standalone release GUI and isolated host components
+        run: |
+          cargo build --release --locked --no-default-features --features desktop,standalone-core --bin nibos-card-installer
+          cargo build --release --locked --no-default-features --features standalone-core --bin nibos-card-helper --bin nibos-card-broker
+      - name: Assemble the AppImage with pinned tools and a pinned runtime
+        run: |
+          python tools/package_linux.py appdir --binary target/release/nibos-card-installer --helper target/release/nibos-card-helper --broker target/release/nibos-card-broker --output out/linux-package/AppDir
+          python tools/package_linux.py image --appdir out/linux-package/AppDir --linuxdeploy out/linux-appimage-tools/linuxdeploy/squashfs-root/AppRun --appimagetool out/linux-appimage-tools/appimagetool/squashfs-root/AppRun --runtime out/linux-appimage-tools/runtime/input --output out/linux-package/nibos-card-installer-linux-x86_64-development.AppImage > out/linux-package/package.json
+      - name: Check the packaged entry point without FUSE, a helper install or media access
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          out/linux-package/nibos-card-installer-linux-x86_64-development.AppImage --build-info > out/linux-package/build-info.json
+          python -c "import json; d=json.load(open('out/linux-package/build-info.json')); assert d['os']=='linux' and d['arch']=='x86_64' and d['debug'] is False and d['dev_self_helper'] is False and d['protocol']=='1'"
+          python tools/native/current_release_probe.py --binary out/linux-package/nibos-card-installer-linux-x86_64-development.AppImage > out/linux-package/current-release.json
+      - name: Record candidate tool identities and the actual ELF dependency baseline
+        run: |
+          cp out/linux-appimage-tools/verified-inputs.json out/linux-package/build-tools.json
+          ldd --version > out/linux-package/build-glibc.txt
+          readelf --version-info target/release/nibos-card-installer > out/linux-package/gui-symbol-versions.txt
+          readelf -d target/release/nibos-card-helper > out/linux-package/helper-dynamic.txt
+          readelf -d target/release/nibos-card-broker > out/linux-package/broker-dynamic.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: linux-x86_64-development-appimage
+          path: |
+            out/linux-package/*.AppImage
+            out/linux-package/*.json
+            out/linux-package/*.txt
+          if-no-files-found: error

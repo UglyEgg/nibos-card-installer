@@ -154,24 +154,27 @@ def transaction(msiexec, operation, subject, log):
     return result.returncode
 
 
-def probe():
-    guard()  # Must precede all native queries and mutations.
-    native = Native()
-    directory = known_folder('905e63b6-c1bf-494e-b29c-65b732d3d21a') / 'nibOS Card Installer'
-    menu = known_folder('0139d44e-6afe-49f2-8690-3dafcae6ffb8') / 'nibOS Card Installer'
-    if any(os.path.lexists(path) for path in (directory, menu)):
-        raise RuntimeError('preserve an existing application or Start menu directory')
-    native.related_absent()
-    inputs = ROOT / 'out/windows-package'
-    report = json.loads((inputs / 'package.json').read_text())
-    version = package.version_number(tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'])
+
+class OwnedInstaller:
+    """One known-completion bit covers every mutation, including repair/peer refusal."""
+    def __init__(self, executable):
+        self.executable = executable
+        self.completed = False
+
+    def run(self, operation, subject, log):
+        self.completed = False
+        status = transaction(self.executable, operation, subject, log)
+        self.completed = True
+        return status
+
+
+def package_input(directory, native, hashes, version):
+    report_path = directory / 'package.json'
+    if directory.is_symlink() or report_path.is_symlink() or report_path.stat().st_size > 16384:
+        raise RuntimeError('unexpected owned package report')
+    report = json.loads(report_path.read_text())
     filename = 'nibos-card-installer-' + version + '-windows-x64.msi'
-    msi = inputs / filename
-    hashes = {name: digest(path) for name, path in {
-        'nibos-card-installer.exe': ROOT / 'target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe',
-        'nibos-card-helper.exe': ROOT / 'crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe',
-        'LICENSE.txt': ROOT / 'LICENSE',
-    }.items()}
+    msi = directory / filename
     if (msi.is_symlink() or report.get('package') != filename or report.get('sha256') != digest(msi)
             or report.get('payload_sha256') != hashes or report.get('version') != version
             or report.get('installed_or_elevated') is not False or report.get('hardware_qualified') is not False):
@@ -182,6 +185,57 @@ def probe():
             or native.property(msi, 'ProductVersion') != version
             or native.msi.MsiQueryProductStateW(code) != -1):
         raise RuntimeError('unexpected or already installed MSI identity')
+    return msi, code
+
+
+def observe_installed(native, directory, menu, hashes, version, code):
+    identities = inventory(directory, menu, hashes)
+    gui = directory / 'nibos-card-installer.exe'
+    info = json.loads(command(gui, '--build-info').stdout)
+    package.validate_identity(info,
+        json.loads(command(directory / 'nibos-card-helper.exe', '--native-bootstrap-version').stdout), version)
+    if info.get('physical_cards_available') is not False:
+        raise RuntimeError('this package fixture expects the gated native GUI')
+    native.shortcut(menu / 'nibOS Card Installer.lnk', code, gui)
+    worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+    trust = json.loads(command(worker, '--installed-helper-trust').stdout)
+    if trust != {'installed_helper_identity_verified': True, 'helper_launched': False,
+                 'physical_operations_available': False}:
+        raise RuntimeError('invalid installed helper trust observation')
+    if inventory(directory, menu, hashes) != identities:
+        raise RuntimeError('installed payload identity changed during observations')
+    return identities
+
+
+def same_version_refusal(status, log):
+    if log.is_symlink() or log.stat().st_size > 2 * 1024 * 1024:
+        raise RuntimeError('unexpected peer installer log')
+    data = log.read_bytes()
+    text = data.decode('utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8')
+    # An unrelated MSI error is not proof of the same-version launch condition.
+    if status != 1603 or 'Uninstall the existing same-version development package first.' not in text:
+        raise RuntimeError('peer was not rejected by the expected same-version condition')
+
+
+def probe():
+    guard()  # Must precede all native queries and mutations.
+    native = Native()
+    directory = known_folder('905e63b6-c1bf-494e-b29c-65b732d3d21a') / 'nibOS Card Installer'
+    menu = known_folder('0139d44e-6afe-49f2-8690-3dafcae6ffb8') / 'nibOS Card Installer'
+    if any(os.path.lexists(path) for path in (directory, menu)):
+        raise RuntimeError('preserve an existing application or Start menu directory')
+    native.related_absent()
+    inputs = ROOT / 'out/windows-package'
+    version = package.version_number(tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'])
+    hashes = {name: digest(path) for name, path in {
+        'nibos-card-installer.exe': ROOT / 'target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe',
+        'nibos-card-helper.exe': ROOT / 'crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe',
+        'LICENSE.txt': ROOT / 'LICENSE',
+    }.items()}
+    msi, code = package_input(inputs, native, hashes, version)
+    peer, peer_code = package_input(ROOT / 'out/windows-package-peer', native, hashes, version)
+    if code.upper() == peer_code.upper():
+        raise RuntimeError('same-version control requires a different MSI product identity')
     # Fixed system tool resolved by the kernel, not PATH or caller-selected input.
     kernel = C.WinDLL('kernel32')
     kernel.GetSystemDirectoryW.argtypes = [W.LPWSTR, W.UINT]
@@ -191,38 +245,42 @@ def probe():
     if not 0 < length < len(buffer):
         raise RuntimeError('cannot resolve Windows Installer executable')
     msiexec = Path(buffer.value) / 'msiexec.exe'
-    finished = False
+    installer = OwnedInstaller(msiexec)
     failures = []
     try:
-        status = transaction(msiexec, '/i', msi, inputs / 'install.log')
-        finished = True
+        status = installer.run('/i', msi, inputs / 'install.log')
         if status or native.msi.MsiQueryProductStateW(code) != 5:  # INSTALLSTATE_DEFAULT
             raise RuntimeError(f'owned MSI installation did not complete successfully ({status})')
-        identities = inventory(directory, menu, hashes)
-        gui = directory / 'nibos-card-installer.exe'
-        package.validate_identity(json.loads(command(gui, '--build-info').stdout),
-            json.loads(command(directory / 'nibos-card-helper.exe', '--native-bootstrap-version').stdout), version)
-        if json.loads(command(gui, '--build-info').stdout).get('physical_cards_available') is not False:
-            raise RuntimeError('this package fixture expects the gated native GUI')
-        native.shortcut(menu / 'nibOS Card Installer.lnk', code, gui)
-        worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
-        trust = json.loads(command(worker, '--installed-helper-trust').stdout)
-        if trust != {'installed_helper_identity_verified': True, 'helper_launched': False,
-                     'physical_operations_available': False}:
-            raise RuntimeError('invalid installed helper trust observation')
-        if inventory(directory, menu, hashes) != identities:
-            raise RuntimeError('installed payload identity changed during observations')
+        identities = observe_installed(native, directory, menu, hashes, version, code)
+        peer_log = inputs / 'same-version-refusal.log'
+        status = installer.run('/i', peer, peer_log)
+        same_version_refusal(status, peer_log)
+        if (native.msi.MsiQueryProductStateW(peer_code) != -1
+                or native.msi.MsiQueryProductStateW(code) != 5
+                or inventory(directory, menu, hashes) != identities):
+            raise RuntimeError('same-version refusal changed the existing installation')
+        # The only deliberate damage is this verified owned license component,
+        # never a helper executable, shared ancestor, user file or device.
+        license_file = directory / 'LICENSE.txt'
+        if (license_file.lstat().st_dev, license_file.lstat().st_ino) != identities[license_file]:
+            raise RuntimeError('owned license identity changed before repair control')
+        license_file.unlink()
+        if installer.run('/fomus', code, inputs / 'repair.log') or native.msi.MsiQueryProductStateW(code) != 5:
+            raise RuntimeError('native MSI repair did not complete')
+        observe_installed(native, directory, menu, hashes, version, code)
     except Exception as error:
         failures.append(error)
     finally:
-        if finished:
+        if installer.completed:
             try:
+                if native.msi.MsiQueryProductStateW(peer_code) != -1:
+                    raise RuntimeError('peer registration is ambiguous; refuse cleanup')
                 state = native.msi.MsiQueryProductStateW(code)
                 if state == 5:
                     inventory(directory, menu, hashes)
                     native.shortcut(menu / 'nibOS Card Installer.lnk', code,
                                     directory / 'nibos-card-installer.exe')
-                    if transaction(msiexec, '/x', code, inputs / 'uninstall.log'):
+                    if installer.run('/x', code, inputs / 'uninstall.log'):
                         raise RuntimeError('owned MSI uninstall failed')
                 elif state != -1:
                     raise RuntimeError('unknown MSI install state; refuse cleanup')
@@ -234,8 +292,10 @@ def probe():
     if failures:
         raise ExceptionGroup('owned Windows package lifecycle failed', failures)
     return {'commit': os.environ.get('GITHUB_SHA'), 'package_sha256': digest(msi),
+            'peer_package_sha256': digest(peer),
             'installed_payload_verified': True, 'installed_helper_trust_verified': True,
             'advertised_shortcut_target_verified': True, 'uninstall_verified': True,
+            'same_version_peer_refused': True, 'missing_license_repaired': True,
             'standard_user_consent_qualified': False, 'shortcut_launch_qualified': False,
             'upgrade_rollback_qualified': False, 'physical_device_opened': False,
             'hardware_qualified': False}

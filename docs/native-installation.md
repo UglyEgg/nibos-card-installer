@@ -566,3 +566,41 @@ addition is not presented as a demonstrated root-cause repair.
 The diagnostic changes introduce no probe request,
 state-changing control, wait, retry or forced detach. Missing diagnostics cannot
 turn a cleanup failure into success.
+
+## Current official image compatibility
+
+`tools/native/current_release_probe.py --binary <built-app>` exercises the real
+application's `--inspect` entry point against both images in the latest published
+upstream release. It checks exact official asset URLs, bounded download sizes and
+unambiguous SHA256SUMS entries before invoking the app. An independent Python XZ
+reader and SHA-256 implementation compare every expanded byte count and digest
+with the app's result. A deliberately wrong checksum must then fail at the checksum
+boundary. The report records the exact release and hashes; it is never a card
+installation or hardware qualification.
+
+The fixture owns temporary compressed regular files and removes them on exit.
+No expanded image, virtual disk, physical device, helper, mount or authorization
+request is created. `--scratch-parent <directory>` can place its temporary files
+on a disk-backed filesystem when the host's temporary directory uses RAM. The
+native/Linux check jobs include this compatibility step after building the app.
+Network/API or release-asset collection failures are fixture failures, not proof
+of a product defect; an actual CLI rejection or independent-byte mismatch needs
+investigation against the recorded image identity. The checks use the current
+release at execution time, so their reports, rather than a moving tag alone,
+define the source that was tested.
+
+A local run against the previously exported Flatpak application whose staged
+sources matched `4af5435` accepted both official beta 5 images. Independent Python
+XZ expansion matched both 7,265,583,104-byte streams and their raw SHA-256 digests;
+wrong checksum controls were rejected. The command ran through `flatpak build`
+with the application read-only, network/devices/buses removed, and only the owned
+input directory exposed read-only. This is application CLI/image compatibility,
+not installed Flatpak portal/helper, a newer UI build, card writing or boot proof.
+The native Windows/Mac compatibility steps are pending execution.
+
+The explicit Mac GUI helper setup controls and shared frontend passed the full
+software gate at `1987b8e` on Linux, Windows, Mac Intel and Mac ARM in
+[run 52740764026](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52740764026).
+The view tests use inert setup callbacks; native status/preflight checks do not
+request registration. These results do not qualify a real Service Management
+approval dialog or enable the Mac/Windows card-operation gates.

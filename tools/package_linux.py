@@ -43,6 +43,7 @@ def appdir(binary, helper, broker, output, preview=False):
         curl = shutil.which("curl")
         if not curl: raise ValueError("curl is required as a bundled AppImage input")
         copies = {
+            f"usr/share/doc/{APP_ID}/LICENSE": ROOT / "LICENSE",
             "usr/bin/curl": Path(curl),
             "usr/share/nibos-card-installer/host-helper/nibos-card-broker": broker,
             "usr/share/nibos-card-installer/host-helper/io.github.UglyEgg.NibosCardHost1.service": ROOT / "packaging/host/io.github.UglyEgg.NibosCardHost1.service",
@@ -91,10 +92,11 @@ def image(appdir_path, linuxdeploy, appimagetool, output, runtime):
         shutil.copytree(stage, copy)
         # These are explicitly supplied trusted tool paths, not fetched executable code.
         run([linuxdeploy.resolve(), "--appdir", copy, "--executable", copy / "usr/bin/curl"],
-            env=os.environ | {"NO_STRIP": "1"})
+            env=os.environ | {"NO_STRIP": "1"}, capture_output=True, text=True)
         artifact = work / "installer.AppImage"
         run([appimagetool.resolve(), "--runtime-file", runtime.resolve(),
-             "--mksquashfs-opt=-processors", "--mksquashfs-opt=1", copy, artifact])
+             "--mksquashfs-opt=-processors", "--mksquashfs-opt=1", copy, artifact],
+            capture_output=True, text=True)
         # Exclusive publication; failed builders leave no completed artifact behind.
         os.link(artifact, output)
     return {"file": output.name, "sha256": sha(output), "build": metadata["build"], "preview": metadata["preview"]}

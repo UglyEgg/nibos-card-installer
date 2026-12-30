@@ -161,7 +161,9 @@ jobs:
           $mt = Join-Path $sdk.FullName 'x64\mt.exe'
           python tools/build_windows_package.py --gui target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe --helper crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe --output out/windows-package --wix-bin "$wixBin" --mt "$mt"
           if ($LASTEXITCODE -ne 0) { throw 'Windows package assembly failed' }
-      - name: Install only the owned MSI, inspect its native trust and shortcut, and uninstall
+          python tools/build_windows_package.py --gui target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe --helper crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe --output out/windows-package-peer --wix-bin "$wixBin" --mt "$mt"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows peer package assembly failed' }
+      - name: Install the owned MSI, reject a same-version peer, repair its license and uninstall
         run: python tools/native/windows_package_probe.py --run-owned-package-fixture --confirm-disposable-host > windows-package-lifecycle-result.json
       - uses: actions/upload-artifact@v4
         if: success()
