@@ -1,6 +1,8 @@
 """Observe only an owned idle app's native window. No screenshot or input permissions."""
 import ctypes as C
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,13 +10,30 @@ import time
 
 
 class NoWindow(RuntimeError):
-    def __init__(self, status):
+    def __init__(self, status, diagnostic=''):
         self.status = status
-        super().__init__(f'application exited before a stable native window was observed ({status})')
+        super().__init__(f'application exited before a stable native window was observed ({status}): {diagnostic}')
 
 
 class GuiCleanupUnknown(RuntimeError):
     pass
+
+
+class NativeNormalClose:
+    def __init__(self):
+        guard()
+        path = Path(__file__).resolve().parents[2] / 'out/native-owned-gui/libowned-gui-close.dylib'
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('build the fixed owned GUI close observer first')
+        self.library = C.CDLL(str(path))
+        self.request = self.library.nibos_request_owned_gui_quit
+        self.request.argtypes, self.request.restype = [C.c_int32], C.c_int
+        # Must refuse its own observer process, which is not its direct GUI child.
+        if self.request(os.getpid()) != 0:
+            raise RuntimeError('native quit observer accepted a non-child process')
+
+    def __call__(self, pid):
+        return self.request(pid) == 1
 
 
 def guard():
@@ -99,17 +118,21 @@ class NativeWindowList:
 
 
 class WindowObserver:
-    def __init__(self, windows=None, deadline=20, stable_seconds=1.5):
+    def __init__(self, windows=None, deadline=20, stable_seconds=1.5, closer=None):
         self.windows = windows
         self.deadline = deadline
         self.stable_seconds = stable_seconds
         self.settled = True
+        self.closer = closer
+        self.normal_close_tested = False
 
     def observe(self, arguments):
         if not self.settled:
             raise GuiCleanupUnknown('previous owned GUI process has not exited')
         if self.windows is None:
-            self.windows = NativeWindowList()
+            windows, closer = NativeWindowList(), NativeNormalClose()
+            self.windows, self.closer = windows, closer
+        self.normal_close_tested = False
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             process = subprocess.Popen(list(map(str, arguments)), stdout=output, stderr=errors)
             self.settled = False
@@ -119,7 +142,11 @@ class WindowObserver:
                 while True:
                     status = process.poll()
                     if status is not None:
-                        raise NoWindow(status)
+                        errors.seek(0)
+                        diagnostic = errors.read(2048).decode('utf-8', errors='replace')
+                        diagnostic = re.sub(r'/Users/[^/\s]+', '/Users/<runner>', diagnostic)
+                        diagnostic = re.sub(r'\[[0-9]+:[0-9]+\]', '[process:thread]', diagnostic)
+                        raise NoWindow(status, diagnostic)
                     if any(os.fstat(stream.fileno()).st_size > 65536 for stream in (output, errors)):
                         raise RuntimeError('idle GUI diagnostic output exceeds its bound')
                     window = self.windows(process.pid)
@@ -128,6 +155,16 @@ class WindowObserver:
                         if seen is None:
                             seen = now
                         if now - seen >= self.stable_seconds:
+                            if self.closer is not None:
+                                if process.poll() is not None or not self.closer(process.pid):
+                                    raise RuntimeError('normal quit request to the owned GUI was refused')
+                                try:
+                                    status = process.wait(timeout=5)
+                                except subprocess.TimeoutExpired as error:
+                                    raise RuntimeError('owned GUI did not exit after normal quit request') from error
+                                if status != 0:
+                                    raise RuntimeError('owned GUI normal quit did not exit successfully')
+                                self.normal_close_tested = True
                             return window
                     else:
                         seen = None
@@ -162,9 +199,12 @@ def probe(gui, observer):
     else:
         raise RuntimeError('window oracle accepted a successful CLI invocation as a GUI')
     window = observer.observe([gui])
+    if not observer.normal_close_tested:
+        raise RuntimeError('normal owned GUI quit has not been observed')
     return {'default_renderer_environment': True, 'stable_native_window_observed': True,
             'window_size': window, 'successful_cli_without_window_rejected': True,
             'owned_process_exited': observer.settled, 'rendered_pixels_tested': False,
             'interactive_controls_tested': False, 'normal_window_close_tested': False,
+            'normal_application_quit_tested': True,
             'finder_launch_tested': False, 'setup_action_invoked': False,
             'card_operation_requested': False}

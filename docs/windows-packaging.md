@@ -102,3 +102,24 @@ concurrent cleanup even after a prior successful install. This maintenance stage
 including exact peer refusal, verified license repair, repeated production helper
 trust checks and clean uninstall. The artifact digest was verified before its
 report was parsed. It does not establish a version upgrade or rollback.
+
+The next startup stage observes the installed GUI from the same owned MSI fixture.
+The administrator test driver uses Microsoft's
+[NORMALUSER restriction](https://learn.microsoft.com/en-us/windows/win32/api/winsafer/nf-winsafer-safercreatelevel)
+on its own process token, without changing accounts, UAC or machine policy. It
+checks `TokenElevation` on both the restricted token and the actual suspended
+child before resuming that child. The production GUI's privilege guard remains
+active. A host that cannot supply this token or a desktop session does not pass.
+The follow-up observer also requires the current window station's native
+`WSF_VISIBLE` flag: a window on an invisible service desktop is insufficient.
+This read-only check never switches stations or changes desktop permissions.
+
+The fixed installed executable is held against writes/deletion. The observer
+requires a stable visible window belonging to its retained child process, a
+bounded event-loop response and successful exit after normal `WM_CLOSE`. A
+successful `--build-info` invocation without a window is the negative control.
+Only the observer's retained child handles can be terminated; an unknown worker
+or child outcome prohibits concurrent MSI uninstall. No window titles, screenshots,
+other processes' tokens, helper launch or card access are used. These are pending
+hosted observations, not evidence of ordinary-user UAC, rendered content,
+interactive controls, shortcut launch or physical-reader qualification.

@@ -596,7 +596,13 @@ wrong checksum controls were rejected. The command ran through `flatpak build`
 with the application read-only, network/devices/buses removed, and only the owned
 input directory exposed read-only. This is application CLI/image compatibility,
 not installed Flatpak portal/helper, a newer UI build, card writing or boot proof.
-The native Windows/Mac compatibility steps are pending execution.
+The built Windows, Mac Intel, Mac ARM and Linux application entry points also
+passed both beta 5 image checks at `976b4a1` in
+[run 52745351666](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351666).
+The packaged AppImage passed the same image and checksum controls in
+[run 52745351555](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555).
+These results establish CLI/image compatibility for those exact candidates;
+they do not exercise native target admission, writing, provisioning or boot.
 
 The explicit Mac GUI helper setup controls and shared frontend passed the full
 software gate at `1987b8e` on Linux, Windows, Mac Intel and Mac ARM in
