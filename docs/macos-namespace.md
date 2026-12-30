@@ -106,3 +106,8 @@ directory identities and each file's identity/content digest, then removes only
 those files and empty directories. Unknown contents fail cleanup rather than
 being deleted recursively. This test does not register or run an installed
 service, request an administrator right, open a device or validate distribution.
+
+`native-installed-code-approved` runs only the two owned installed-code jobs,
+within the existing disposable-runner helper-lifecycle scope. This focused branch
+avoids rebuilding unrelated GUI/helper and media checks for a code-test diagnostic.
+It grants no physical-device, host-installation or authorization-database access.

@@ -1,7 +1,7 @@
 name: Owned helper lifecycle (separate approval required)
 on:
   push:
-    branches: [native-helper-install-approved]
+    branches: [native-helper-install-approved, native-installed-code-approved]
   workflow_dispatch:
     inputs:
       confirm_helper_lifecycle:
@@ -39,7 +39,7 @@ jobs:
           path: namespace-result.json
   code:
     name: Owned installed code (${{ matrix.os }})
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-helper-install-approved' || github.ref == 'refs/heads/native-installed-code-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:
       fail-fast: false
       matrix:

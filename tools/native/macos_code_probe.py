@@ -8,12 +8,25 @@ from pathlib import Path
 import stat
 import subprocess
 
-from macos_namespace_probe import APP, DOMAIN, absent, command, guard, identity, ready
+from macos_namespace_probe import APP, DOMAIN, absent, command as namespace_command, guard, identity, ready
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / 'out/code-fixtures'
 DRIVER = ROOT / 'out/native-owned-code/code-smoke'
 SUDO = '/usr/bin/sudo'
+
+
+def command(*args):
+    if Path(str(args[0])) != DRIVER:
+        return namespace_command(*args)
+    run = subprocess.run(list(map(str, args)), capture_output=True, timeout=30)
+    if run.returncode or len(run.stdout) > 16384 or len(run.stderr) > 16384:
+        diagnostic = []
+        if len(run.stderr) <= 16384:
+            diagnostic = [json.loads(line.split(b'=', 1)[1]) for line in run.stderr.splitlines()
+                          if line.startswith(b'NIBOS_CODE_META=')]
+        raise RuntimeError('owned code driver failed: ' + json.dumps(diagnostic))
+    return run
 
 
 def file_identity(path):

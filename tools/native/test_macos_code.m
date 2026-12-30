@@ -4,60 +4,77 @@
 #endif
 #include "../../src/platform/macos_code.m"
 #include <assert.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#define CHECK(condition) do { if (!(condition)) { \
+    fprintf(stderr, "NIBOS_CODE_META={\"check_line\":%d}\n", __LINE__); abort(); \
+} } while (0)
 int main(int argc, const char **argv) {
-    assert(argc == 1 || argc == 2);
-    assert(nibos_macos_code_open(NULL) == EINVAL);
-    assert(nibos_macos_code_revalidate(NULL) == EINVAL);
-    assert(nibos_macos_code_release(NULL) == EINVAL);
-    assert(nibos_macos_code_check_self(NULL, 0) == EINVAL);
+    CHECK(argc == 1 || argc == 2);
+    CHECK(nibos_macos_code_open(NULL) == EINVAL);
+    CHECK(nibos_macos_code_revalidate(NULL) == EINVAL);
+    CHECK(nibos_macos_code_release(NULL) == EINVAL);
+    CHECK(nibos_macos_code_check_self(NULL, 0) == EINVAL);
     CFStringRef text = (CFStringRef)1;
-    assert(nibos_macos_code_copy_requirement(NULL, 0, &text) == EINVAL && !text);
-    assert(nibos_macos_payload_open(NULL) == EINVAL);
-    assert(nibos_macos_payload_revalidate(NULL) == EINVAL);
-    assert(nibos_macos_payload_release(NULL) == EINVAL);
+    CHECK(nibos_macos_code_copy_requirement(NULL, 0, &text) == EINVAL && !text);
+    CHECK(nibos_macos_payload_open(NULL) == EINVAL);
+    CHECK(nibos_macos_payload_revalidate(NULL) == EINVAL);
+    CHECK(nibos_macos_payload_release(NULL) == EINVAL);
     if (argc == 1) {
         // An uninstalled host must not return a holder or repair its namespace.
         void *owner = NULL;
-        assert(nibos_macos_code_open(&owner) != 0 && !owner);
+        CHECK(nibos_macos_code_open(&owner) != 0 && !owner);
         return 0;
     }
     if (!strcmp(argv[1], "--installed-pair") || !strcmp(argv[1], "--hold-payload")) {
         void *owner = NULL;
         int code = nibos_macos_code_open(&owner);
-        if (code) fprintf(stderr, "installed-code-open-status=%d\n", code);
-        assert(code == 0 && owner);
-        assert(nibos_macos_code_revalidate(owner) == 0);
+        if (code) {
+            fprintf(stderr, "NIBOS_CODE_META={\"open_status\":%d}\n", code);
+            void *payload = NULL;
+            int observed = nibos_macos_payload_open(&payload);
+            fprintf(stderr, "NIBOS_CODE_META={\"payload_status\":%d}\n", observed);
+            if (payload) CHECK(nibos_macos_payload_release(payload) == 0);
+            for (unsigned role = 0; role < 2; ++role) {
+                SecRequirementRef pin = NULL;
+                NSURL *url = [NSURL fileURLWithPath:[InstalledExecutableRoot stringByAppendingString:RoleNames[role]]];
+                observed = verified_requirement(url, role, &pin);
+                fprintf(stderr, "NIBOS_CODE_META={\"role\":%u,\"signature_status\":%d}\n", role, observed);
+                if (pin) CFRelease(pin);
+            }
+        }
+        CHECK(code == 0 && owner);
+        CHECK(nibos_macos_code_revalidate(owner) == 0);
         // This test driver is not either installed executable. UID/path alone
         // must not allow it to claim either role's running-code identity.
-        assert(nibos_macos_code_check_self(owner, 0) == EACCES);
-        assert(nibos_macos_code_check_self(owner, 1) == EACCES);
+        CHECK(nibos_macos_code_check_self(owner, 0) == EACCES);
+        CHECK(nibos_macos_code_check_self(owner, 1) == EACCES);
         for (unsigned role = 0; role < 2; ++role) {
             CFStringRef requirement = NULL;
-            assert(nibos_macos_code_copy_requirement(owner, role, &requirement) == 0 && requirement);
+            CHECK(nibos_macos_code_copy_requirement(owner, role, &requirement) == 0 && requirement);
             SecRequirementRef parsed = NULL;
-            assert(SecRequirementCreateWithString(requirement, kSecCSDefaultFlags, &parsed) == errSecSuccess && parsed);
+            CHECK(SecRequirementCreateWithString(requirement, kSecCSDefaultFlags, &parsed) == errSecSuccess && parsed);
             CFRelease(parsed); CFRelease(requirement);
         }
         if (!strcmp(argv[1], "--hold-payload")) {
-            puts("code-held"); assert(fflush(stdout) == 0);
+            puts("code-held"); CHECK(fflush(stdout) == 0);
             unsigned char gate;
-            assert(read(STDIN_FILENO, &gate, 1) == 1 && gate == 'C');
-            assert(nibos_macos_code_revalidate(owner) == ESTALE);
+            CHECK(read(STDIN_FILENO, &gate, 1) == 1 && gate == 'C');
+            CHECK(nibos_macos_code_revalidate(owner) == ESTALE);
             CFStringRef requirement = (CFStringRef)1;
-            assert(nibos_macos_code_copy_requirement(owner, 0, &requirement) == ESTALE && !requirement);
-            puts("code-stale"); assert(fflush(stdout) == 0);
-            assert(read(STDIN_FILENO, &gate, 1) == 1 && gate == 'D');
-            assert(nibos_macos_code_revalidate(owner) == ESTALE);
+            CHECK(nibos_macos_code_copy_requirement(owner, 0, &requirement) == ESTALE && !requirement);
+            puts("code-stale"); CHECK(fflush(stdout) == 0);
+            CHECK(read(STDIN_FILENO, &gate, 1) == 1 && gate == 'D');
+            CHECK(nibos_macos_code_revalidate(owner) == ESTALE);
         }
-        assert(nibos_macos_code_release(owner) == 0);
+        CHECK(nibos_macos_code_release(owner) == 0);
         return 0;
     }
     if (!strcmp(argv[1], "--reject-installed-code")) {
         void *owner = NULL;
-        assert(nibos_macos_code_open(&owner) != 0 && !owner);
+        CHECK(nibos_macos_code_open(&owner) != 0 && !owner);
         return 0;
     }
     @autoreleasepool {
@@ -68,16 +85,16 @@ int main(int argc, const char **argv) {
             SecRequirementRef pin = NULL;
             int code = verified_requirement(url, i == 1 ? 1 : 0, &pin);
             if (i < 2) {
-                assert(code == 0 && pin);
+                CHECK(code == 0 && pin);
                 SecStaticCodeRef original = NULL, other = NULL;
-                assert(SecStaticCodeCreateWithPath((__bridge CFURLRef)url, kSecCSDefaultFlags, &original) == errSecSuccess);
-                assert(SecStaticCodeCheckValidity(original, kSecCSDefaultFlags, pin) == errSecSuccess);
+                CHECK(SecStaticCodeCreateWithPath((__bridge CFURLRef)url, kSecCSDefaultFlags, &original) == errSecSuccess);
+                CHECK(SecStaticCodeCheckValidity(original, kSecCSDefaultFlags, pin) == errSecSuccess);
                 NSURL *replacement = [NSURL fileURLWithPath:[root stringByAppendingPathComponent:i ? @"controller" : @"controller-other-version"]];
-                assert(SecStaticCodeCreateWithPath((__bridge CFURLRef)replacement, kSecCSDefaultFlags, &other) == errSecSuccess);
+                CHECK(SecStaticCodeCreateWithPath((__bridge CFURLRef)replacement, kSecCSDefaultFlags, &other) == errSecSuccess);
                 // Same fixed identifier on a different version must not match.
-                assert(SecStaticCodeCheckValidity(other, kSecCSDefaultFlags, pin) != errSecSuccess);
+                CHECK(SecStaticCodeCheckValidity(other, kSecCSDefaultFlags, pin) != errSecSuccess);
                 CFRelease(original); CFRelease(other); CFRelease(pin);
-            } else assert(code == EACCES && !pin);
+            } else CHECK(code == EACCES && !pin);
         }
     }
     return 0;
