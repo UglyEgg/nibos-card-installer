@@ -212,11 +212,7 @@ impl NativeSource {
         cancel: &cancel::Token,
     ) -> Result<Self> {
         cancel.check()?;
-        ensure!(
-            (15_000_000_000..=2_000_000_000_000).contains(&choice.capacity)
-                && choice.capacity.is_multiple_of(512),
-            "unsupported selected card capacity"
-        );
+        crate::media_policy::validate_card_capacity(choice.capacity)?;
         Ok(Self(NativeLease::prepare_read_only(
             choice,
             choice.capacity,

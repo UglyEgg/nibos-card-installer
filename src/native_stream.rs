@@ -55,6 +55,9 @@ pub(crate) enum Opening<C> {
     Backup {
         intent: crate::native_backup_stream::Intent<C>,
     },
+    Eject {
+        intent: crate::native_eject_stream::Intent<C>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -393,11 +396,43 @@ pub(crate) fn serve_operations_using<
         &mut dyn FnMut(image::InspectionProgress),
     ) -> Result<PreparedInstall>,
 ) -> Result<()> {
+    serve_all_operations_using(
+        channel,
+        factory,
+        backup_factory,
+        |_, _, _, _| -> Result<std::convert::Infallible> {
+            anyhow::bail!("eject is not supported by this operation service")
+        },
+        prepare,
+    )
+}
+
+pub(crate) fn serve_all_operations_using<
+    C: DeserializeOwned + Send + 'static,
+    D: CardLease,
+    B: crate::native_backup::ReadLease,
+    E: crate::native_eject::EjectLease,
+    T: Channel,
+>(
+    channel: T,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    backup_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<B>,
+    eject_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<E>,
+    prepare: impl FnOnce(
+        &Source,
+        Input,
+        &AtomicBool,
+        &mut dyn FnMut(image::InspectionProgress),
+    ) -> Result<PreparedInstall>,
+) -> Result<()> {
     let mut input = Wire::new(channel);
     match input.receive::<Opening<C>>()? {
         Opening::Begin { intent } => serve_intent_using(input, intent, factory, prepare),
         Opening::Backup { intent } => {
             crate::native_backup_stream::serve(input, intent, backup_factory)
+        }
+        Opening::Eject { intent } => {
+            crate::native_eject_stream::serve(input, intent, eject_factory)
         }
     }
 }

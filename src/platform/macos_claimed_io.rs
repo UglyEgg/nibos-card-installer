@@ -129,6 +129,25 @@ impl ClaimedIo {
     pub fn synchronize_incomplete(&mut self) -> io::Result<()> {
         self.guarded(|io| io.synchronize_incomplete())
     }
+    /// Eject through the held data capability, close it, then release the
+    /// arbitration claim. Never check media geometry after successful removal.
+    /// Both operation and teardown errors remain visible to the owner.
+    pub fn eject(mut self) -> io::Result<()> {
+        let operation = self.revalidate().and_then(|()| {
+            self.io
+                .take()
+                .ok_or_else(|| io::Error::other("data handle released"))?
+                .eject()
+        });
+        let cleanup = self.release();
+        match (operation, cleanup) {
+            (Ok(()), result) => result,
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                "eject failed: {error}; claim cleanup also failed: {cleanup}"
+            ))),
+        }
+    }
     /// Call flush/synchronize_incomplete first. Close the data descriptor before
     /// joining arbitration teardown; no detached claim reference can escape.
     pub fn release(mut self) -> io::Result<()> {

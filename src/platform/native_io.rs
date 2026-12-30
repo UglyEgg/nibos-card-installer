@@ -155,6 +155,54 @@ impl SectorDevice for NativeFile {
         self.file.sync_all()
     }
 }
+#[cfg(any(target_os = "macos", windows))]
+impl super::sector_io::EjectDevice for NativeFile {
+    fn eject(mut self) -> io::Result<()> {
+        // Recheck insertion binding immediately before the terminal control on
+        // this retained descriptor. No path reopen or parent-device fallback.
+        self.geometry()?.validate()?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: DKIOCEJECT takes no argument and borrows our live raw
+            // descriptor. darwin_disk_abi.c checks the SDK request value.
+            if unsafe { libc::ioctl(self.file.as_raw_fd(), 0x20006415) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::{os::windows::io::AsRawHandle, ptr};
+            use windows_sys::Win32::System::{
+                IO::DeviceIoControl, Ioctl::IOCTL_STORAGE_EJECT_MEDIA,
+            };
+            let mut returned = 0;
+            // SAFETY: no input/output or overlapped request; the handle stays
+            // live for this synchronous control. Unsupported readers fail.
+            let ok = unsafe {
+                DeviceIoControl(
+                    self.file.as_raw_handle(),
+                    IOCTL_STORAGE_EJECT_MEDIA,
+                    ptr::null(),
+                    0,
+                    ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if returned != 0 {
+                return Err(io::Error::other("unexpected eject response length"));
+            }
+        }
+        // Consuming self closes the descriptor even when the driver rejects
+        // eject. No post-eject geometry query can misreport removal as failure.
+        Ok(())
+    }
+}
 #[cfg(target_os = "macos")]
 #[repr(C)]
 struct DiskSynchronize {

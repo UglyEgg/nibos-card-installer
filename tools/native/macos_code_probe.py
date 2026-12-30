@@ -48,6 +48,7 @@ OPERATION_STAGES = frozenset({
     'operation_replay', 'monitor_release', 'issuer_release_request',
     'issuer_release_sent', 'issuer_release_read', 'wire_receipt', 'wire_ack',
     'source_receipt', 'source_error_kind', 'backup_receipt', 'backup_target_rejection',
+    'eject_receipt', 'eject_target_rejection',
 })
 
 

@@ -162,6 +162,13 @@ fn exercise_navigation(window: &MinimalSoftwareWindow, width: u32) {
     click_element(&ui, "back-button");
     assert_eq!(ui.get_step(), 2);
     assert_eq!(ui.get_confirmation().as_str(), "");
+    ui.set_requires_unmount(true);
+    ui.set_unmount_ack(false);
+    render(window, &ui);
+    click_element(&ui, "continue-button");
+    assert_eq!(ui.get_step(), 2, "native unmount consent must block review");
+    click_element(&ui, "unmount-consent");
+    assert!(ui.get_unmount_ack());
     render(window, &ui);
     click_element(&ui, "continue-button");
     assert_eq!(ui.get_step(), 3);
@@ -319,8 +326,54 @@ fn exercise_eject_result(window: &MinimalSoftwareWindow) {
     ui.hide().unwrap();
 }
 
-// Exercise the actual selection callbacks with an interleaved catalog. No
-// network or writer service is registered on this window.
+// Selection invalidation uses the real callback; discovery and helpers are absent.
+fn exercise_card_selection_invalidation() {
+    let ui = AppWindow::new().unwrap();
+    let card = target::Target {
+        stable_path: "/fixture/by-id/card".into(),
+        device_path: "/fixture/card".into(),
+        major_minor: "0:0".into(),
+        diskseq: 7,
+        size: 16_000_000_000,
+        model: "fixture".into(),
+        serial: "fixture".into(),
+    };
+    let state = Arc::new(Mutex::new(Selection {
+        targets: vec![
+            target::InventoryEntry {
+                device_path: card.device_path.clone(),
+                size: card.size,
+                model: card.model.clone(),
+                serial: card.serial.clone(),
+                target: Some(card),
+                unavailable_reason: String::new(),
+            }
+            .into(),
+        ],
+        ..Selection::default()
+    }));
+    bind_card_selection(&ui, &state);
+    for index in [0, -1, 999] {
+        ui.set_review_ack(true);
+        ui.set_backup_ready(true);
+        ui.set_confirmation("ERASE".into());
+        ui.set_unmount_ack(true);
+        ui.set_requires_unmount(true);
+        ui.invoke_select_target(index);
+        assert!(!ui.get_review_ack());
+        assert!(!ui.get_backup_ready());
+        assert!(ui.get_confirmation().is_empty());
+        assert!(!ui.get_unmount_ack());
+        assert!(!ui.get_requires_unmount());
+        assert_eq!(ui.get_target_eligible(), index == 0);
+        if index != 0 {
+            assert_eq!(ui.get_target_details().as_str(), "No device selected.");
+        }
+    }
+}
+
+// Exercise the actual release callbacks with an interleaved catalog. No network
+// or writer service is registered on this window.
 fn exercise_release_filter() {
     let ui = AppWindow::new().unwrap();
     let choice = |edition: Edition, version: &str| release::Choice {
@@ -443,14 +496,17 @@ fn exercise_verified_local_alias() {
             serial: "fixture".into(),
         };
         let state = Arc::new(Mutex::new(Selection {
-            targets: vec![target::InventoryEntry {
-                device_path: target.device_path.clone(),
-                size: target.size,
-                model: target.model.clone(),
-                serial: target.serial.clone(),
-                target: Some(target),
-                unavailable_reason: String::new(),
-            }],
+            targets: vec![
+                target::InventoryEntry {
+                    device_path: target.device_path.clone(),
+                    size: target.size,
+                    model: target.model.clone(),
+                    serial: target.serial.clone(),
+                    target: Some(target),
+                    unavailable_reason: String::new(),
+                }
+                .into(),
+            ],
             ..Selection::default()
         }));
         let checked = CheckedImage {
@@ -477,9 +533,30 @@ fn exercise_verified_local_alias() {
         assert!(
             request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Fresh).is_ok()
         );
+        let remembered = state.lock().unwrap().targets[0].target.take();
+        assert!(selected_write_request(&ui, &state, write::DataMode::Fresh).is_err());
+        assert!(
+            ui.get_image_ready(),
+            "card selection errors must not invalidate the verified source"
+        );
+        assert!(
+            state.try_lock().is_ok(),
+            "card errors must release the selection lock"
+        );
+        state.lock().unwrap().targets[0].target = remembered;
         ui.set_image_path("/changed/dslot-test-rg-ds-plus.img.xz".into());
         assert!(
             request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Fresh).is_err()
+        );
+        ui.set_image_ready(true);
+        assert!(selected_write_request(&ui, &state, write::DataMode::Fresh).is_err());
+        assert!(
+            !ui.get_image_ready(),
+            "changed source paths must invalidate verification"
+        );
+        assert!(
+            state.try_lock().is_ok(),
+            "request failure must release the selection lock"
         );
     }
 }
@@ -497,6 +574,7 @@ fn guided_pages_render_at_supported_window_sizes_without_card_access() {
     #[cfg(unix)]
     exercise_verified_local_alias();
     exercise_release_filter();
+    exercise_card_selection_invalidation();
     exercise_file_selection();
     let ui = AppWindow::new().unwrap();
     ui.set_image_details("Verified fixture: nibOS + DSlot • beta 3 • 6.77 GiB expanded".into());

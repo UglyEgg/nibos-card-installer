@@ -2,6 +2,7 @@ pub mod backend;
 pub mod backup;
 #[cfg(target_os = "linux")]
 pub mod broker;
+pub mod desktop_card;
 #[cfg(not(target_os = "linux"))]
 pub use platform::unavailable::broker;
 pub mod cancel;
@@ -23,6 +24,8 @@ pub mod write;
 
 pub mod native_backup;
 pub mod native_backup_stream;
+pub mod native_eject;
+pub mod native_eject_stream;
 pub mod native_install;
 
 pub mod media_policy;
@@ -35,6 +38,8 @@ pub mod native_stream;
 pub(crate) mod native_backup_client;
 #[cfg(any(windows, target_os = "macos", test))]
 pub(crate) mod native_client;
+#[cfg(any(windows, target_os = "macos", test))]
+pub(crate) mod native_eject_client;
 
 #[cfg(all(unix, any(target_os = "macos", test)))]
 pub mod native_unix;

@@ -60,7 +60,7 @@ unsafe extern "C" fn run(raw: *mut c_void) -> i32 {
             .map_err(|_| anyhow::anyhow!("operation stream poisoned"))?
             .take()
             .context("operation already run")?;
-        crate::native_stream::serve_operations_using(
+        crate::native_stream::serve_all_operations_using(
             stream,
             |choice: &Choice, minimum, large_ack, unmount, cancel| {
                 Lease::prepare(
@@ -74,6 +74,17 @@ unsafe extern "C" fn run(raw: *mut c_void) -> i32 {
             },
             |choice, large_ack, unmount, cancel| {
                 crate::native_backup::NativeSource::prepare(choice, large_ack, unmount, cancel)
+            },
+            |choice, large_ack, unmount, cancel| {
+                cancel.check()?;
+                Lease::prepare(
+                    choice,
+                    choice.capacity,
+                    large_ack,
+                    unmount,
+                    DataAccess::ReadOnly,
+                    cancel,
+                )
             },
             |source, input, cancel, progress| {
                 PreparedInstall::receive_using(source, input, cancel, progress, || {
@@ -219,6 +230,34 @@ pub fn stage_backup(
     };
     let owner = super::macos_operation::Installation::begin(cancel)?;
     crate::native_backup_client::stage(intent, output, cancel, progress, owner)
+}
+
+/// Staged fresh eject operation. The GUI must retain its native capability gate
+/// until installed lifecycle and actual media qualification are complete.
+pub fn eject(
+    card: Choice,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+) -> Result<()> {
+    cancel.check()?;
+    super::ensure_unprivileged_gui()?;
+    card.validate()?;
+    ensure!(
+        allow_unmount,
+        "explicit non-forced unmount consent is required"
+    );
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    let intent = crate::native_eject_stream::Intent {
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::macos_operation::Installation::begin(cancel)?;
+    crate::native_eject_client::eject(intent, cancel, owner)
 }
 
 #[cfg(test)]
