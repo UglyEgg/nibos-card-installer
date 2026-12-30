@@ -1,5 +1,6 @@
 import copy
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -32,6 +33,23 @@ class StandardUserTests(unittest.TestCase):
                     'normal_close_exit_zero', 'physical_device_opened', 'standard_user_consent_qualified', 'pixels_or_interaction_qualified'}
         return {'sid':'owned-sid', 'nonce':'owned-nonce', 'pid':123, 'worker_returncode':0,
                 'report':dict.fromkeys(positive, True) | dict.fromkeys(negative, False) | {'width':0,'height':0,'error':None}}
+
+    def test_host_without_visible_station_cannot_reach_account_apis(self):
+        with patch.object(fixture, 'host_guard'), patch.dict(os.environ, {'NIBOS_CI_STANDARD_USER_APPROVED':'true'}), \
+             patch.object(fixture, 'host_station_preflight', side_effect=RuntimeError('no station')), patch.object(fixture, 'Native') as native:
+            with self.assertRaisesRegex(RuntimeError, 'no station'): fixture.probe()
+            native.assert_not_called()
+        for report in ({'visible_window_station_verified':False, 'physical_device_opened':False},
+                       {'visible_window_station_verified':1, 'physical_device_opened':False},
+                       {'visible_window_station_verified':True, 'physical_device_opened':True}):
+            result = subprocess.CompletedProcess([], 1, json.dumps(report).encode(), b'')
+            with patch.object(fixture.subprocess,'run',return_value=result), self.assertRaisesRegex(RuntimeError,'no account created'):
+                fixture.host_station_preflight()
+        report = {'visible_window_station_verified':True, 'normal_user_token_verified':False,
+                  'physical_device_opened':False,'error':'no own split token'}
+        result = subprocess.CompletedProcess([], 1, json.dumps(report).encode(), b'')
+        with patch.object(fixture.subprocess,'run',return_value=result):
+            self.assertEqual(fixture.host_station_preflight(),report)
 
     def test_wrong_identity_failure_or_excessive_claim_is_not_a_preflight_pass(self):
         value = self.receipt()
