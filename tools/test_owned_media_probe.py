@@ -11,6 +11,14 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
+    def test_unknown_operation_rejects_before_creating_native_media(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(probe, 'command', side_effect=AssertionError('native command reached')):
+                with self.assertRaisesRegex(RuntimeError, 'unsupported owned fixture operation'):
+                    probe.mac_busy_probe(root, operation='invalid')
+            self.assertEqual(list(root.iterdir()), [])
     @unittest.skipUnless(os.name in ('posix', 'nt'), 'descriptor transfer needs native inherited pipes')
     def test_preparation_transfer_closes_parent_before_acknowledging_child(self):
         with tempfile.TemporaryFile() as source:

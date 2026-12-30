@@ -522,3 +522,8 @@ not immediately reuse that contaminated state. The ordinary read-contender
 controls, exclusive raw/block/child rejection, mount rejection, read-only write
 refusal and sentinel verification remain required; no retry or sleep substitutes
 for a successful exclusive transition.
+Read-only preparation/write-refusal controls also use fresh images, separately
+from writable-data teardown. A released writer's reappeared partition nodes do
+not establish an idle read-only preparation boundary. Independent eject evidence
+is collected on different new media after mandatory software prerequisites even
+if an earlier fixture fails; that failure remains an aggregate job failure.

@@ -48,12 +48,14 @@ jobs:
       - name: Build shared Rust sector I/O with a capability-only CI worker
         run: cargo build --release --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Validate source and native ABI without attaching media
+        id: source_abi
         run: python tools/native/owned_media_probe.py --compile-check
       - name: Check eject evidence and handle-transfer guards without media
         run: |
           python -m unittest discover -s tools -p test_owned_eject_probe.py
           python -m unittest tools.test_owned_media_probe.OwnedMediaGuards.test_preparation_transfer_closes_parent_before_acknowledging_child tools.test_owned_media_probe.OwnedMediaGuards.test_preparation_transfer_closes_parent_on_spawn_failure_and_timeout
       - name: Prepare binding and claim controls without privileges or media access
+        id: binding_controls
         if: runner.os == 'macOS'
         run: python tools/native/owned_media_probe.py --prepare-binding-control
       - name: Exercise only the new owned image on macOS
@@ -69,13 +71,15 @@ jobs:
         if: runner.os == 'Windows'
         run: python tools/native/windows_claim_probe.py --run-owned-media --confirm-disposable-media > owned-claim-result.json
       - name: Eject only another new 64 MiB image on macOS
-        if: runner.os == 'macOS'
+        # Independent new media: an earlier pressure-fixture failure must remain
+        # a job failure, but must not suppress this separate component result.
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.source_abi.outcome == 'success' && steps.binding_controls.outcome == 'success' }}
         shell: bash
         run: |
           interpreter="$(python -c 'import sys; print(sys.executable)')"
           sudo -n env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA="$GITHUB_SHA" "$interpreter" tools/native/owned_eject_probe.py --run-owned-media --confirm-disposable-media > owned-eject-result.json
       - name: Eject only another new 64 MiB VHD on Windows
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.source_abi.outcome == 'success' }}
         run: python tools/native/owned_eject_probe.py --run-owned-media --confirm-disposable-media > owned-eject-result.json
       - uses: actions/upload-artifact@v4
         if: always()

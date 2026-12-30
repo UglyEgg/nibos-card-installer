@@ -325,6 +325,17 @@ mod tests {
         mounted_preparation(true, true)
     }
 
+    #[test]
+    #[ignore = "requires a separate new owned 64 MiB mounted filesystem"]
+    fn owned_readonly_preparation_binds_fresh_data() -> io::Result<()> {
+        readonly_preparation()
+    }
+    #[test]
+    #[ignore = "requires a separate new owned 64 MiB disk with one mounted s1 FAT child"]
+    fn owned_partition_readonly_preparation_binds_fresh_data() -> io::Result<()> {
+        readonly_preparation()
+    }
+
     fn close_transferred_preparation() -> io::Result<()> {
         use std::os::fd::{AsRawFd, FromRawFd};
         let gate: i32 = std::env::var("NIBOS_TEST_PREPARATION_GATE")
@@ -552,29 +563,25 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
-        readonly_control(&name, size, identity).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("read-only operation control: {error}"),
-            )
-        })?;
         println!(
-            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released"
+            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released"
         );
         Ok(())
     }
 
-    fn readonly_control(name: &str, capacity: u64, identity: u64) -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let observe = || {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                .open(raw_path(name)?)
-        };
-        // A separate read-only preparation, before any data work for this
-        // operation. No writer is being reopened or resumed after a failure.
-        let preparation = observe()?;
+    fn readonly_preparation() -> io::Result<()> {
+        use std::os::fd::AsFd;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let preparation = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let capacity = 64 * 1024 * 1024;
+        let (name, identity) =
+            super::super::native_io::macos_binding::identity(&preparation, capacity, None)?;
+        // This image has never had a raw data writer. Its operation starts with
+        // mounted, idle preparation rather than a previous writer's reprobes.
         let claim = Claim::acquire(
             &preparation,
             capacity,
@@ -583,17 +590,41 @@ mod tests {
             crate::cancel::Token::default(),
         )?;
         drop(preparation);
-        let mut backup =
-            ClaimedIo::open_prepared(name, capacity, identity, DataAccess::ReadOnly, claim)?;
+        close_transferred_preparation()?;
+        let backup =
+            ClaimedIo::open_prepared(&name, capacity, identity, DataAccess::ReadOnly, claim)?;
+        readonly_data_control(backup, &name, capacity, identity)?;
+        println!(
+            "NIBOS_READONLY_DATA_CONTROL=unmounted,exclusive,readonly-write-denied,read,unchanged,released"
+        );
+        Ok(())
+    }
+
+    fn readonly_data_control(
+        mut backup: ClaimedIo,
+        name: &str,
+        capacity: u64,
+        identity: u64,
+    ) -> io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let observe = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                .open(raw_path(name)?)
+        };
         let mut before = [0; 512];
         backup.read_exact(&mut before)?;
         backup.rewind()?;
         // A would-be writer must fail even when this hosted process is root.
         // This is newly owned scratch media; a broken mode would fail the test
         // and remain contained to its disposable image.
+        let denied = backup
+            .write(&[0xa5; 512])
+            .expect_err("read-only capability accepted a write");
         assert!(
-            backup.write(&[0xa5; 512]).is_err(),
-            "read-only capability accepted a write"
+            matches!(denied.raw_os_error(), Some(libc::EBADF | libc::EACCES)),
+            "write refusal was not a native access/mode denial: {denied}"
         );
         let busy = observe().expect_err("failed read-only write released exclusivity");
         assert_eq!(busy.raw_os_error(), Some(libc::EBUSY), "{busy}");

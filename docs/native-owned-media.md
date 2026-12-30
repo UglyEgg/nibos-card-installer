@@ -61,6 +61,17 @@ The ordinary whole-writer controls use separate new 64 MiB images; their
 asynchronous partition reprobes must not precede a positive exclusive transition
 on the same image. Those controls qualify only deficient writer-open acceptance
 and explicit detach, rather than a positive remount or exclusive lease.
+Read-only data controls likewise have separate new filesystem images, rather
+than immediately preparing another operation on a just-released raw writer's
+partition reprobes. Their results retain write-refusal, exclusivity, first-sector
+and sentinel verification. Write-fixture results no longer claim those separate
+read-only outcomes.
+
+The independent eject step may run after an earlier media-fixture failure only
+when the native software, ABI and required control-driver prerequisites passed.
+It creates different owned media and reports a separate result. The original
+failure still fails the job; a passing eject artifact cannot qualify the entire
+suite or suppress that failure.
 The VHD backing file is not a flat raw image, so Windows reports only native-handle
 readback, not an independent backing-file digest claim.
 
