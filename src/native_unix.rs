@@ -9,7 +9,7 @@ use std::{
     net::Shutdown,
     os::{fd::AsRawFd, unix::net::UnixStream},
     sync::{
-        Arc,
+        Arc, RwLock, RwLockReadGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -19,6 +19,7 @@ const SESSION_LIMIT: Duration = Duration::from_secs(7200);
 const SEND_IDLE: Duration = Duration::from_secs(30);
 const CLOSE_LIMIT: Duration = Duration::from_secs(15);
 struct State {
+    socket: RwLock<Option<UnixStream>>,
     valid: AtomicBool,
     until: Instant,
 }
@@ -39,7 +40,6 @@ impl Write for FrameBuffer {
     }
 }
 pub struct AnonymousStream {
-    socket: UnixStream,
     state: Arc<State>,
     stop: Option<Arc<AtomicBool>>,
     reader_only: bool,
@@ -55,8 +55,8 @@ impl AnonymousStream {
         );
         prepare(&socket)?;
         Ok(Self {
-            socket,
             state: Arc::new(State {
+                socket: RwLock::new(Some(socket)),
                 valid: AtomicBool::new(true),
                 until: Instant::now()
                     .checked_add(lifetime)
@@ -68,10 +68,7 @@ impl AnonymousStream {
     }
     pub fn reader(&self, stop: Arc<AtomicBool>) -> Result<Self> {
         self.check()?;
-        let socket = self.socket.try_clone()?;
-        prepare(&socket)?;
         Ok(Self {
-            socket,
             state: self.state.clone(),
             stop: Some(stop),
             reader_only: true,
@@ -95,15 +92,29 @@ impl AnonymousStream {
         );
         Ok(())
     }
+    fn socket(&self) -> Result<RwLockReadGuard<'_, Option<UnixStream>>> {
+        self.check()?;
+        let socket = self
+            .state
+            .socket
+            .read()
+            .map_err(|_| anyhow::anyhow!("anonymous socket owner poisoned"))?;
+        self.check()?;
+        ensure!(socket.is_some(), "anonymous socket already closed");
+        Ok(socket)
+    }
     fn finish<T>(&self, result: Result<T>) -> Result<T> {
         if result.is_err() {
             self.state.valid.store(false, Ordering::SeqCst);
-            let shutdown = self.socket.shutdown(Shutdown::Both);
-            #[cfg(test)]
-            if let Err(error) = &shutdown {
-                eprintln!("ANON_META shutdown_error={:?}", error.raw_os_error());
+            if let Ok(mut socket) = self.state.socket.write()
+                && let Some(socket) = socket.take()
+            {
+                // Shutdown alone can fail after a Darwin peer half-close.
+                // One owner closes the FD after bounded in-flight I/O guards
+                // drain. Logical reader aliases never keep a duplicate FD.
+                let _ = socket.shutdown(Shutdown::Both);
+                drop(socket);
             }
-            let _ = shutdown;
         }
         result
     }
@@ -111,8 +122,12 @@ impl AnonymousStream {
         self.check()?;
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "anonymous I/O deadline expired");
+        let socket = self.socket()?;
         let mut fd = libc::pollfd {
-            fd: self.socket.as_raw_fd(),
+            fd: socket
+                .as_ref()
+                .context("anonymous socket missing")?
+                .as_raw_fd(),
             events,
             revents: 0,
         };
@@ -135,7 +150,12 @@ impl AnonymousStream {
     fn read_exact(&mut self, mut bytes: &mut [u8]) -> Result<()> {
         while !bytes.is_empty() {
             self.check()?;
-            match self.socket.read(bytes) {
+            let attempted = {
+                let socket = self.socket()?;
+                let mut stream = socket.as_ref().context("anonymous socket missing")?;
+                stream.read(bytes)
+            };
+            match attempted {
                 Ok(0) => {
                     return Err(io::Error::from(io::ErrorKind::UnexpectedEof))
                         .context("anonymous frame truncated");
@@ -160,7 +180,12 @@ impl AnonymousStream {
                 Instant::now() < idle_until,
                 "anonymous sender made no progress"
             );
-            match self.socket.write(&bytes[..bytes.len().min(4096)]) {
+            let attempted = {
+                let socket = self.socket()?;
+                let mut stream = socket.as_ref().context("anonymous socket missing")?;
+                stream.write(&bytes[..bytes.len().min(4096)])
+            };
+            match attempted {
                 Ok(0) => bail!("anonymous writer returned zero bytes"),
                 Ok(n) => {
                     bytes = &bytes[n..];
@@ -219,14 +244,18 @@ impl AnonymousStream {
     }
     fn await_close_until(&self, until: Instant) -> Result<()> {
         let result = (|| {
-            let mut socket = &self.socket;
             loop {
                 self.check()?;
                 ensure!(
                     Instant::now() < until,
                     "anonymous close acknowledgement expired"
                 );
-                match socket.read(&mut [0]) {
+                let attempted = {
+                    let socket = self.socket()?;
+                    let mut stream = socket.as_ref().context("anonymous socket missing")?;
+                    stream.read(&mut [0])
+                };
+                match attempted {
                     Ok(0) => {
                         self.check()?;
                         return Ok(());
@@ -311,7 +340,9 @@ mod tests {
     fn independent_fragmented_peer_and_bounded_reply_use_actual_bytes() {
         let (mut channel, mut peer) = pair();
         let reader = channel.reader(Arc::new(AtomicBool::new(false))).unwrap();
-        for socket in [&channel.socket, &reader.socket] {
+        for channel in [&channel, &reader] {
+            let guard = channel.socket().unwrap();
+            let socket = guard.as_ref().unwrap();
             let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFD) };
             assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
             let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
@@ -388,11 +419,12 @@ mod tests {
     #[test]
     fn live_unread_peer_expires_partial_frame_and_invalidates_aliases() {
         let (mut channel, mut peer) = pair();
-        let one: libc::c_int = 1024;
+        let one: libc::c_int = 8192;
+        let guard = channel.socket().unwrap();
         assert_eq!(
             unsafe {
                 libc::setsockopt(
-                    channel.socket.as_raw_fd(),
+                    guard.as_ref().unwrap().as_raw_fd(),
                     libc::SOL_SOCKET,
                     libc::SO_SNDBUF,
                     (&one as *const libc::c_int).cast(),
@@ -401,6 +433,7 @@ mod tests {
             },
             0
         );
+        drop(guard);
         let message = "a".repeat(90_000);
         let start = Instant::now();
         let failure = channel

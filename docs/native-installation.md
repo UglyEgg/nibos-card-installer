@@ -286,9 +286,12 @@ Serialization is bounded while writing to memory, before publishing a header.
 One send shares a 30-second no-progress budget across header and body; successful
 bytes reset that budget. Reads observe the shared two-hour install-session limit
 and reader stop flag, without treating a long active write as an idle controller.
-Any failed frame invalidates every alias and shuts down the connection. Reader
-aliases cannot send. Dropping a finished reader closes its own descriptor without
-silently shutting down the writer. User cancellation remains a protocol command;
+Any failed frame invalidates every alias and retires the single owned socket.
+Logical reader aliases cannot send or retain independent descriptor duplicates.
+Short read guards permit concurrent nonblocking I/O/poll and prevent descriptor
+closure/reuse during a syscall; failure closes after those guards drain. This
+does not depend on `shutdown` succeeding after a Darwin peer half-close.
+Dropping a finished reader releases its reference without closing the writer. User cancellation remains a protocol command;
 the reader stop flag ends transport ownership and is not a substitute for it.
 
 After the terminal receipt is acknowledged, closure requires actual incoming
