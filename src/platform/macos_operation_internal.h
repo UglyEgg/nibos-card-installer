@@ -17,6 +17,7 @@ typedef struct {
 } NibosPeerMonitor;
 int nibos_macos_service_main_with_operations(const NibosOperationCallbacks *callbacks);
 // begin consumes monitor.context on every return path when release is supplied.
+int nibos_macos_operation_preflight(void);
 int nibos_macos_operation_begin(const uint8_t *form, size_t length,
     NibosPeerMonitor monitor, void **owner, int *descriptor);
 int nibos_macos_operation_activate(void *owner);

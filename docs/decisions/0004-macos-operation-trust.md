@@ -2,9 +2,11 @@
 
 Status: implementation plan. Scoped Authorization Services ownership and a
 [installed namespace, executable holder and native code-pin implementation](../macos-namespace.md)
-exist. The code-pin checker is undergoing hosted testing; positive protected-payload
-qualification and authenticated operation transport/packaging remain incomplete.
-Desktop card operations remain disabled.
+exist. Hosted protected-payload and exact-peer controls have passed on Intel and
+Apple Silicon. The staged authorized operation bridge and shared Rust adapter
+are undergoing software qualification; a live valid authorization/descriptor
+handoff, packaged managed-service consent and complete native installation still
+require qualification. Desktop card operations remain disabled.
 
 ## Trust the installed payload before accepting an operation
 

@@ -600,6 +600,15 @@ static id<NibosOperations> operation_proxy(NibosClientOperation *owner, NibosOpe
         (void)error; [call complete:EIO file:nil]; [weak markLost];
     }];
 }
+int nibos_macos_operation_preflight(void) {
+    @autoreleasepool {
+        if (geteuid() == 0 || !has_app_bundle()) return EINVAL;
+        int code = 0;
+        NibosProbeCode *trust = probe_code(0, &code);
+        if (!trust) return code;
+        return [trust close];
+    }
+}
 int nibos_macos_operation_begin(const uint8_t *form, size_t length,
     NibosPeerMonitor monitor, void **raw, int *descriptor) {
     if (raw) *raw = NULL;

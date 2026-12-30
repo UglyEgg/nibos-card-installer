@@ -49,12 +49,19 @@ and [XPC peer code-signing requirements](https://developer.apple.com/documentati
 
 ## Staged XPC operation owner
 
-The internal operation bridge transfers only an anonymous socket endpoint after
+The staged Rust controller verifies the protected installed code before requesting
+an OS right. The internal operation bridge transfers only an anonymous socket endpoint after
 both peers match the protected installed code and the helper claims the existing
 administrator right. The caller must acknowledge ownership of its descriptor
 copy before the helper starts I/O. Only one operation may reserve the helper at
 a time. This bridge is staged infrastructure: the shipped bootstrap service
 still registers no operation callbacks, and macOS card actions remain disabled.
+The separate `--native-operation-service` helper entry connects the same shared
+controller, bounded image upload, independent source inspection, native lease,
+write/provision/readback and cleanup protocol used by the Windows adapter. It is
+not selected by the shipped launchd plist. Elevated source staging uses an
+anonymous file in the fixed protected application parent, outside the signed
+bundle; it accepts no controller-selected staging path or environment override.
 
 Connection loss signals cooperative cancellation. It does not close a card,
 release the right, free the worker or terminate the helper during active I/O.

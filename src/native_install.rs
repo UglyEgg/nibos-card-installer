@@ -46,7 +46,7 @@ impl PreparedInstall {
         )?;
         Ok(Self { image, source })
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn receive_using(
         source: &crate::native_stream::Source,
         input: impl Read,

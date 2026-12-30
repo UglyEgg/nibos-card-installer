@@ -1,4 +1,5 @@
-//! Minimal managed-helper entry. Root listener accepts only the fixed read-only probe.
+//! Managed bootstrap and separate staged operation service. The shipped plist
+//! uses only the read-only bootstrap; the GUI card backend remains disabled.
 use std::io;
 unsafe extern "C" {
     fn nibos_macos_service_main() -> i32;
@@ -18,6 +19,7 @@ pub fn run() -> io::Result<()> {
             );
             Ok(())
         }
+        Some("--native-operation-service") => super::macos_install::service(),
         Some("--native-service") => {
             // SAFETY: fixed root-only, bounded, read-only listener; no caller pointer is supplied.
             let code = unsafe { nibos_macos_service_main() };

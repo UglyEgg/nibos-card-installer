@@ -29,7 +29,7 @@ pub mod native_transaction;
 
 pub mod native_stream;
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) mod native_client;
 
 #[cfg(all(unix, any(target_os = "macos", test)))]
