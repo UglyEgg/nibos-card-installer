@@ -152,23 +152,29 @@ class UnknownWorker(RuntimeError): pass
 
 def transferred_worker(worker,image,fd):
     """Transfer the only data handle. Timeout never kills a writer or means cleanup."""
-    import msvcrt
     read_gate = write_gate = None
     process = None
     try:
         read_gate,write_gate = os.pipe()
-        handle = msvcrt.get_osfhandle(read_gate)
-        startup = subprocess.STARTUPINFO(); startup.lpAttributeList = {'handle_list':[handle]}
-        os.set_handle_inheritable(handle,True)
+        options = {}
+        if sys.platform == 'win32':
+            import msvcrt
+            handle = msvcrt.get_osfhandle(read_gate)
+            startup = subprocess.STARTUPINFO(); startup.lpAttributeList = {'handle_list':[handle]}
+            os.set_handle_inheritable(handle,True)
+            options['startupinfo'] = startup
+        else:
+            handle = read_gate
+            options['pass_fds'] = (read_gate,)
         environment = {k:v for k,v in os.environ.items() if k != 'NIBOS_RELEASE_API_TOKEN'}
         environment['NIBOS_TEST_PREPARATION_GATE'] = str(handle)
         arguments = [str(worker),'--owned-supported-image',str(INPUT/image['name']),
                      image['compressed_sha256'],str(image['compressed_bytes']),'complete-no-provision']
         try:
             process = subprocess.Popen(arguments,stdin=fd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                startupinfo=startup,close_fds=True,env=environment)
+                close_fds=True,env=environment,**options)
         finally:
-            os.set_handle_inheritable(handle,False)
+            if sys.platform == 'win32': os.set_handle_inheritable(handle,False)
         os.close(fd); fd = None
         os.close(read_gate); read_gate = None
         os.write(write_gate,b'C'); os.close(write_gate); write_gate = None

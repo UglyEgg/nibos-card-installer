@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_full_image:
-        description: 'Authorize one newly created 8 GiB VHD on this disposable Windows VM; no existing disks'
+        description: 'Authorize one newly created 8 GiB virtual disk per disposable native VM; no existing disks'
         type: boolean
         required: true
         default: false
@@ -80,6 +80,48 @@ jobs:
         if: success()
         with:
           name: windows-owned-full-image
+          path: |
+            full-image-input.json
+            full-image-result.json
+          if-no-files-found: error
+  mac-media:
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-full-image-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_full_image) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt
+      - name: Require ownership, unknown-writer and independent-readback controls before creating media
+        run: |
+          python -m unittest discover -s tools -p 'test_*full_image_probe.py'
+          cargo fmt --manifest-path tools/full-image-worker/Cargo.toml -- --check
+          cargo test --locked --manifest-path tools/full-image-worker/Cargo.toml
+          cargo build --release --locked --manifest-path tools/full-image-worker/Cargo.toml
+      - name: Prepare both real official images as the ordinary runner user
+        env:
+          NIBOS_RELEASE_API_TOKEN: ${{ github.token }}
+        run: python tools/native/full_image_probe.py --prepare-official-inputs > full-image-input.json
+      - name: Write and independently read back both images on the single newly owned raw image
+        run: |
+          interpreter="$(command -v python)"
+          sudo -n env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA="$GITHUB_SHA" NIBOS_FULL_IMAGE_APPROVED=true "$interpreter" tools/native/mac_full_image_probe.py --run-approved-owned-full-image > full-image-result.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ${{ matrix.os }}-owned-full-image
           path: |
             full-image-input.json
             full-image-result.json

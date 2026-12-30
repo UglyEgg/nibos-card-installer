@@ -32,10 +32,24 @@ The VHD stays attached for VM disposal if writer completion or cleanup is
 unknown; a parent timeout never kills the writer and starts a concurrent detach.
 Known cleanup uses only non-forced removal of that exact VHD and its unchanged
 backing file. Ordinary development pushes create no media; this job requires its
-approved branch or explicit default-false dispatch input. The first live results
-are pending. Provisioning, backup, partition-arrival pressure, Mac full-image
-media, production admission, installed helper transport, native GUI and physical
-qualification remain separate gates.
+approved branch or explicit default-false dispatch input. The first Windows run
+completed both official beta 5 editions, independently matched every raw-image
+byte, checked clearing and removed its VHD. This used the owned-capability
+adapter, not the installed helper or production volume admission.
+
+The separate Mac jobs each create one new raw 8 GiB image and reuse it for both
+editions. The parent checks the image-to-device mapping, original IOMedia registry
+ID, raw-node identity and actual geometry before each open. The product worker
+then takes its real Disk Arbitration claim and exclusive data descriptor. After
+release, Python independently checks both the raw-device bytes and backing-file
+bytes. Only bounded, unmounted children of the original whole image are accepted;
+this does not qualify partition-arrival behavior. Unknown writer completion
+prevents detach and removal. Known cleanup requires the original ownership and
+registry identity, one non-forced detach, native absence and unchanged backing
+identity before deleting the owned file. Initial live Mac results are pending.
+
+Provisioning, backup, partition-arrival pressure, production admission, installed
+helper transport, native GUI and physical qualification remain separate gates.
 
 ## Staged product transaction
 
