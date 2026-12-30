@@ -6,6 +6,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <stdbool.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 static const char * const Components[] = {
@@ -13,7 +15,7 @@ static const char * const Components[] = {
     "nibos-card-installer.app"
 };
 #define NODE_COUNT (1 + sizeof(Components) / sizeof(Components[0]))
-struct NibosNamespace { int descriptors[NODE_COUNT]; struct stat identities[NODE_COUNT]; };
+struct NibosNamespace { int descriptors[NODE_COUNT]; struct stat identities[NODE_COUNT]; atomic_bool valid; };
 
 static int readonly_acl(acl_t acl) {
     if (!acl || acl_valid(acl) != 0) return EACCES;
@@ -53,9 +55,7 @@ int nibos_macos_namespace_release(void *raw) {
     free(owner);
     return code;
 }
-int nibos_macos_namespace_revalidate(void *raw) {
-    if (!raw) return EINVAL;
-    struct NibosNamespace *owner = raw;
+static int check_namespace(struct NibosNamespace *owner) {
     for (size_t i = 0; i < NODE_COUNT; ++i) {
         struct stat current;
         int code = protected_directory(owner->descriptors[i], &current);
@@ -69,11 +69,20 @@ int nibos_macos_namespace_revalidate(void *raw) {
     }
     return 0;
 }
+int nibos_macos_namespace_revalidate(void *raw) {
+    if (!raw) return EINVAL;
+    struct NibosNamespace *owner = raw;
+    if (!atomic_load(&owner->valid)) return ESTALE;
+    int code = check_namespace(owner);
+    if (code) atomic_store(&owner->valid, false);
+    return code ? code : (atomic_load(&owner->valid) ? 0 : ESTALE);
+}
 int nibos_macos_namespace_open(void **result) {
     if (!result) return EINVAL;
     *result = NULL;
     struct NibosNamespace *owner = calloc(1, sizeof(*owner));
     if (!owner) return ENOMEM;
+    atomic_init(&owner->valid, true);
     for (size_t i = 0; i < NODE_COUNT; ++i) owner->descriptors[i] = -1;
     for (size_t i = 0; i < NODE_COUNT; ++i) {
         int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;

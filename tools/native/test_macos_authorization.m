@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#error Authorization tests require assertions
+#endif
 #include <assert.h>
 #include <errno.h>
 #include <stddef.h>

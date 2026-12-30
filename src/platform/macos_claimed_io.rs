@@ -337,8 +337,7 @@ mod tests {
                     .write(writable)
                     .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                     .open(path)
-                    .err()
-                    .expect("exclusive data handle allowed a contender");
+                    .expect_err("exclusive data handle allowed a contender");
                 assert_eq!(error.raw_os_error(), Some(libc::EBUSY), "{error}");
             }
         }
@@ -352,8 +351,7 @@ mod tests {
                         .write(writable)
                         .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                         .open(path)
-                        .err()
-                        .expect("exclusive whole writer allowed child access");
+                        .expect_err("exclusive whole writer allowed child access");
                     if error.raw_os_error() == Some(libc::ENOENT) {
                         assert_eq!(
                             std::fs::symlink_metadata(path).unwrap_err().kind(),
@@ -475,9 +473,7 @@ mod tests {
             backup.write(&[0xa5; 512]).is_err(),
             "read-only capability accepted a write"
         );
-        let busy = observe()
-            .err()
-            .expect("failed read-only write released exclusivity");
+        let busy = observe().expect_err("failed read-only write released exclusivity");
         assert_eq!(busy.raw_os_error(), Some(libc::EBUSY), "{busy}");
         backup.release()?;
         // Independent observer after explicit release, still bound to the exact

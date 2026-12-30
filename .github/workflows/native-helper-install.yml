@@ -12,6 +12,31 @@ on:
 permissions:
   contents: read
 jobs:
+  namespace:
+    name: Owned installed namespace (${{ matrix.os }})
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build the actual namespace policy driver
+        run: |
+          mkdir -p out/native-owned-namespace
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 tools/native/test_macos_namespace.m -o out/native-owned-namespace/namespace-smoke
+      - name: Exercise only the new owned empty namespace and remove it
+        run: python tools/native/macos_namespace_probe.py --run-owned-namespace-fixture --confirm-disposable-host > namespace-result.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: namespace-result-${{ matrix.os }}
+          path: namespace-result.json
   helpers:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:
