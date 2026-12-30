@@ -61,10 +61,41 @@ open a device or mount a filesystem. Its format interpretation follows the
 controls include a bad password, non-boot byte changes, duplicate/missing root
 files, broken long names, cyclic/bad chains and differing FAT copies. This is a
 targeted file observation, not a filesystem check or validation of all changed
-boot-partition metadata. Native provisioned-image results are pending.
+boot-partition metadata. The Windows run at `8f8a521` passed for both beta 5
+editions, including all three settings, unchanged non-boot bytes and VHD cleanup
+([run 52798612725](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52798612725)).
+Native Mac provisioned-image results remain pending. This result does not
+qualify the installed helper, production admission, consent or hardware.
 
 Backup, partition-arrival pressure, production admission, installed helper
 transport, native GUI and physical qualification remain separate gates.
+
+### Prepared whole-card backup integration
+
+The next owned-media stage captures the entire 8 GiB card after installation
+through a kernel read-only capability. It composes the product's `ReadLease`
+capture and archive staging through a bounded standard-library pipe, retaining
+the existing `nibos-card-backup-v1` XZ/manifest format. A capture-result handshake
+and independently observed successful lease release precede publication. There
+is no raw 8 GiB scratch copy. The destination is one fixed, newly created CI
+namespace; there is no arbitrary privileged destination argument.
+
+The parent independently hashes the whole card, checks the compressed checksum,
+strict XZ expansion, manifest, full capacity and raw digest, then removes only
+the verified owned pair. A second read-only attempt requests interruption after
+1 MiB and requires successful source release and no staged archive or manifest.
+A final whole-card hash must remain unchanged. Unknown child/cleanup outcomes
+prevent media detach or archive deletion. The ordinary prerequisite controls
+also cover wrong manifests, valid compressed hashes with wrong/trailing/short
+expansions, changed namespace identities and insufficient space.
+
+This stage requires the product's measured capacity-plus-1-GiB headroom after
+image writes. It fails without starting capture if that space is unavailable;
+it does not reduce the fixture or relax backup policy. The
+`native-backup-compile` branch runs only media-free native compilation and
+regular-file Rust composition tests. Actual full-size native backup results
+remain pending. This composition does not qualify the installed helper's
+authenticated transport, normal OS consent or a physical card reader.
 
 ## Staged product transaction
 

@@ -172,6 +172,10 @@ def probe():
             with backing.open('rb',buffering=0) as stream:
                 full.verify_provisioned(stream.fileno(),image)
             observations[-1]['provisioning']['backing_file_matched']=True
+        import full_backup_probe
+        backup_state={'settled':True}
+        try: backup=full_backup_probe.checks(worker,opened,backup_state)
+        finally: settled=backup_state['settled']
     except Exception as error: failures.append(error)
     try: cleanup(ownership,kernel_identity,expected_registry,device,backing,identity,folder,settled)
     except Exception as error: failures.append(error)
@@ -179,7 +183,7 @@ def probe():
     return {'candidate':os.environ.get('GITHUB_SHA'),'release':document['release'],'owned_virtual_bytes':full.CAPACITY,
         'virtual_disks_created':1,'images':observations,'owned_raw_image_detached_and_removed':True,
         'worker_sha256':hashlib.sha256(worker.read_bytes()).hexdigest(),'provisioning_tested':True,
-        'backup_tested':False,'partition_arrival_qualified':False,'production_admission_tested':False,
+        'backup_tested':True,'backup':backup,'partition_arrival_qualified':False,'production_admission_tested':False,
         'installed_helper_used':False,'physical_reader_qualified':False,'hardware_qualified':False}
 
 

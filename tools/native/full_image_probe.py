@@ -154,6 +154,11 @@ class UnknownWorker(RuntimeError): pass
 
 
 def transferred_worker(worker,image,fd,case='complete-no-provision'):
+    return transferred_command(worker,['--owned-supported-image',str(INPUT/image['name']),
+        image['compressed_sha256'],str(image['compressed_bytes']),case],fd)
+
+
+def transferred_command(worker,arguments,fd):
     """Transfer the only data handle. Timeout never kills a writer or means cleanup."""
     read_gate = write_gate = None
     process = None
@@ -171,10 +176,8 @@ def transferred_worker(worker,image,fd,case='complete-no-provision'):
             options['pass_fds'] = (read_gate,)
         environment = {k:v for k,v in os.environ.items() if k != 'NIBOS_RELEASE_API_TOKEN'}
         environment['NIBOS_TEST_PREPARATION_GATE'] = str(handle)
-        arguments = [str(worker),'--owned-supported-image',str(INPUT/image['name']),
-                     image['compressed_sha256'],str(image['compressed_bytes']),case]
         try:
-            process = subprocess.Popen(arguments,stdin=fd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            process = subprocess.Popen([str(worker),*arguments],stdin=fd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                 close_fds=True,env=environment,**options)
         finally:
             if sys.platform == 'win32': os.set_handle_inheritable(handle,False)
@@ -361,6 +364,10 @@ def probe():
             reader=opened(False)
             try: observations[-1]['provisioning']=verify_provisioned(reader,image)
             finally: os.close(reader)
+        import full_backup_probe
+        backup_state={'settled':True}
+        try: backup=full_backup_probe.checks(worker,opened,backup_state)
+        finally: settled=backup_state['settled']
     except Exception as error: failures.append(error)
     try: cleanup_owned(api,handle,physical,expected,backing,identity,folder,attached,settled)
     except Exception as error: failures.append(error)
@@ -368,7 +375,7 @@ def probe():
     return {'candidate':os.environ.get('GITHUB_SHA'),'release':document['release'],'owned_virtual_bytes':CAPACITY,
         'virtual_disks_created':1,'images':observations,'owned_vhd_detached_and_removed':True,
         'worker_sha256':hashlib.sha256(worker.read_bytes()).hexdigest(),'provisioning_tested':True,
-        'backup_tested':False,'partition_arrival_qualified':False,'production_admission_tested':False,
+        'backup_tested':True,'backup':backup,'partition_arrival_qualified':False,'production_admission_tested':False,
         'installed_helper_used':False,'physical_reader_qualified':False,'hardware_qualified':False}
 
 

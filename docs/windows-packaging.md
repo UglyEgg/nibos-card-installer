@@ -203,3 +203,10 @@ dependency inspector, then tests and launches the observer with the same static
 CRT contract. A build-info check rejects a mismatched executable before account
 creation. This removes a build-parity difference; it is not yet evidence that
 the runtime difference caused the hang. The earlier failures remain failures.
+The static observer also timed out before its first marker, with the fixed OS
+command still completing. The next observation opens the exact compiled
+observer for read/execute under only the newly owned user's native logon, then
+reverts the thread before any further launch or privileged cleanup. It changes
+no ACL and reports only success or a numeric status. Denied access prevents
+observer launch; failure to restore the original thread context prevents account
+cleanup. This separates artifact-path access from loader/runtime hypotheses.
