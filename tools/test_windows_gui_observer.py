@@ -11,7 +11,7 @@ spec.loader.exec_module(probe)
 
 
 def report():
-    return dict(success=True, children_settled=True, normal_user_token_verified=True,
+    return dict(success=True, children_settled=True, normal_user_token_verified=True, visible_window_station_verified=True,
                 cli_no_window_rejected=True, stable_visible_window=True, event_loop_responded=True,
                 normal_close_exit_zero=True, width=860, height=788, error=None,
                 physical_device_opened=False, standard_user_consent_qualified=False,
@@ -21,7 +21,7 @@ def report():
 class WindowsGuiObserverTests(unittest.TestCase):
     def test_requires_native_child_and_window_proofs_not_just_exit_zero(self):
         mutations = [dict(success=False), dict(cli_no_window_rejected=False),
-                     dict(normal_user_token_verified=False), dict(stable_visible_window=False),
+                     dict(normal_user_token_verified=False), dict(visible_window_station_verified=False), dict(stable_visible_window=False),
                      dict(event_loop_responded=False), dict(normal_close_exit_zero=False),
                      dict(width=699), dict(height=619), dict(width=True), dict(error='host lacks GUI')]
         for change in mutations:
@@ -50,6 +50,17 @@ class WindowsGuiObserverTests(unittest.TestCase):
                 with self.assertRaises((RuntimeError, ValueError, subprocess.TimeoutExpired)):
                     observer.observe()
                 self.assertFalse(observer.settled)
+
+    def test_successful_host_preflight_is_not_installed_gui_evidence(self):
+        value = report() | dict(cli_no_window_rejected=False, stable_visible_window=False,
+                                event_loop_responded=False, normal_close_exit_zero=False,
+                                width=0, height=0)
+        observer = probe.OwnedGui()
+        with patch.object(probe.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(value).encode(), b'')):
+            with self.assertRaisesRegex(RuntimeError, 'not qualified'):
+                observer.observe()
+        self.assertTrue(observer.settled)
 
     def test_complete_report_runs_only_fixed_worker_without_gui_arguments(self):
         observer = probe.OwnedGui()

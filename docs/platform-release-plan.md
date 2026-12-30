@@ -16,12 +16,12 @@ OTA and preserving an existing installation remain outside scope.
 
 | Boundary | Linux | Windows | macOS |
 |---|---|---|---|
-| Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Portable build and common tests; native desktop qualification pending | Portable builds and common tests; native desktop qualification pending |
+| Shared GUI, release/image handling, validation and provisioning | Implemented; broader desktop qualification remains | Native build, common tests and actual current-image CLI checks passed; GUI startup check pending | Both native builds, common tests, current-image CLI checks and installed native-window startup passed; interaction qualification pending |
 | Inventory and system-disk protection | Implemented Linux backend | Production admission components implemented; complete installed session pending | Fresh native checks and composed lease producer; native admission qualification pending |
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed dispatcher/controller and rejection/cancellation tests implemented | Installed rejection tests on both architectures; development bundle selects operation service, managed activation pending |
 | Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Both architectures passed scoped media/eject fixtures; earlier intermittent teardown cause remains unexplained |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending |
-| Distribution | AppImage prototype; fresh Flatpak build/export and CLI smoke passed | Unsigned x64 MSI construction and owned install/trust/shortcut-target/uninstall passed; interactive consent/signing pending | Both architectures passed unsigned PKG construction/payload audit; Both architectures passed owned install/source/cleanup; signing and ordinary consent pending |
+| Distribution | Hosted AppImage construction and packaged current-image CLI checks passed; earlier Flatpak build/export and CLI smoke passed | Unsigned x64 MSI construction and owned install/trust/shortcut-target/peer-refusal/repair/uninstall passed; interactive consent/signing pending | Both architectures passed unsigned PKG construction, owned install/source/window/cleanup; signing and ordinary consent pending |
 
 Use the exact-candidate evidence in [native installation](native-installation.md),
 [native owned media](native-owned-media.md), and [release readiness](release-readiness.md)

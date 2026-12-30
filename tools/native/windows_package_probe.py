@@ -182,7 +182,7 @@ class OwnedGui:
             raise RuntimeError('GUI observer output exceeded its bound; cleanup state unknown')
         report = json.loads(result.stdout)
         # Only this exact bounded worker report may establish that no child remains.
-        expected = {'success', 'children_settled', 'normal_user_token_verified',
+        expected = {'success', 'children_settled', 'normal_user_token_verified', 'visible_window_station_verified',
                     'cli_no_window_rejected', 'stable_visible_window', 'event_loop_responded',
                     'normal_close_exit_zero', 'width', 'height', 'error',
                     'physical_device_opened', 'standard_user_consent_qualified',
@@ -195,13 +195,14 @@ class OwnedGui:
         self.settled = report['children_settled']
         if (result.returncode or report['error'] is not None
                 or not all(report[name] for name in
-                           ('success', 'children_settled', 'normal_user_token_verified',
+                           ('success', 'children_settled', 'normal_user_token_verified', 'visible_window_station_verified',
                             'cli_no_window_rejected', 'stable_visible_window',
                             'event_loop_responded', 'normal_close_exit_zero'))
                 or type(report['width']) is not int or type(report['height']) is not int
                 or not (700 <= report['width'] <= 8192 and 620 <= report['height'] <= 8192)):
             error = report['error'] if isinstance(report['error'], str) else 'incomplete observation'
-            raise RuntimeError('owned GUI startup was not qualified: ' + error[:512])
+            raise RuntimeError('owned GUI startup was not qualified: ' + error[:512]
+                               + '; observation=' + json.dumps(report, sort_keys=True)[:2048])
         return report
 
 

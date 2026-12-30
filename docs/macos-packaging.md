@@ -96,9 +96,11 @@ capture, accessibility input, permission override or helper setup is requested.
 
 Only the retained child is terminated and reaped after this idle observation. An
 unknown child exit prevents package removal; the disposable VM is then discarded.
-The fixture rechecks that managed helper setup remains unregistered. The Intel startup observation passed at `6c4b6f9` in
+The fixture rechecks that managed helper setup remains unregistered. Both Intel
+and ARM startup observations passed at `6c4b6f9` in
 [run 52751825452](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52751825452);
-the ARM observation remains pending. Even a passing window observation does not establish
+their artifact digests were verified before parsing the reports. The observed
+native windows were 860 by 788 on Intel and 860 by 681 on ARM. Even a passing window observation does not establish
 rendered pixels, interactive controls, normal window closing, Finder launch,
 Service Management approval or card operations.
 
@@ -109,3 +111,15 @@ filtering the [owner PID](https://developer.apple.com/documentation/coregraphics
 before retaining bounds. A missing GUI security session is an unavailable
 qualification environment, not evidence of a product failure. Window metadata
 alone is not a rendered-content assertion.
+
+The follow-up fixture requests a normal application quit through
+[`NSRunningApplication.terminate`](https://developer.apple.com/documentation/appkit/nsrunningapplication/terminate()).
+It requires the fixed protected executable, the observer's direct child and the
+same kernel process-start identity before sending the request. Request acceptance
+is insufficient: the retained child must actually exit with status zero. Refusal,
+timeout or a failed exit fails the observation; forced cleanup cannot qualify it.
+The observer rejects its own PID as a non-child control. No Accessibility input,
+AppleScript, activation, account change or helper setup is involved. This stage
+has local state tests only until its hosted run passes. Normal application quit
+also does not establish clicking the window's close control or a busy-operation
+close/cancellation flow.
