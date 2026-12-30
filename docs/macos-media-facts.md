@@ -30,7 +30,9 @@ producer must still refresh [running-system protection](macos-system-protection.
 reject affected volumes spanning other disks, retain native claims, prevent
 remounts, bind the selected identity/capacity to opened data, and handle removal
 and daemon loss. No physical operation or GUI writer is enabled by this module.
-The installed Mac helper still exposes only its read-only bootstrap interface.
+The development Mac bundle selects the authenticated operation service without
+activating it during assembly; managed activation and full native operations
+remain unqualified.
 
 Synthetic tests reject partitions/path aliases, unknown flags, fixed/read-only/
 internal/virtual devices, stale selection, invalid capacities, insufficient image

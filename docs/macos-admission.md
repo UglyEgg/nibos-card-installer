@@ -28,7 +28,10 @@ Data operations retain its binding and claim through flush and cleanup. Later
 transaction revalidation repeats identity/system protection but does not reject
 the intentional change to partition contents made by the checked installer.
 It never reopens or substitutes a target after confirmation or a data failure.
-Explicit release closes data before joining arbitration teardown. Preparation
+Ordinary explicit release closes data before joining arbitration teardown.
+Terminal eject has a separate [exclusive-handle handoff](macos-exclusive-data.md):
+only proven exclusive data ownership allows arbitration to end while that handle
+remains open for the consuming eject. Preparation
 failures attempt release and retain any reported cleanup failure alongside the
 primary error.
 

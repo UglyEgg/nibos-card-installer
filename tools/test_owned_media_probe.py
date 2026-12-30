@@ -11,13 +11,64 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
-    @unittest.skipUnless(os.name == 'posix', 'descriptor transfer uses an inherited Unix pipe')
+    def test_cleanup_requires_unmount_verification_before_one_detach(self):
+        import plistlib
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'owned.dmg'
+            attached = {'system-entities': [{'dev-entry': '/dev/disk7'}]}
+            snapshot = {'images': [{'image-path': str(image.resolve()), **attached}]}
+            events, detached = [], False
+            def command(*args):
+                nonlocal detached
+                if args[1] == 'info':
+                    events.append('info')
+                    return plistlib.dumps({'images': []} if detached else snapshot)
+                events.append(args[1])
+                if args[1] == 'detach': detached = True
+                return b''
+            with patch.object(probe, 'command', side_effect=command):
+                probe.cleanup_mac_fixture(attached, image, '/dev/disk7', False, Path(directory),
+                                          lambda: events.append('verify-unmounted'))
+            self.assertEqual(events, ['info', 'unmountDisk', 'verify-unmounted', 'info', 'detach', 'info'])
+
+    def test_cleanup_refuses_foreign_mapping_and_never_detaches_after_unmount_failure(self):
+        import plistlib
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'owned.dmg'
+            attached = {'system-entities': [{'dev-entry': '/dev/disk7'}]}
+            for foreign in (True, False):
+                snapshot = {'images': [{'image-path': str(image.resolve()), 'system-entities':
+                    [{'dev-entry': '/dev/disk8' if foreign else '/dev/disk7'}]}]}
+                mutations = []
+                def command(*args):
+                    if args[1] == 'info': return plistlib.dumps(snapshot)
+                    mutations.append(args[1])
+                    raise RuntimeError('fixture busy; no retry allowed')
+                with patch.object(probe, 'command', side_effect=command), patch.object(probe, 'mac_fixture_openers',
+                        return_value={'available': False, 'processes': []}):
+                    with self.assertRaises(RuntimeError):
+                        probe.cleanup_mac_fixture(attached, image, '/dev/disk7', False, Path(directory),
+                            lambda: self.fail('failed unmount reached verification'))
+                self.assertEqual(mutations, [] if foreign else ['unmountDisk'])
+
+    def test_unknown_operation_rejects_before_creating_native_media(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(probe, 'command', side_effect=AssertionError('native command reached')):
+                with self.assertRaisesRegex(RuntimeError, 'unsupported owned fixture operation'):
+                    probe.mac_busy_probe(root, operation='invalid')
+            self.assertEqual(list(root.iterdir()), [])
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'descriptor transfer needs native inherited pipes')
     def test_preparation_transfer_closes_parent_before_acknowledging_child(self):
         with tempfile.TemporaryFile() as source:
             source.write(b'owned disposable file')
             source.seek(0)
             fd = os.dup(source.fileno())
-            code = ("import os; gate=int(os.environ['NIBOS_TEST_PREPARATION_GATE']); "
+            gate_conversion = ("import msvcrt; gate=msvcrt.open_osfhandle(gate,os.O_RDONLY); " if os.name == 'nt' else '')
+            code = ("import os; gate=int(os.environ['NIBOS_TEST_PREPARATION_GATE']); " + gate_conversion +
                     "assert os.read(gate,2)==b'C'; assert os.read(gate,1)==b''; "
                     "assert os.read(0,100)==b'owned disposable file'; "
                     "os.close(0); os.close(gate); print('transferred')")
@@ -25,7 +76,7 @@ class OwnedMediaGuards(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), b'transferred')
             with self.assertRaises(OSError): os.fstat(fd)
-    @unittest.skipUnless(os.name == 'posix', 'descriptor transfer uses an inherited Unix pipe')
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'descriptor transfer needs native inherited pipes')
     def test_preparation_transfer_closes_parent_on_spawn_failure_and_timeout(self):
         with tempfile.TemporaryFile() as source:
             fd = os.dup(source.fileno())

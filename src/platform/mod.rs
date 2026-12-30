@@ -23,6 +23,8 @@ pub mod macos_claimed_io;
 pub mod macos_helper_entry;
 #[cfg(target_os = "macos")]
 pub mod macos_install;
+#[cfg(any(target_os = "macos", test))]
+pub mod macos_inventory;
 #[cfg(target_os = "macos")]
 pub mod macos_lease;
 #[cfg(any(target_os = "macos", test))]

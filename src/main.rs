@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for_cancellable, inspect};
 use nibos_card_installer::provision;
@@ -794,6 +796,8 @@ fn run_ui() -> Result<()> {
             );
             return;
         };
+        let large_ack = ui.get_large_target_ack();
+        let allow_unmount = ui.get_unmount_ack();
         ui.set_busy(true);
         ui.set_ejecting(true);
         ui.set_eject_status(
@@ -801,7 +805,7 @@ fn run_ui() -> Result<()> {
         );
         let weak = weak.clone();
         std::thread::spawn(move || {
-            let result = target.eject();
+            let result = target.eject(large_ack, allow_unmount, &cancel::Token::default());
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     finish_eject(&ui, result);
@@ -937,6 +941,7 @@ fn main() -> Result<()> {
                 serde_json::json!({
                     "version": env!("CARGO_PKG_VERSION"), "protocol": nibos_card_installer::protocol::PROTOCOL_VERSION,
                     "dev_self_helper": cfg!(feature = "dev-self-helper"), "debug": cfg!(debug_assertions),
+                    "crt_static": cfg!(target_feature = "crt-static"),
                     "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
                     "physical_cards_available": nibos_card_installer::platform::physical_cards_available(),
                 })

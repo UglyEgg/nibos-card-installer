@@ -8,6 +8,17 @@ capacity. Failed identity checks close the descriptor. There is no nonexclusive
 fallback, retry, or reopen after confirmation or data failure. Backup callers can
 request a read-only descriptor; this does not grant write permission.
 
+Only this successful constructor creates the private exclusive-data proof used
+by terminal eject. Constructors from supplied descriptors do not infer that
+proof. Eject transfers ownership from arbitration to the retained exclusive data
+handle: revalidate, join arbitration teardown while the handle remains open,
+then perform the consuming eject control. A new ignored control requires raw
+and block contenders to remain rejected after arbitration has ended. Ordinary
+read/write/backup cleanup still closes data before releasing arbitration.
+This handoff avoids interpreting intentional removal as unexpected claim loss;
+the claim monitor is not weakened or muted for other operations. Native results
+for the new terminal handoff remain pending.
+
 All preparation descriptors must be closed before this transition. Darwin may
 revoke preparation descriptors during an actual filesystem unmount; their lifetime
 must not be confused with that of the future data descriptor. A plain supplied

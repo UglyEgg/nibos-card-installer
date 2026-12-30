@@ -35,6 +35,9 @@ def main():
         assert value['registration_requested'] is False
 
     check(True)
+    preflight = subprocess.run([str(binary), '--registration-preflight'], capture_output=True, check=True, timeout=15)
+    observed = json.loads(preflight.stdout)
+    assert observed['registration_preflight_code'] != 0 and observed['registration_requested'] is False
     replacements = [b'not a property list', b' ' * 4097]
     for field, value in [('BundleProgram', '../outside-helper'),
                          ('Label', 'other.service'),
@@ -43,6 +46,10 @@ def main():
         changed = plistlib.loads(original)
         changed[field] = value
         replacements.append(plistlib.dumps(changed))
+    # A legacy bootstrap-only plist cannot silently pass as an operation bundle.
+    changed = plistlib.loads(original)
+    changed['ProgramArguments'] = ['nibos-card-helper', '--native-service']
+    replacements.append(plistlib.dumps(changed))
     for data in replacements:
         try:
             plist.write_bytes(data)

@@ -120,6 +120,18 @@ int nibos_macos_code_check_self(void *raw, unsigned role) {
         return [owner revalidate];
     }
 }
+
+int nibos_macos_code_check_registration(void *raw) {
+    if (!raw) return EINVAL;
+    @autoreleasepool {
+        NSURL *executable = [NSURL fileURLWithPath:[InstalledExecutableRoot stringByAppendingString:RoleNames[0]]];
+        NSURL *application = executable.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
+        NSBundle *bundle = NSBundle.mainBundle;
+        if (![bundle.bundleURL.path isEqualToString:application.path]
+            || ![bundle.executableURL.path isEqualToString:executable.path]) return EACCES;
+        return nibos_macos_code_check_self(raw, 0);
+    }
+}
 // Returns a retained native string; caller owns CFRelease. No caller hash/name.
 int nibos_macos_code_copy_requirement(void *raw, unsigned peer_role, CFStringRef *result) {
     if (!result) return EINVAL;

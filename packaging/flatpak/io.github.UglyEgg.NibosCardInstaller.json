@@ -49,7 +49,7 @@
       "name": "nibos-card-installer",
       "buildsystem": "simple",
       "build-commands": [
-        "cargo build --release --locked --offline --no-default-features --bin nibos-card-installer",
+        "cargo build --release --locked --offline --no-default-features --features desktop,standalone-core --bin nibos-card-installer",
         "install -Dm755 target/release/nibos-card-installer /app/bin/nibos-card-installer",
         "install -Dm644 packaging/io.github.UglyEgg.NibosCardInstaller.desktop /app/share/applications/io.github.UglyEgg.NibosCardInstaller.desktop",
         "install -Dm644 assets/io.github.UglyEgg.NibosCardInstaller.svg /app/share/icons/hicolor/scalable/apps/io.github.UglyEgg.NibosCardInstaller.svg",
