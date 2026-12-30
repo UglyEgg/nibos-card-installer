@@ -533,9 +533,30 @@ fn exercise_verified_local_alias() {
         assert!(
             request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Fresh).is_ok()
         );
+        let remembered = state.lock().unwrap().targets[0].target.take();
+        assert!(selected_write_request(&ui, &state, write::DataMode::Fresh).is_err());
+        assert!(
+            ui.get_image_ready(),
+            "card selection errors must not invalidate the verified source"
+        );
+        assert!(
+            state.try_lock().is_ok(),
+            "card errors must release the selection lock"
+        );
+        state.lock().unwrap().targets[0].target = remembered;
         ui.set_image_path("/changed/dslot-test-rg-ds-plus.img.xz".into());
         assert!(
             request_from_selection(&ui, &state.lock().unwrap(), write::DataMode::Fresh).is_err()
+        );
+        ui.set_image_ready(true);
+        assert!(selected_write_request(&ui, &state, write::DataMode::Fresh).is_err());
+        assert!(
+            !ui.get_image_ready(),
+            "changed source paths must invalidate verification"
+        );
+        assert!(
+            state.try_lock().is_ok(),
+            "request failure must release the selection lock"
         );
     }
 }

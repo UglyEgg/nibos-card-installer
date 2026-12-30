@@ -410,3 +410,22 @@ admission, writing, readback, removal, eject, backup or the production GUI. The
 packaged Mac plist remains the read-only bootstrap and desktop card actions stay
 disabled. These tests neither open host block devices nor expand the separately
 authorized 64 MiB virtual-media scope.
+
+## Staged retained-capability eject
+
+The native sector adapter has a consuming eject operation. It checks the live
+adapter and native insertion binding before issuing `DKIOCEJECT` on macOS or
+`IOCTL_STORAGE_EJECT_MEDIA` on Windows, using the same retained descriptor. It
+does not reopen a disk name, remove a parent USB device, retry, or substitute a
+different eject mechanism. An unsupported reader returns an error. The descriptor
+closes on both success and failure; no subsequent I/O is possible through it.
+The Darwin request number is checked against the runner's SDK header.
+
+This is an internal primitive, not an enabled desktop feature. Its caller must
+independently admit the target, hold the appropriate native claim and volume
+locks, unmount without force, and complete any outstanding synchronization.
+The authenticated eject request, owner lifecycle and volume-lock cleanup still
+need composition and qualification before the GUI may advertise native eject.
+Unit tests cover single attempt and descriptor disposal, driver refusal, changed
+geometry and previously invalidated adapters. These tests use in-memory devices;
+they do not establish reader support or physical removal safety.

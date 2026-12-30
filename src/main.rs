@@ -379,6 +379,26 @@ fn request_from_selection(
     )
 }
 
+fn selected_write_request(
+    ui: &AppWindow,
+    state: &Mutex<Selection>,
+    mode: write::DataMode,
+) -> Result<desktop_card::Write> {
+    let (request, source_matches) = {
+        let selection = state.lock().unwrap();
+        (
+            request_from_selection(ui, &selection, mode),
+            reviewed_source_matches(ui, &selection),
+        )
+    };
+    // Drop the selection lock before handling UI failure. Card eligibility does
+    // not invalidate an independently verified source; changed source paths do.
+    if request.is_err() && !source_matches {
+        ui.set_image_ready(false);
+    }
+    request
+}
+
 fn accept_verified_image(
     ui: &AppWindow,
     state: &Arc<Mutex<Selection>>,
@@ -799,13 +819,10 @@ fn run_ui() -> Result<()> {
         if !ui.get_can_write() {
             return;
         }
-        let mut request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
+        let mut request = match selected_write_request(&ui, &state, mode) {
             Ok(request) => request,
             Err(error) => {
                 ui.set_status(format!("Cannot write: {error:#}").into());
-                if !reviewed_source_matches(&ui, &state.lock().unwrap()) {
-                    ui.set_image_ready(false);
-                }
                 return;
             }
         };
@@ -845,7 +862,7 @@ fn run_ui() -> Result<()> {
         let weak = weak.clone();
         let state = state.clone();
         std::thread::spawn(move || {
-            let result = (|| {
+            let result = {
                 let mut meter = progress::Meter::default();
                 request.run(cancel, |event| {
                     let details = meter.sample(&event.phase, event.done, event.total);
@@ -880,7 +897,7 @@ fn run_ui() -> Result<()> {
                         }
                     });
                 })
-            })();
+            };
             *cancellation.lock().unwrap() = None;
             if result.is_ok() {
                 state.lock().unwrap().completed_target = Some(request.target().clone());
