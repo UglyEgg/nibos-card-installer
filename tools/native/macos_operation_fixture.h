@@ -167,12 +167,16 @@ static void fixture_descriptor_operation(int abandon) {
         struct pollfd active = {fd, POLLIN, 0};
         assert(poll(&active, 1, 5500) == 0);
         nibos_macos_operation_abandon(operation);
-    } else assert(shutdown(fd, SHUT_WR) == 0);
-    // EOF is independently observed while the endpoint is still held here.
-    // Native completion must release the worker and its FD before success.
-    uint8_t extra; assert(read(fd, &extra, 1) == 0);
-    assert(close(fd) == 0);
-    if (!abandon) assert(nibos_macos_operation_finish(operation) == 0);
+        // Independently observe the worker FD closing while our endpoint stays
+        // alive. Cleanup, not the caller's close, must produce this EOF.
+        uint8_t extra; assert(read(fd, &extra, 1) == 0);
+        assert(close(fd) == 0);
+    } else {
+        // A full close, not SHUT_WR: any hidden publication/encoding alias would
+        // keep the worker's final read alive and prevent successful finish.
+        assert(close(fd) == 0);
+        assert(nibos_macos_operation_finish(operation) == 0);
+    }
     assert(atomic_load(&monitor.released) == 1);
     // Claim destruction must make the same external form unusable. In the
     // abandon case FD EOF can precede right/slot release, so wait for the live
