@@ -28,6 +28,15 @@ registry identity and capacity to the opened device, retain claims, prevent
 remounting and handle device/daemon loss. Additional system configurations and
 roles need qualification; this component does not certify complete admission.
 
+Before a whole-disk unmount, `check_target_backing` additionally requires the
+target to appear in the matching physical-only listing and excludes any known
+container or volume whose terminal backing includes that disk and another root.
+This includes unmounted, non-system APFS pools. An unresolved sibling root is
+not treated as harmless. Two stores on the same whole disk remain single-disk
+backing. Passing this check is a necessary metadata condition, not complete
+eligibility or permission; unsupported storage families and stale observations
+remain separate admission concerns.
+
 On Mac:
 
 ```sh
@@ -60,8 +69,9 @@ It accepts no arguments and withholds provider error details that could contain
 host identifiers. The later application smoke check separately verifies the
 actual command entry point.
 
-Synthetic tests cover a sealed snapshot over a two-store APFS container and
-hostile/missing observations. Those tests and source-only Linux checks are not
+Synthetic tests cover a sealed snapshot over a two-store APFS container,
+unmounted cross-disk pools, unknown pool siblings, same-disk stores, target
+membership, and hostile/missing observations. Those tests and source-only Linux checks are not
 native runtime or physical-reader evidence. See the
 [three-platform completion plan](platform-release-plan.md) for the remaining gates.
 

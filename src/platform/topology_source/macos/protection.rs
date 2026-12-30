@@ -9,6 +9,8 @@ pub(super) const CRITICAL_PATHS: [&str; 3] = ["/", "/System/Volumes/Data", "/pri
 /// This excludes backing media; it cannot authorize any other medium.
 pub struct SystemProtection {
     roots: HashSet<String>,
+    physical: HashSet<String>,
+    shared: HashSet<String>,
 }
 impl SystemProtection {
     pub fn protects(&self, bsd_name: &str) -> bool {
@@ -17,6 +19,44 @@ impl SystemProtection {
     pub fn protected_disk_count(&self) -> usize {
         self.roots.len()
     }
+    /// A necessary metadata gate before any whole-disk unmount. Passing is not
+    /// eligibility or authority: fresh native facts, ownership and an exclusive
+    /// selected descriptor remain required. Unknown/nonphysical targets reject.
+    pub fn check_target_backing(&self, bsd_name: &str) -> Result<()> {
+        whole(bsd_name)?;
+        ensure!(
+            self.physical.contains(bsd_name),
+            "target physical backing is unknown"
+        );
+        ensure!(!self.protects(bsd_name), "target backs the running system");
+        ensure!(
+            !self.shared.contains(bsd_name),
+            "target participates in cross-disk backing"
+        );
+        Ok(())
+    }
+}
+
+fn backing<'a>(
+    origin: &'a str,
+    nodes: &HashMap<&str, &'a super::Node>,
+) -> Result<HashSet<&'a str>> {
+    let mut pending = vec![origin];
+    let mut visited = HashSet::new();
+    let mut roots = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let node = nodes.get(id).context("missing backing node")?;
+        if node.parents.is_empty() {
+            roots.insert(id);
+        } else {
+            pending.extend(node.parents.iter().map(String::as_str));
+        }
+    }
+    ensure!(!roots.is_empty(), "node has no terminal backing");
+    Ok(roots)
 }
 
 fn whole(name: &str) -> Result<()> {
@@ -119,36 +159,45 @@ pub(super) fn resolve(
         .iter()
         .filter(|node| node.critical == Some(true))
     {
-        let mut pending = vec![origin.id.as_str()];
-        let mut visited = HashSet::new();
-        let mut resolved = false;
-        while let Some(id) = pending.pop() {
-            if !visited.insert(id) {
-                continue;
-            }
-            let node = nodes.get(id).context("missing critical backing node")?;
-            if node.parents.is_empty() {
-                ensure!(
-                    physical_names.contains(id),
-                    "critical backing has an unresolved or virtual root"
-                );
-                roots.insert(
-                    id.strip_prefix("mac:")
-                        .context("invalid physical root")?
-                        .to_owned(),
-                );
-                resolved = true;
-            } else {
-                pending.extend(node.parents.iter().map(String::as_str));
-            }
+        for id in backing(origin.id.as_str(), &nodes)? {
+            ensure!(
+                physical_names.contains(id),
+                "critical backing has an unresolved or virtual root"
+            );
+            roots.insert(
+                id.strip_prefix("mac:")
+                    .context("invalid physical root")?
+                    .to_owned(),
+            );
         }
-        ensure!(resolved, "critical path has no physical backing");
     }
     ensure!(
         !roots.is_empty(),
         "no running-system backing was established"
     );
-    Ok(SystemProtection { roots })
+    // Consider every observed container/volume, including unmounted non-system
+    // pools. Protecting only boot ancestry misses a card sharing such a pool.
+    // Unknown sibling roots count as cross-disk backing, never as harmless gaps.
+    let mut shared = HashSet::new();
+    for node in &graph.nodes {
+        let backing = backing(node.id.as_str(), &nodes)?;
+        if backing.len() > 1 {
+            for id in backing {
+                if physical_names.contains(id) {
+                    shared.insert(
+                        id.strip_prefix("mac:")
+                            .context("invalid physical root")?
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    }
+    Ok(SystemProtection {
+        roots,
+        physical: physical.keys().map(|name| (*name).to_owned()).collect(),
+        shared,
+    })
 }
 
 #[cfg(test)]
@@ -192,6 +241,78 @@ mod tests {
             serde_json::from_value(physical)?,
             paths,
         )
+    }
+    fn with_targets() -> (Value, Value) {
+        let mut source = source();
+        let mut physical = physical();
+        for name in ["disk8", "disk9"] {
+            let disk = json!({"DeviceIdentifier":name,"Partitions":[
+                {"DeviceIdentifier":format!("{name}s1")},
+                {"DeviceIdentifier":format!("{name}s2")} ]});
+            source["List"]["AllDisksAndPartitions"]
+                .as_array_mut()
+                .unwrap()
+                .push(disk.clone());
+            physical["AllDisksAndPartitions"]
+                .as_array_mut()
+                .unwrap()
+                .push(disk);
+        }
+        (source, physical)
+    }
+    fn pool(source: &mut Value, stores: &[&str]) {
+        source["List"]["AllDisksAndPartitions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"DeviceIdentifier":"disk12"}));
+        source["Apfs"]["Containers"].as_array_mut().unwrap().push(json!({
+            "ContainerReference":"disk12",
+            "PhysicalStores":stores.iter().map(|s|json!({"DeviceIdentifier":s})).collect::<Vec<_>>(),
+            "Volumes":[{"DeviceIdentifier":"disk12s1"}]
+        }));
+    }
+    #[test]
+    fn target_backing_rejects_system_synthetic_absent_and_partition_names() {
+        let (source, physical) = with_targets();
+        let protection = run(source, physical, paths()).unwrap();
+        for target in [
+            "disk0",
+            "disk1",
+            "disk3",
+            "disk88",
+            "disk8s1",
+            "disk08",
+            "/dev/disk8",
+        ] {
+            assert!(protection.check_target_backing(target).is_err(), "{target}");
+        }
+        protection.check_target_backing("disk8").unwrap();
+        protection.check_target_backing("disk9").unwrap();
+    }
+    #[test]
+    fn unmounted_noncritical_cross_disk_pool_excludes_both_participants() {
+        let (mut source, physical) = with_targets();
+        pool(&mut source, &["disk8s1", "disk9s1"]);
+        let protection = run(source, physical, paths()).unwrap();
+        assert!(!protection.protects("disk8") && !protection.protects("disk9"));
+        assert!(protection.check_target_backing("disk8").is_err());
+        assert!(protection.check_target_backing("disk9").is_err());
+    }
+    #[test]
+    fn unknown_pool_sibling_excludes_known_participant_without_hiding_other_disk() {
+        let (mut source, physical) = with_targets();
+        pool(&mut source, &["disk8s1", "disk99s1"]);
+        let protection = run(source, physical, paths()).unwrap();
+        assert!(protection.check_target_backing("disk8").is_err());
+        protection.check_target_backing("disk9").unwrap();
+    }
+    #[test]
+    fn two_stores_on_same_physical_disk_are_not_cross_disk_backing() {
+        let (mut source, physical) = with_targets();
+        pool(&mut source, &["disk8s1", "disk8s2"]);
+        let protection = run(source, physical, paths()).unwrap();
+        protection.check_target_backing("disk8").unwrap();
+        protection.check_target_backing("disk9").unwrap();
     }
     #[test]
     fn sealed_snapshot_protects_every_apfs_store_not_the_synthetic_container() {
