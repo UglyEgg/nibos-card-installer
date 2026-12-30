@@ -271,3 +271,39 @@ same candidate. The Apple Silicon job remained queued at this checkpoint. See
 [run 52631840809](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52631840809).
 This qualifies those owned 64 MiB component controls, not production admission,
 the complete installed operation, native GUI writing or a physical reader.
+
+## Anonymous Unix stream (not yet exposed as a card backend)
+
+`native_unix::AnonymousStream` supplies the byte channel for the future Mac
+operation owner. It accepts only an unnamed connected Unix socket, uses
+nonblocking I/O and close-on-exec descriptors, and suppresses socket SIGPIPE on
+Mac. It has no pathname connector or identity assertion. Socketpair credentials
+can identify their creator instead of the sender: the retained XPC operation
+owner must establish both peers, bind the administrator right and own cleanup.
+
+Frames have a four-byte network-order length and at most 128 KiB of JSON.
+Serialization is bounded while writing to memory, before publishing a header.
+One send shares a 30-second no-progress budget across header and body; successful
+bytes reset that budget. Reads observe the shared two-hour install-session limit
+and reader stop flag, without treating a long active write as an idle controller.
+Any failed frame invalidates every alias and shuts down the connection. Reader
+aliases cannot send. Dropping a finished reader closes its own descriptor without
+silently shutting down the writer. User cancellation remains a protocol command;
+the reader stop flag ends transport ownership and is not a substitute for it.
+
+After the terminal receipt is acknowledged, closure requires actual incoming
+EOF, no trailing bytes and a bounded 15-second grace period. This grace starts
+after the shared transaction has completed and released its lease. It never
+interrupts an active flush or substitutes for the native owner's successful
+completion. The existing bootstrap probe's five-second timer is unrelated.
+
+Direct socket-pair tests use an independent byte peer for fragmented frames,
+malformed/oversized/truncated input, oversized output before header publication,
+quiet-reader stop, live unread-peer backpressure, shared alias invalidation,
+deadlines, trailing data, retained peer aliases and named-socket refusal.
+A separate composition test runs the actual controller and dispatcher over this
+channel with a fresh regular-file lease: write/readback/release, independent file
+prefix and gap verification, and upload cancellation preserving every byte.
+Its miniature source is a private test composition fixture; production RG DS+
+validation and native device admission are unchanged. These tests do not prove
+XPC descriptor transfer, native rights, actual card access or hardware behavior.

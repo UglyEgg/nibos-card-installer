@@ -23,6 +23,9 @@ pub mod macos_media;
 pub mod macos_namespace;
 #[path = "../../../src/platform/native_io.rs"]
 pub mod native_io;
+#[cfg(unix)]
+#[path = "../../../src/native_unix.rs"]
+pub mod native_unix;
 #[cfg(windows)]
 pub mod platform;
 #[cfg(unix)]

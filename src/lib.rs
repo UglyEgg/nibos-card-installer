@@ -31,3 +31,6 @@ pub mod native_stream;
 
 #[cfg(any(windows, test))]
 pub(crate) mod native_client;
+
+#[cfg(all(unix, any(target_os = "macos", test)))]
+pub mod native_unix;

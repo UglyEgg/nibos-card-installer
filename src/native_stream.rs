@@ -21,8 +21,9 @@ use std::{
 
 pub const PROTOCOL: u32 = 2;
 pub const SOURCE_CHUNK: usize = 16 * 1024;
-/// Implementations authenticate both peers through native OS process objects,
-/// bound frame sizes and session life, and interrupt reads when `stop` is set.
+/// The implementation or its retained native operation owner authenticates both
+/// peers. Transports bound frame sizes/session life and interrupt stopped reads.
+/// An anonymous socket alone supplies no identity or device authority.
 pub trait Channel: Send + Sized + 'static {
     fn send<T: Serialize>(&mut self, message: &T) -> Result<()>;
     fn receive<T: DeserializeOwned>(&mut self) -> Result<T>;
@@ -479,6 +480,22 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
         }
     }
     output.await_controller_close()
+}
+
+#[cfg(all(unix, any(target_os = "macos", test)))]
+impl Channel for crate::native_unix::AnonymousStream {
+    fn send<T: Serialize>(&mut self, message: &T) -> Result<()> {
+        Self::send(self, message)
+    }
+    fn receive<T: DeserializeOwned>(&mut self) -> Result<T> {
+        Self::receive(self)
+    }
+    fn reader(&self, stop: Arc<AtomicBool>) -> Result<Self> {
+        Self::reader(self, stop)
+    }
+    fn await_controller_close(&self) -> Result<()> {
+        Self::await_controller_close(self)
+    }
 }
 
 #[cfg(test)]
