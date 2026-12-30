@@ -4,6 +4,7 @@
 #import <Security/Security.h>
 #include <errno.h>
 #include "macos_trust_internal.h"
+#include "macos_code_internal.h"
 
 static NSString * const InstalledExecutableRoot = @"/Library/Application Support/io.github.uglyegg.nibos-card-installer/nibos-card-installer.app/Contents/MacOS/";
 static NSString * const RoleNames[] = {@"nibos-card-installer", @"nibos-card-helper"};

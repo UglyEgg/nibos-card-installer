@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import stat
 import subprocess
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / 'out/code-fixtures'
 DRIVER = ROOT / 'out/native-owned-code/code-smoke'
 SUDO = '/usr/bin/sudo'
+SERVICE = 'io.github.uglyegg.nibos-card-installer.helper'
 
 
 def command(*args):
@@ -71,6 +73,9 @@ def probe():
     directory_ids = {}
     file_ids = set()
     process = None
+    bootstrapped = False
+    bootstrap_attempted = False
+    job_unloaded = True
     failures = []
     try:
         for path in directories:
@@ -147,9 +152,40 @@ def probe():
         output, errors = process.communicate(timeout=30)
         if process.returncode or output or errors:
             raise RuntimeError('held code owner did not reject restoration and close')
+        # Same separately approved root helper lifecycle scope; the fixture can
+        # only echo a nonce. It never receives forms, files or disk operations.
+        existing = subprocess.run([SUDO, '-n', '/bin/launchctl', 'print', 'system/' + SERVICE],
+                                  capture_output=True, timeout=30)
+        if len(existing.stdout) + len(existing.stderr) > 16384 or existing.returncode == 0 or b'Could not find service' not in existing.stdout + existing.stderr:
+            raise RuntimeError('cannot establish absence of the owned peer service')
+        source_job = FIXTURES / 'owned-peer-job.plist'
+        with source_job.open('xb') as stream:
+            stream.write(plistlib.dumps({'Label': SERVICE,
+                'ProgramArguments': [str(files[1]), '--native-service'],
+                'MachServices': {SERVICE: True}, 'ProcessType': 'Background'}))
+        job = DOMAIN / 'owned-peer-job.plist'
+        absent(job)
+        command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '600', source_job, job)
+        file_ids.add(file_identity(job)); installed_files.append(job)
+        if file_identity(job)[2] != hashlib.sha256(source_job.read_bytes()).hexdigest():
+            raise RuntimeError('installed peer job differs from its owned source')
+        bootstrap_attempted = True
+        job_unloaded = False
+        command(SUDO, '-n', '/bin/launchctl', 'bootstrap', 'system', job)
+        bootstrapped = True
+        command(files[0], '--authenticated-probe')
+        command(FIXTURES / 'peer-stranger')
+        command(files[0], '--authenticated-probe')
+
     except Exception as error:
         failures.append(error)
     finally:
+        if bootstrapped:
+            try:
+                command(SUDO, '-n', '/bin/launchctl', 'bootout', 'system/' + SERVICE)
+                job_unloaded = True
+            except Exception as error:
+                failures.append(error)
         if process is not None:
             try:
                 if process.poll() is None:
@@ -164,6 +200,8 @@ def probe():
                     except Exception as error:
                         failures.append(error)
         try:
+            if bootstrap_attempted and not job_unloaded:
+                raise RuntimeError('peer job cleanup is uncertain; retain owned files for VM teardown')
             # Root-owned ancestors must still be exactly the ones we created.
             for path, expected in directory_ids.items():
                 if identity(path) != expected:
@@ -183,7 +221,8 @@ def probe():
             failures.append(error)
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
-    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True,
+    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True, 'authenticated_peer_echo_verified': True,
+            'same_identifier_unrelated_sender_rejected': True,
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,

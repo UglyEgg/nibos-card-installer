@@ -24,7 +24,7 @@ jobs:
           components: clippy
       - name: Compile the actual framework bridge and reject unbundled access
         run: |
-          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m tools/native/test_macos_service.m -framework Foundation -framework ServiceManagement -o bootstrap-smoke
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m src/platform/macos_namespace.m src/platform/macos_code.m tools/native/test_macos_service.m -framework Foundation -framework ServiceManagement -framework Security -o bootstrap-smoke
           ./bootstrap-smoke
       - name: Reject unbundled and unprivileged authorization without prompting
         run: |
@@ -49,7 +49,7 @@ jobs:
       - name: Observe cold managed-service status in an unregistered fixture bundle
         run: |
           mkdir -p target/debug crates/native-helper/target/debug
-          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m tools/native/inspect_macos_service.m -framework Foundation -framework ServiceManagement -o target/debug/nibos-card-installer
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_service.m src/platform/macos_namespace.m src/platform/macos_code.m tools/native/inspect_macos_service.m -framework Foundation -framework ServiceManagement -framework Security -o target/debug/nibos-card-installer
           cp bootstrap-smoke crates/native-helper/target/debug/nibos-card-helper
           python tools/build_macos_bootstrap.py --output out/macos-provider-fixture/nibos-card-installer.app
           out/macos-provider-fixture/nibos-card-installer.app/Contents/MacOS/nibos-card-installer

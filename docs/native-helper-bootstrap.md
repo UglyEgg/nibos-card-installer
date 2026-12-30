@@ -116,3 +116,35 @@ helper already selects this feature. Assembly inspects both executables with
 reports. This is a build boundary, not notarization or distribution qualification.
 The [installed-code policy](macos-namespace.md) additionally needs protected
 installation, signature/role verification and authenticated operation integration.
+
+## Authenticated read-only handshake (under native qualification)
+
+`--probe-authenticated-native-helper` is a separate read-only command. It requires
+the protected installed pair and verifies the running controller against its
+installed exact code pin. It installs the helper's exact code requirement on a
+fresh XPC connection before resume, checks the returned nonce and kernel root
+UID, then revalidates and closes its retained trust holder. Native callbacks do
+not own caller buffer pointers or touch a closed trust holder after timeout.
+There is no fallback from this command to the legacy probe.
+
+The helper exposes the authenticated method only when its own running code
+matches the protected installed helper. It applies the controller's exact peer
+requirement before resuming an accepted connection, additionally checks non-root
+caller UID and revalidates retained trust before replying. Its metadata holder is
+serialized. A missing or untrusted installation exposes only the original harmless
+nonce diagnostic; that interface cannot acquire operation authority. The verified
+exporter also retains the legacy read-only method for matching existing clients.
+
+The owned installed-code job temporarily bootstraps only its harmless signed
+helper fixture on an otherwise absent fixed service label. A matching installed
+controller must complete the handshake before and after an independent sender
+tries it. That sender is runtime-signed with the same identifier but different
+code: it bypasses client-side checks and must observe an explicit XPC error or
+invalidation, with no reply. Timeout is a test failure. The owned job is unloaded
+before identity/content-checked file cleanup; no existing service is replaced.
+
+This is an authenticated diagnostic, not an installation operation owner. No
+Authorization Services form, source stream, media, write, backup or eject request
+is accepted. The probe's existing five-second timeout and idle lifetime cannot be
+used for a writer. Grant binding, one-operation admission, owned stream transfer
+and retaining cleanup through connection loss remain required before card actions.

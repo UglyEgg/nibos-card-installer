@@ -25,12 +25,16 @@ def build():
     for role, name in enumerate(('controller', 'helper')):
         run('/usr/bin/clang', '-fobjc-arc', '-fblocks', '-Werror', '-mmacosx-version-min=13.0',
             f'-DNIBOS_TEST_ROLE={role}', ROOT / 'src/platform/macos_namespace.m',
-            ROOT / 'src/platform/macos_code.m', ROOT / 'tools/native/macos_code_role_main.m',
-            '-framework', 'Foundation', '-framework', 'Security', '-o', OUTPUT / name)
+            ROOT / 'src/platform/macos_code.m', ROOT / 'src/platform/macos_service.m',
+            ROOT / 'tools/native/macos_code_role_main.m',
+            '-framework', 'Foundation', '-framework', 'Security', '-framework', 'ServiceManagement', '-o', OUTPUT / name)
+    run('/usr/bin/clang', '-fobjc-arc', '-fblocks', '-Werror', '-mmacosx-version-min=13.0',
+        ROOT / 'tools/native/macos_peer_stranger.m', '-framework', 'Foundation', '-o', OUTPUT / 'peer-stranger')
     entitlements = OUTPUT / 'debug.plist'
     entitlements.write_text('<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n')
     for name, identifier, options in [
         ('controller', IDENTIFIER, ['--options', 'runtime']),
+        ('peer-stranger', IDENTIFIER, ['--options', 'runtime']),
         ('helper', IDENTIFIER + '.helper', ['--options', 'runtime']),
         ('controller-other-version', IDENTIFIER, ['--options', 'runtime']),
         ('wrong-id', 'unrelated', ['--options', 'runtime']),

@@ -83,9 +83,8 @@ are available internally for the future authenticated XPC owner.
 
 This is not yet connected to registration or card operations. Bootstrap
 bundles are not protected installed payloads and cannot satisfy this policy.
-Bundle resources/service configuration, native dependency isolation, protected
-installation, authenticated XPC transfer and operation lifetime still require
-integration. Static signature validation does not establish publisher trust or
+The protected installer, native dependency release qualification, authenticated
+operation transfer and operation lifetime still require integration. Static signature validation does not establish publisher trust or
 prevent an administrator from changing installed code. Protected metadata is
 checked before and after validation and again before admitting a new operation.
 The future owner must serialize access to its non-thread-safe native holder.
@@ -110,13 +109,15 @@ reject replacement by an identical signed file with a new inode, and remain
 invalid after restoration while a fresh owner succeeds. Cleanup checks created
 directory identities and each file's identity/content digest, then removes only
 those files and empty directories. Unknown contents fail cleanup rather than
-being deleted recursively. This test does not register or run an installed
-service, request an administrator right, open a device or validate distribution.
+being deleted recursively. The next stage also runs the harmless fixture helper
+as an owned root nonce service for the [authenticated handshake](native-helper-bootstrap.md#authenticated-read-only-handshake-under-native-qualification).
+It never requests an administrator right, opens a device or qualifies distribution.
 
 `native-installed-code-approved` runs only the two owned installed-code jobs,
 within the existing disposable-runner helper-lifecycle scope. This focused branch
 avoids rebuilding unrelated GUI/helper and media checks for a code-test diagnostic.
-It grants no physical-device, host-installation or authorization-database access.
+It grants no physical-device or owner-machine installation access, and no
+authorization-database changes.
 
 The owned fixture also makes each signed metadata file writable without changing
 its bytes. The actual factory must reject that state and succeed after mode

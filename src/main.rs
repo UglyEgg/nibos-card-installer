@@ -885,6 +885,19 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Some("--probe-authenticated-native-helper") => {
+            ensure!(
+                args.next().is_none(),
+                "unexpected authenticated probe arguments"
+            );
+            println!(
+                "{}",
+                serde_json::to_string(
+                    &nibos_card_installer::platform::native_bootstrap::authenticated_probe()?
+                )?
+            );
+            Ok(())
+        }
         Some("--probe-native-control") => {
             ensure!(args.next().is_none(), "unexpected control probe arguments");
             #[cfg(windows)]

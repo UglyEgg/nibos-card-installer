@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 extern int nibos_macos_service_status(void);
+extern int nibos_macos_service_authenticated_probe(const uint64_t *, uint32_t *);
 extern int nibos_macos_service_probe(const uint64_t *, uint32_t *);
 
 int main(void) {
@@ -15,5 +16,9 @@ int main(void) {
     assert(uid == UINT32_MAX);
     assert(nibos_macos_service_probe(0, &uid) == EINVAL);
     assert(nibos_macos_service_probe(nonce, 0) == EINVAL);
+    assert(nibos_macos_service_authenticated_probe(nonce, &uid) == EINVAL);
+    assert(uid == UINT32_MAX);
+    assert(nibos_macos_service_authenticated_probe(0, &uid) == EINVAL);
+    assert(nibos_macos_service_authenticated_probe(nonce, 0) == EINVAL);
     return 0;
 }

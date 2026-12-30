@@ -34,6 +34,7 @@ unsafe extern "C" {
     fn nibos_macos_service_register() -> i32;
     fn nibos_macos_service_unregister() -> i32;
     fn nibos_macos_service_probe(nonce: *const u64, uid: *mut u32) -> i32;
+    fn nibos_macos_service_authenticated_probe(nonce: *const u64, uid: *mut u32) -> i32;
 }
 
 pub fn status() -> Result<Report> {
@@ -90,31 +91,62 @@ pub struct Probe {
     kernel_peer_uid: u32,
     physical_operations_available: bool,
 }
+#[cfg(target_os = "macos")]
+fn probe_uid(authenticated: bool) -> Result<u32> {
+    super::ensure_unprivileged_gui()?;
+    let mut nonce = [0_u64; 4];
+    // SAFETY: fixed 32-byte writable buffer, below getentropy's 256-byte maximum.
+    anyhow::ensure!(
+        unsafe { libc::getentropy(nonce.as_mut_ptr().cast(), 32) } == 0,
+        "cannot generate helper probe nonce"
+    );
+    let mut uid = u32::MAX;
+    // SAFETY: live exact-size buffers. Native callbacks never capture their pointers.
+    let code = unsafe {
+        if authenticated {
+            nibos_macos_service_authenticated_probe(nonce.as_ptr(), &mut uid)
+        } else {
+            nibos_macos_service_probe(nonce.as_ptr(), &mut uid)
+        }
+    };
+    anyhow::ensure!(
+        code == 0 && uid == 0,
+        "managed helper peer probe failed ({code})"
+    );
+    Ok(uid)
+}
 pub fn probe() -> Result<Probe> {
     #[cfg(target_os = "macos")]
     {
-        super::ensure_unprivileged_gui()?;
-        let mut nonce = [0_u64; 4];
-        // SAFETY: fixed 32-byte writable buffer, below getentropy's 256-byte maximum.
-        anyhow::ensure!(
-            unsafe { libc::getentropy(nonce.as_mut_ptr().cast(), 32) } == 0,
-            "cannot generate helper probe nonce"
-        );
-        let mut uid = u32::MAX;
-        // SAFETY: live fixed-size buffers; the bridge never captures their pointers in an RPC callback.
-        let code = unsafe { nibos_macos_service_probe(nonce.as_ptr(), &mut uid) };
-        anyhow::ensure!(
-            code == 0 && uid == 0,
-            "managed helper root-peer probe failed ({code})"
-        );
         Ok(Probe {
             native_bootstrap_protocol: 1,
-            kernel_peer_uid: uid,
+            kernel_peer_uid: probe_uid(false)?,
             physical_operations_available: false,
         })
     }
     #[cfg(not(target_os = "macos"))]
     bail!("managed helper probe requires macOS 13 or later")
+}
+#[derive(Serialize)]
+pub struct AuthenticatedProbe {
+    native_bootstrap_protocol: u32,
+    kernel_peer_uid: u32,
+    code_identity_verified: bool,
+    physical_operations_available: bool,
+}
+/// Fixed read-only handshake, never registration, authorization or card authority.
+pub fn authenticated_probe() -> Result<AuthenticatedProbe> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(AuthenticatedProbe {
+            native_bootstrap_protocol: 1,
+            kernel_peer_uid: probe_uid(true)?,
+            code_identity_verified: true,
+            physical_operations_available: false,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    bail!("authenticated helper probe requires macOS 13 or later")
 }
 
 #[cfg(test)]
@@ -143,5 +175,6 @@ mod tests {
         assert!(register().is_err());
         assert!(unregister().is_err());
         assert!(probe().is_err());
+        assert!(authenticated_probe().is_err());
     }
 }

@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <unistd.h>
+#include "macos_code_internal.h"
 
 static NSString * const ServiceName = @"io.github.uglyegg.nibos-card-installer.helper";
 static NSString * const ServicePlist = @"io.github.uglyegg.nibos-card-installer.helper.plist";
@@ -29,6 +30,69 @@ _Static_assert(SMAppServiceStatusNotFound == 3, "Rust missing state");
 }
 @end
 
+// A strict, read-only handshake is distinct from the legacy nonce diagnostic.
+// Only this interface can be extended into an authenticated operation protocol.
+@protocol NibosAuthenticatedBootstrap <NibosBootstrap>
+- (void)authenticatedProbe:(uint64_t)a second:(uint64_t)b third:(uint64_t)c fourth:(uint64_t)d
+        reply:(void (^)(uint64_t, uint64_t, uint64_t, uint64_t, uint32_t))reply;
+@end
+
+@interface NibosProbeCode : NSObject
+@property (nonatomic) void *owner;
+- (int)close;
+@end
+@implementation NibosProbeCode
+- (int)close {
+    void *owner = self.owner; self.owner = NULL;
+    return owner ? nibos_macos_code_release(owner) : 0;
+}
+- (void)dealloc { (void)[self close]; }
+@end
+static NibosProbeCode *probe_code(unsigned role, int *status) {
+    *status = EACCES;
+    if (role > 1 || (role == 1 ? geteuid() != 0 : geteuid() == 0)) return nil;
+    NibosProbeCode *trust = [NibosProbeCode new];
+    void *owner = NULL;
+    int code = nibos_macos_code_open(&owner);
+    trust.owner = owner;
+    if (!code) code = nibos_macos_code_check_self(owner, role);
+    if (code) { *status = [trust close] ? EIO : code; return nil; }
+    *status = 0;
+    return trust;
+}
+static int require_peer(NibosProbeCode *trust, unsigned role, NSXPCConnection *connection) {
+    CFStringRef requirement = NULL;
+    int code = nibos_macos_code_copy_requirement(trust.owner, role, &requirement);
+    if (code) return code;
+    @try { [connection setCodeSigningRequirement:(__bridge NSString *)requirement]; }
+    @catch (NSException *exception) { (void)exception; code = EPROTO; }
+    CFRelease(requirement);
+    return code;
+}
+@interface NibosAuthenticatedProbe : NSObject <NibosAuthenticatedBootstrap>
+@property (strong, nonatomic) NibosProbeCode *trust;
+@property (weak, nonatomic) NSXPCConnection *connection;
+@end
+@implementation NibosAuthenticatedProbe
+- (void)probe:(uint64_t)a second:(uint64_t)b third:(uint64_t)c fourth:(uint64_t)d
+        reply:(void (^)(uint64_t, uint64_t, uint64_t, uint64_t, uint32_t))reply {
+    [self authenticatedProbe:a second:b third:c fourth:d reply:reply];
+}
+- (void)authenticatedProbe:(uint64_t)a second:(uint64_t)b third:(uint64_t)c fourth:(uint64_t)d
+        reply:(void (^)(uint64_t, uint64_t, uint64_t, uint64_t, uint32_t))reply {
+    NibosProbeCode *trust = self.trust;
+    NSXPCConnection *connection = self.connection;
+    @synchronized (trust) {
+        // Pin enforcement precedes dispatch; kernel UID is an additional check.
+        if (!trust || !connection || geteuid() != 0 || connection.effectiveUserIdentifier == 0
+            || nibos_macos_code_revalidate(trust.owner) != 0) {
+            [connection invalidate]; return;
+        }
+        reply(a, b, c, d, (uint32_t)geteuid());
+    }
+}
+@end
+
 @interface NibosListener : NSObject <NSXPCListenerDelegate>
 @property (strong, nonatomic) NSLock *lock;
 @property (strong, nonatomic) NSMutableSet<NSXPCConnection *> *connections;
@@ -48,13 +112,27 @@ _Static_assert(SMAppServiceStatusNotFound == 3, "Rust missing state");
 - (BOOL)listener:(NSXPCListener *)listener shouldAcceptNewConnection:(NSXPCConnection *)connection {
     (void)listener;
     if (geteuid() != 0 || connection.effectiveUserIdentifier == 0) return NO;
+    int nativeStatus = 0;
+    NibosProbeCode *trust = probe_code(1, &nativeStatus);
+    (void)nativeStatus;
+    if (trust) {
+        if (require_peer(trust, 0, connection)) { [connection invalidate]; return NO; }
+        NibosAuthenticatedProbe *probe = [NibosAuthenticatedProbe new];
+        probe.trust = trust; probe.connection = connection;
+        connection.exportedInterface = [NSXPCInterface interfaceWithProtocol:@protocol(NibosAuthenticatedBootstrap)];
+        connection.exportedObject = probe;
+    } else {
+        // Uninstalled bootstrap diagnostics never acquire operation authority.
+        connection.exportedInterface = [NSXPCInterface interfaceWithProtocol:@protocol(NibosBootstrap)];
+        connection.exportedObject = [NibosProbe new];
+    }
     [self.lock lock];
-    if (self.closing || self.connections.count >= 8) { [self.lock unlock]; return NO; }
+    if (self.closing || self.connections.count >= 8) {
+        [self.lock unlock]; [connection invalidate]; return NO;
+    }
     [self.connections addObject:connection];
     self.lastActivity = NSProcessInfo.processInfo.systemUptime;
     [self.lock unlock];
-    connection.exportedInterface = [NSXPCInterface interfaceWithProtocol:@protocol(NibosBootstrap)];
-    connection.exportedObject = [NibosProbe new];
     __weak NibosListener *weakSelf = self;
     __weak NSXPCConnection *weakConnection = connection;
     connection.invalidationHandler = ^{
@@ -167,35 +245,48 @@ int nibos_macos_service_unregister(void) {
     }
 }
 
-int nibos_macos_service_probe(const uint64_t *nonce, uint32_t *observed_uid) {
+static int service_probe(const uint64_t *nonce, uint32_t *observed_uid, BOOL authenticated) {
     if (!nonce || !observed_uid || geteuid() == 0) return EINVAL;
     @autoreleasepool {
         if (!has_app_bundle()) return EINVAL;
+        int code = 0;
+        NibosProbeCode *trust = authenticated ? probe_code(0, &code) : nil;
+        if (authenticated && !trust) return code;
         const uint64_t a = nonce[0], b = nonce[1], c = nonce[2], d = nonce[3];
         NSXPCConnection *connection = [[NSXPCConnection alloc]
             initWithMachServiceName:ServiceName options:NSXPCConnectionPrivileged];
-        connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(NibosBootstrap)];
+        if (authenticated) {
+            code = require_peer(trust, 1, connection);
+            if (code) { [connection invalidate]; return [trust close] ? EIO : code; }
+        }
+        connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:
+            authenticated ? @protocol(NibosAuthenticatedBootstrap) : @protocol(NibosBootstrap)];
         NibosOutcome *outcome = [NibosOutcome new];
         connection.invalidationHandler = ^{ [outcome finish:EPIPE uid:UINT32_MAX]; };
         connection.interruptionHandler = ^{ [outcome finish:EPIPE uid:UINT32_MAX]; };
         [connection resume];
-        id<NibosBootstrap> proxy = [connection remoteObjectProxyWithErrorHandler:^(NSError *error) {
+        id proxy = [connection remoteObjectProxyWithErrorHandler:^(NSError *error) {
             (void)error; [outcome finish:EIO uid:UINT32_MAX];
         }];
-        [proxy probe:a second:b third:c fourth:d
-            reply:^(uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint32_t uid) {
+        void (^reply)(uint64_t, uint64_t, uint64_t, uint64_t, uint32_t) =
+            ^(uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint32_t uid) {
                 BOOL correct = x == a && y == b && z == c && w == d && uid == 0
                     && connection.effectiveUserIdentifier == 0;
                 [outcome finish:(correct ? 0 : EPERM) uid:uid];
-            }];
+            };
+        if (authenticated) [(id<NibosAuthenticatedBootstrap>)proxy authenticatedProbe:a second:b third:c fourth:d reply:reply];
+        else [(id<NibosBootstrap>)proxy probe:a second:b third:c fourth:d reply:reply];
         long expired = dispatch_semaphore_wait(outcome.ready,
             dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
         [connection invalidate];
-        if (expired) return ETIMEDOUT;
         [outcome.lock lock];
-        int code = outcome.code;
-        if (code == 0) *observed_uid = outcome.uid;
+        code = expired ? ETIMEDOUT : outcome.code;
+        uint32_t uid = outcome.uid;
         [outcome.lock unlock];
+        // Only this worker owns trust. Late callbacks never touch its C handle.
+        if (!code && trust) code = nibos_macos_code_revalidate(trust.owner);
+        if ([trust close]) code = EIO;
+        if (!code) *observed_uid = uid;
         return code;
     }
 }
@@ -215,4 +306,11 @@ int nibos_macos_service_main(void) {
         [listener invalidate];
         return 0; // Idle exit; launchd may start a fresh process for the next request.
     }
+}
+
+int nibos_macos_service_probe(const uint64_t *nonce, uint32_t *observed_uid) {
+    return service_probe(nonce, observed_uid, NO);
+}
+int nibos_macos_service_authenticated_probe(const uint64_t *nonce, uint32_t *observed_uid) {
+    return service_probe(nonce, observed_uid, YES);
 }

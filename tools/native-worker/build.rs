@@ -13,6 +13,7 @@ fn main() {
         println!("cargo:rerun-if-changed=../../src/platform/macos_namespace.m");
         println!("cargo:rerun-if-changed=../../src/platform/macos_code.m");
         println!("cargo:rerun-if-changed=../../src/platform/macos_trust_internal.h");
+        println!("cargo:rerun-if-changed=../../src/platform/macos_code_internal.h");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-link-arg=-mmacosx-version-min=13.0");
