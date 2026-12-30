@@ -102,9 +102,10 @@ cancellation and receipt exchange. Its platform owner must supply an already
 authenticated channel and retain the exact helper until its completion is checked.
 Windows uses this controller through its existing launcher and admission producer.
 The staged Mac adapter now connects it to an authenticated XPC operation owner,
-anonymous socket transport and native lease. The packaged Mac service still
-registers only the read-only bootstrap; neither native desktop card backend is
-enabled by this shared implementation. See [Mac operation authorization](macos-authorization.md)
+anonymous socket transport and native lease. The development Mac bundle now
+selects that operation entry but does not register it during assembly. Neither
+native desktop card backend is enabled. Managed activation and full installed
+operations remain qualification gates. See [Mac operation authorization](macos-authorization.md)
 for the staged service boundary and outstanding qualification gates.
 
 The client confirms only an exact image/capacity review and refuses completion
@@ -419,8 +420,9 @@ This bounded stage passed on Intel and Apple Silicon in
 at `7810101`, including native strict lint and exact architecture checks.
 Its authorizations are root-created fixture inputs, not ordinary-user consent. It does not qualify native card
 admission, writing, readback, removal, eject, backup or the production GUI. The
-packaged Mac plist remains the read-only bootstrap and desktop card actions stay
-disabled. These tests neither open host block devices nor expand the separately
+packaged Mac plist at that candidate used the read-only bootstrap. Current bundle
+assembly selects the operation service; desktop card actions stay disabled.
+These tests neither open host block devices nor expand the separately
 authorized 64 MiB virtual-media scope.
 
 ## Staged retained-capability eject
@@ -465,7 +467,8 @@ its 15-second receipt grace begins after the terminal operation. Cancellation
 is cooperative during admission and cannot interrupt an active kernel control.
 There is no forced process termination, broader eject fallback or automatic retry.
 The native GUI capability gate stays disabled until installed and media
-qualification passes. The production Mac plist still uses the bootstrap service.
+qualification passes. The development Mac plist now selects the operation service,
+without activating or qualifying managed registration.
 Unit tests cover single attempt and descriptor disposal, driver refusal, changed
 geometry and previously invalidated adapters. These tests use in-memory devices;
 they do not establish reader support or physical removal safety. Transaction
@@ -535,5 +538,24 @@ unmount, checks native mount metadata and kernel state, refreshes the exact owne
 image mapping, then requests one non-forced detach and checks image absence.
 Any failure still fails the fixture. Bounded opener diagnostics include only
 process names and PIDs for that owned filesystem, never command arguments or file
-contents. This cleanup change awaits native results; the process responsible for
-the earlier Intel busy result has not been established.
+contents. Intel passed the aggregate media suite with this cleanup protocol at
+`08a7811` in [run 52720709385](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52720709385),
+including every filesystem fixture and detachment check. The process responsible
+for the earlier busy result has not been established; one passing rerun does not
+identify it. Apple Silicon's initially cancelled job was retried separately. That
+rerun passed the earlier fixtures but failed to detach the separate partitioned
+nonexclusive-writer control, even after explicit unmount and verification. Scoped
+filesystem opener diagnostics found no processes; that does not rule out raw-device
+openers or an in-kernel transition. The aggregate remains failed and the cleanup
+cause unresolved. Its earlier `63ef3f6` result remains separate evidence.
+
+Failure diagnostics now additionally inspect raw/block openers for that exact
+owned whole disk and its expected child, only after refreshing image ownership.
+They also read the already-bound IOMedia registry service's busy count, with
+identity/class checks and explicit reference release. A zero busy count is not
+proof that no process holds the device. This count reflects asynchronous service
+registration/matching/termination, as described by
+[Apple's IOKit interface](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.h).
+The diagnostic changes await native results and introduce no probe request,
+state-changing control, wait, retry or forced detach. Missing diagnostics cannot
+turn a cleanup failure into success.

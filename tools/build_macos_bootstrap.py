@@ -81,7 +81,7 @@ def assemble(binary, helper, output, version):
                 'LSMinimumSystemVersion': '13.0', 'NSHighResolutionCapable': True}
         daemon = {'Label': SERVICE_ID,
                   'BundleProgram': 'Contents/MacOS/nibos-card-helper',
-                  'ProgramArguments': ['nibos-card-helper', '--native-service'],
+                  'ProgramArguments': ['nibos-card-helper', '--native-operation-service'],
                   'MachServices': {SERVICE_ID: True}, 'ProcessType': 'Background'}
         (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         (daemon_dir / (SERVICE_ID + '.plist')).write_bytes(plistlib.dumps(daemon))
@@ -106,6 +106,8 @@ def main():
     output = build(args.profile, args.output)
     print(json.dumps({'bundle': str(output), 'signing': 'ad-hoc-development-only',
                       'helper_registered': False, 'physical_operations_available': False,
+                      'service_entry': '--native-operation-service',
+                      'operation_service_activated': False,
                       'standalone_distribution_qualified': False}))
 
 

@@ -4,6 +4,14 @@
 #include <errno.h>
 #include <sys/disk.h>
 #include <DiskArbitration/DiskArbitration.h>
+#include <IOKit/IOKitLib.h>
+
+_Static_assert(sizeof(io_service_t) == 4, "IOKit service handle ABI");
+_Static_assert(sizeof(kern_return_t) == 4, "IOKit status ABI");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&IOServiceGetBusyState),
+    kern_return_t (*)(io_service_t, uint32_t *)), "owned service busy-state ABI");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&IORegistryEntryIDMatching),
+    CFMutableDictionaryRef (*)(uint64_t)), "registry ID matching ABI");
 
 _Static_assert(sizeof(dk_synchronize_t) == 24, "disk sync input size");
 _Static_assert(_Alignof(dk_synchronize_t) == 8, "disk sync input alignment");

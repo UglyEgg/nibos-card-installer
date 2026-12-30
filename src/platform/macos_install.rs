@@ -1,5 +1,5 @@
-//! Staged Mac adapter for shared native installation and read-only backup. The shipped
-//! bootstrap registers no operation callbacks and GUI card actions stay disabled.
+//! Mac adapter for shared native installation, backup and eject. The bundle selects
+//! this service, but assembly never activates it and GUI card actions stay disabled.
 use super::{macos_claimed_io::DataAccess, macos_lease::Lease, macos_media::Choice};
 use crate::{native_client::Upload, native_install::PreparedInstall, native_unix::AnonymousStream};
 use anyhow::{Context, Result, ensure};
@@ -120,8 +120,8 @@ static CALLBACKS: Callbacks = Callbacks {
     cancel,
     release,
 };
-/// Separate staged service entry. It is not used by the packaged launchd plist;
-/// no physical operation has been qualified by compiling this adapter.
+/// Fixed packaged service entry. No physical operation or managed activation
+/// has been qualified merely by compiling or bundling this adapter.
 pub fn service() -> std::io::Result<()> {
     // SAFETY: static callbacks with C ABI; the native listener validates root,
     // exact installed code, existing authorization and one-operation ownership.

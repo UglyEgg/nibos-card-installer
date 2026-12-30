@@ -29,6 +29,15 @@ fn main() {
 
 #[cfg(feature = "desktop")]
 fn desktop() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        // Keep installer-name heuristics from elevating the desktop process.
+        println!("cargo:rustc-link-arg-bin=nibos-card-installer=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin=nibos-card-installer=/MANIFESTUAC:level='asInvoker' uiAccess='false'"
+        );
+    }
     // Stable element lookup for UI tests; this does not enable a testing/MCP server.
     let config = slint_build::CompilerConfiguration::new().with_debug_info(true);
     slint_build::compile_with_config("ui/app.slint", config).expect("compile installer UI");

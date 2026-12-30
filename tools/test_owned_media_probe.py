@@ -11,6 +11,54 @@ spec = importlib.util.spec_from_file_location('owned_media_probe', Path(__file__
 probe = importlib.util.module_from_spec(spec); spec.loader.exec_module(probe)
 
 class OwnedMediaGuards(unittest.TestCase):
+    def test_kernel_diagnostic_binds_the_exact_service_and_always_releases_it(self):
+        from unittest.mock import Mock, patch
+        library = Mock()
+        library.IORegistryEntryIDMatching.return_value = 100
+        library.IOServiceGetMatchingService.return_value = 200
+        library.IOObjectConformsTo.return_value = 1
+        library.IOObjectRelease.return_value = 0
+        def identity(service, pointer):
+            self.assertEqual(service, 200)
+            ctypes.cast(pointer, ctypes.POINTER(probe.U64)).contents.value = 77
+            return 0
+        def busy(service, pointer):
+            ctypes.cast(pointer, ctypes.POINTER(probe.U32)).contents.value = 3
+            return 0
+        library.IORegistryEntryGetRegistryEntryID.side_effect = identity
+        library.IOServiceGetBusyState.side_effect = busy
+        with patch.object(probe.C, 'CDLL', return_value=library) as loader:
+            self.assertEqual(probe.mac_kernel_busy_state(77),
+                             {'available': True, 'status': 0, 'registry_id': 77, 'busy_count': 3})
+            library.IOObjectRelease.assert_called_once_with(200)
+            library.reset_mock()
+            # A different retained registry service must never be observed.
+            self.assertEqual(probe.mac_kernel_busy_state(78), {'available': False})
+            library.IOServiceGetBusyState.assert_not_called()
+            library.IOObjectRelease.assert_called_once_with(200)
+            loader.reset_mock()
+            for invalid in (None, True, 0, -1, 1 << 64):
+                self.assertEqual(probe.mac_kernel_busy_state(invalid), {'available': False})
+            loader.assert_not_called()
+
+    def test_opener_diagnostics_query_only_fresh_owned_nodes_and_export_no_file_data(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        packet = b'p42\ncfsck_msdos\nf3\nn/private/never-export\np43\ncunexpected command arguments\n'
+        with patch.object(Path, 'is_file', return_value=True), patch.object(probe.subprocess, 'run',
+                return_value=SimpleNamespace(stdout=packet, stderr=b'never-export-error', returncode=0)) as run:
+            report = probe.mac_fixture_openers(Path('/owned/mount'), '/dev/disk7', True)
+            self.assertEqual(run.call_args_list[0].args[0],
+                             ['/usr/sbin/lsof', '-nP', '-Fpc', '+f', '--', '/owned/mount'])
+            self.assertEqual(run.call_args_list[1].args[0],
+                             ['/usr/sbin/lsof', '-nP', '-Fpc', '--', '/dev/disk7', '/dev/rdisk7', '/dev/disk7s1', '/dev/rdisk7s1'])
+            self.assertEqual(report['owned_devices']['processes'],
+                             [{'pid': 42, 'command': 'fsck_msdos'}, {'pid': 43, 'command': '<other>'}])
+            self.assertNotIn('never-export', str(report))
+            run.reset_mock()
+            probe.mac_fixture_openers(Path('/owned/mount'), '/dev/disk7/../disk0', True)
+            self.assertEqual(run.call_count, 1)  # No raw-device query on an invalid scope.
+
     def test_cleanup_requires_unmount_verification_before_one_detach(self):
         import plistlib
         from unittest.mock import patch

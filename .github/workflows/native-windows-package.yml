@@ -1,0 +1,50 @@
+name: Windows development package (build only)
+on:
+  push:
+    branches: [native-windows-package, native-install-stream]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 1
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt
+      - name: Validate package model and rejection controls without installation
+        run: |
+          cargo fmt --all -- --check
+          python -m unittest discover -s tools -p test_windows_package.py
+      - name: Build native standalone payloads with a static CRT
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc --features standalone-core --bin nibos-card-installer
+          cargo build --release --locked --target x86_64-pc-windows-msvc --manifest-path crates/native-helper/Cargo.toml
+      - name: Build and validate MSI using preinstalled WiX and Windows SDK
+        shell: pwsh
+        run: |
+          $wixBin = Join-Path $env:WIX 'bin'
+          if (!(Test-Path (Join-Path $wixBin 'candle.exe'))) { throw 'Preinstalled WiX 3 is missing' }
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $sdk = Get-ChildItem -LiteralPath $sdkRoot -Directory | Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Preinstalled Windows SDK is missing' }
+          $mt = Join-Path $sdk.FullName 'x64\mt.exe'
+          python tools/build_windows_package.py --gui target/x86_64-pc-windows-msvc/release/nibos-card-installer.exe --helper crates/native-helper/target/x86_64-pc-windows-msvc/release/nibos-card-helper.exe --output out/windows-package --wix-bin "$wixBin" --mt "$mt"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package assembly failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-unsigned-development-msi
+          path: out/windows-package
+          if-no-files-found: error

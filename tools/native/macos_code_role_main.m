@@ -30,6 +30,7 @@ static void lost(void *raw) { (void)raw; }
 static void released(void *raw) { Monitor *m = raw; atomic_fetch_add(&m->released, 1); }
 #include "macos_operation_fixture.h"
 int nibos_macos_service_authenticated_probe(const uint64_t *nonce, uint32_t *uid);
+int nibos_macos_service_registration_preflight(void);
 int main(int argc, const char **argv) {
     assert(argc == 1 || argc == 2);
     // Forms never reach a core dump, including an assertion failure in a fixture.
@@ -50,6 +51,16 @@ int main(int argc, const char **argv) {
             return nibos_macos_service_main_with_operations(&byte_callbacks);
         }
         assert(NIBOS_TEST_ROLE == 0);
+        if (!strcmp(argv[1], "--registration-preflight")) {
+            assert(nibos_macos_service_registration_preflight() == 0);
+            return 0;
+        }
+        if (!strcmp(argv[1], "--reject-registration-copy")) {
+            // Startup already proved that this copy matches the installed code
+            // pin. Its writable location must still prohibit registration.
+            assert(nibos_macos_service_registration_preflight() == EACCES);
+            return 0;
+        }
         if (!strcmp(argv[1], "--issue-fixture-right")) return issue_fixture_right();
         if (!strcmp(argv[1], "--descriptor-operation") || !strcmp(argv[1], "--abandon-descriptor-operation")) {
             fixture_descriptor_operation(!strcmp(argv[1], "--abandon-descriptor-operation")); return 0;
