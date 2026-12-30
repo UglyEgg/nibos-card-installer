@@ -56,7 +56,7 @@ pub struct Authorization {
 impl Authorization {
     /// May wait for the OS dialog. Cancellation waits for that owned request to
     /// return, then revokes its right; it never claims to dismiss the dialog.
-    pub fn request(cancel: &cancel::Token) -> Result<Self> {
+    pub fn request(cancel: &impl cancel::Check) -> Result<Self> {
         cancel.check()?;
         let mut result = Self {
             ticket: None,
@@ -68,11 +68,11 @@ impl Authorization {
             nibos_macos_authorization_request(&mut raw, result.form.as_mut_ptr(), FORM_BYTES)
         })?;
         result.ticket = Some(Ticket::new(raw)?);
-        if cancel.is_requested() {
+        if let Err(cancelled) = cancel.check() {
             result
                 .release()
                 .context("authorization cleanup after cancellation")?;
-            return Err(cancel::Cancelled.into());
+            return Err(cancelled);
         }
         Ok(result)
     }
@@ -125,6 +125,15 @@ impl Claim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn atomic_precancellation_cannot_request_a_right() {
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let error = match Authorization::request(&cancelled) {
+            Err(error) => error,
+            Ok(_) => panic!("cancelled request returned an authorization"),
+        };
+        assert!(cancel::is_cancelled(&error));
+    }
     #[test]
     fn precancellation_and_invalid_forms_cannot_request_rights() {
         let token = cancel::Token::default();

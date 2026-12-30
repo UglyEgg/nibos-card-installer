@@ -152,6 +152,19 @@ impl Lease {
     pub fn release(self) -> Result<()> {
         self.data.release().map_err(Into::into)
     }
+    /// Terminal operation on an admitted, non-forcibly unmounted target. A new
+    /// helper request must prepare this lease independently of earlier writes.
+    pub fn eject(mut self) -> Result<()> {
+        if let Err(primary) = self.revalidate() {
+            return match self.release() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => {
+                    Err(primary.context(format!("eject cleanup also failed: {cleanup}")))
+                }
+            };
+        }
+        self.data.eject().map_err(Into::into)
+    }
 }
 impl Read for Lease {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {

@@ -2,77 +2,7 @@
 // packaged helper or GUI. No image/target paths and no card or filesystem I/O.
 #ifndef NIBOS_MACOS_OPERATION_FIXTURE_H
 #define NIBOS_MACOS_OPERATION_FIXTURE_H
-#include <Security/Authorization.h>
-#include <poll.h>
-#include <fcntl.h>
-#include <signal.h>
-#include <stdbool.h>
-#include <sys/resource.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <sys/stat.h>
-#include <time.h>
-
-static void require_hosted(void) {
-    const char *actions = getenv("GITHUB_ACTIONS");
-    const char *runner = getenv("RUNNER_ENVIRONMENT");
-    assert(actions && !strcmp(actions, "true"));
-    assert(runner && !strcmp(runner, "github-hosted"));
-}
-static void wipe_fixture(void *raw, size_t length) {
-    volatile uint8_t *p = raw;
-    for (size_t i = 0; i < length; ++i) p[i] = 0;
-}
-static int exact_bytes(int fd, void *raw, size_t length, int writing) {
-    uint8_t *bytes = raw;
-    while (length) {
-        ssize_t n = writing ? write(fd, bytes, length) : read(fd, bytes, length);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return EIO;
-        bytes += n; length -= (size_t)n;
-    }
-    return 0;
-}
-// A new, root-created test reference travels directly from stdout's anonymous
-// pipe into the pinned controller's stdin. Python never reads or logs its bytes.
-// No authorization DB edits, rule installation, user prompt or production bypass.
-static int issue_fixture_right(void) {
-    require_hosted(); assert(geteuid() == 0);
-    struct stat input, output;
-    // Refuse token creation unless both transfer and acknowledgement channels
-    // are already-opened pipes. A path or redirected regular file cannot qualify.
-    if (fstat(STDIN_FILENO, &input) || !S_ISFIFO(input.st_mode)
-        || fstat(STDOUT_FILENO, &output) || !S_ISFIFO(output.st_mode)) return EINVAL;
-    AuthorizationRef authorization = NULL;
-    AuthorizationRights *granted = NULL;
-    AuthorizationExternalForm external = {{0}};
-    int result = EIO;
-    if (AuthorizationCreate(NULL, kAuthorizationEmptyEnvironment,
-            kAuthorizationFlagDefaults, &authorization) != errAuthorizationSuccess) goto cleanup;
-    AuthorizationItem item = {"system.privilege.admin", 0, NULL, 0};
-    AuthorizationRights rights = {1, &item};
-    // Root fixture only: require a real right from the OS without interaction.
-    // Whether this works on a hosted OS is a measured assumption, never a skip.
-    if (AuthorizationCopyRights(authorization, &rights, kAuthorizationEmptyEnvironment,
-            kAuthorizationFlagExtendRights, &granted) != errAuthorizationSuccess) goto cleanup;
-    if (!granted || granted->count != 1 || !granted->items
-        || !granted->items[0].name || strcmp(granted->items[0].name, item.name)) goto cleanup;
-    if (AuthorizationMakeExternalForm(authorization, &external) != errAuthorizationSuccess) goto cleanup;
-    if (exact_bytes(STDOUT_FILENO, &external, sizeof(external), 1)) goto cleanup;
-    wipe_fixture(&external, sizeof(external));
-    // Parent closes the acknowledgement pipe after the receiver exits. Keep
-    // ownership through its session, then revoke even on EOF, timeout or error.
-    struct pollfd control = {STDIN_FILENO, POLLIN, 0};
-    if (poll(&control, 1, 60000) == 1) {
-        char ack = 0;
-        if (read(STDIN_FILENO, &ack, 1) == 1 && ack == 'D') result = 0;
-    }
-cleanup:
-    wipe_fixture(&external, sizeof(external));
-    if (granted && AuthorizationFreeItemSet(granted) != errAuthorizationSuccess) result = EIO;
-    if (authorization && AuthorizationFree(authorization, kAuthorizationFlagDestroyRights) != errAuthorizationSuccess) result = EIO;
-    return result;
-}
+#include "macos_fixture_right.h"
 typedef struct {
     int fd;
     atomic_bool cancelled;
@@ -140,10 +70,10 @@ static void fixture_descriptor_operation(int abandon) {
     struct stat input;
     assert(fstat(STDIN_FILENO, &input) == 0 && S_ISFIFO(input.st_mode));
     uint8_t form[32] = {0};
-    assert(exact_bytes(STDIN_FILENO, form, sizeof(form), 0) == 0);
+    assert(fixture_status("form_read", exact_bytes(STDIN_FILENO, form, sizeof(form), 0)) == 0);
     Monitor monitor = {0}; void *operation = NULL; int fd = -1;
-    assert(nibos_macos_operation_begin(form, sizeof(form),
-        (NibosPeerMonitor){&monitor, lost, released}, &operation, &fd) == 0);
+    assert(fixture_status("operation_begin", nibos_macos_operation_begin(form, sizeof(form),
+        (NibosPeerMonitor){&monitor, lost, released}, &operation, &fd)) == 0);
     assert(operation && fd >= 0);
     int descriptor_flags = fcntl(fd, F_GETFD);
     assert(descriptor_flags >= 0 && (descriptor_flags & FD_CLOEXEC));
@@ -158,9 +88,9 @@ static void fixture_descriptor_operation(int abandon) {
     assert(exact_bytes(fd, bytes, sizeof(bytes), 1) == 0);
     struct pollfd pending = {fd, POLLIN, 0};
     assert(poll(&pending, 1, 50) == 0);
-    assert(nibos_macos_operation_activate(operation) == 0);
+    assert(fixture_status("operation_activate", nibos_macos_operation_activate(operation)) == 0);
     uint8_t echoed[32] = {0};
-    assert(exact_bytes(fd, echoed, sizeof(echoed), 0) == 0);
+    assert(fixture_status("echo_read", exact_bytes(fd, echoed, sizeof(echoed), 0)) == 0);
     assert(!memcmp(bytes, echoed, sizeof(bytes)));
     if (abandon) {
         // Exceed the bootstrap's five-second deadline while an operation is
@@ -176,18 +106,29 @@ static void fixture_descriptor_operation(int abandon) {
         // A full close, not SHUT_WR: any hidden publication/encoding alias would
         // keep the worker's final read alive and prevent successful finish.
         assert(close(fd) == 0);
-        assert(nibos_macos_operation_finish(operation) == 0);
+        assert(fixture_status("operation_finish", nibos_macos_operation_finish(operation)) == 0);
     }
-    assert(atomic_load(&monitor.released) == 1);
-    // Claim destruction must make the same external form unusable. In the
-    // abandon case FD EOF can precede right/slot release, so wait for the live
-    // service to become available, never treating a timeout as proof of refusal.
+    assert(fixture_status("monitor_release", atomic_load(&monitor.released)) == 1);
+    // Model the production owner fully: it releases its original controller
+    // reference after helper finish. The root fixture issuer is a separate
+    // process, so request explicit revocation and wait for its notification AND
+    // pipe EOF (issuer exit) before testing the stale form. A still-live root
+    // issuer is not a completed one-operation authorization lifetime.
+    uint8_t request = 'R', released_signal = 0;
+    assert(fixture_status("issuer_release_request", exact_bytes(STDOUT_FILENO, &request, 1, 1)) == 0);
+    assert(fixture_status("issuer_release_read", exact_bytes(STDIN_FILENO, &released_signal, 1, 0)) == 0 && released_signal == 'F');
+    uint8_t trailing;
+    assert(read(STDIN_FILENO, &trailing, 1) == 0);
+    // In the abandon case worker FD EOF can precede helper right/slot release.
+    // Only EBUSY may briefly precede explicit refusal; transport errors fail.
     for (unsigned attempt = 0; attempt < 100; ++attempt) {
         Monitor replay = {0}; void *again = NULL; int replay_fd = -1;
         int code = nibos_macos_operation_begin(form, sizeof(form),
             (NibosPeerMonitor){&replay, lost, released}, &again, &replay_fd);
+        if (attempt == 0 || code != EBUSY) fixture_status("operation_replay", code);
         assert(!again && replay_fd == -1 && atomic_load(&replay.released) == 1);
-        if (code == EAUTH) break;
+        if (code == EAUTH) { fixture_status("operation_replay", code); break; }
+        if (code != EBUSY) fixture_status("operation_replay", code);
         assert(code == EBUSY && abandon && attempt < 99);
         struct timespec delay = {0, 20000000}; assert(nanosleep(&delay, NULL) == 0);
     }

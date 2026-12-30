@@ -34,6 +34,12 @@ pub trait SectorDevice {
     fn write_aligned(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()>;
     fn synchronize(&mut self) -> io::Result<()>;
 }
+/// A terminal operation on the same retained device. The producer must already
+/// have admitted, unmounted and synchronized the medium. Implementations must
+/// not resolve a path, eject a parent bus, retry or fall back to another target.
+pub trait EjectDevice: SectorDevice {
+    fn eject(self) -> io::Result<()>;
+}
 struct Buffer {
     storage: Vec<u8>,
     start: usize,
@@ -105,6 +111,14 @@ impl<D: SectorDevice> SectorIo<D> {
     /// Cleanup can attempt synchronization after invalidation; it never restores validity.
     pub fn synchronize_incomplete(&mut self) -> io::Result<()> {
         self.device.synchronize()
+    }
+}
+impl<D: EjectDevice> SectorIo<D> {
+    /// Consume the capability on success or failure. A failed/changed adapter
+    /// cannot eject, and an ejected medium cannot be used for subsequent I/O.
+    pub fn eject(mut self) -> io::Result<()> {
+        self.verify()?;
+        self.device.eject()
     }
 }
 impl<D: SectorDevice> Read for SectorIo<D> {
@@ -205,8 +219,26 @@ mod tests {
         geometry: Geometry,
         fail: bool,
         syncs: usize,
+        ejects: usize,
+        drops: usize,
     }
     struct Strict(Rc<RefCell<State>>);
+    impl Drop for Strict {
+        fn drop(&mut self) {
+            self.0.borrow_mut().drops += 1;
+        }
+    }
+    impl EjectDevice for Strict {
+        fn eject(self) -> io::Result<()> {
+            let mut state = self.0.borrow_mut();
+            state.ejects += 1;
+            if state.fail {
+                Err(io::Error::other("reader does not support eject"))
+            } else {
+                Ok(())
+            }
+        }
+    }
     impl Strict {
         fn check(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
             let state = self.0.borrow();
@@ -256,8 +288,42 @@ mod tests {
             },
             fail: false,
             syncs: 0,
+            ejects: 0,
+            drops: 0,
         }));
         (SectorIo::new(Strict(state.clone())).unwrap(), state)
+    }
+    #[test]
+    fn eject_consumes_the_same_capability_without_retry_or_extra_io() {
+        for fail in [false, true] {
+            let (io, state) = fixture(512);
+            let before = state.borrow().bytes.clone();
+            state.borrow_mut().fail = fail;
+            let result = io.eject();
+            assert_eq!(result.is_err(), fail);
+            let state = state.borrow();
+            assert_eq!(state.ejects, 1);
+            assert_eq!(state.drops, 1);
+            assert_eq!(state.syncs, 0);
+            assert_eq!(state.bytes, before);
+        }
+    }
+    #[test]
+    fn eject_rejects_changed_or_previously_invalidated_capabilities() {
+        for poisoned in [false, true] {
+            let (mut io, state) = fixture(512);
+            if poisoned {
+                state.borrow_mut().fail = true;
+                assert!(io.write_all(&[42; 512]).is_err());
+                state.borrow_mut().fail = false;
+            } else {
+                state.borrow_mut().geometry.capacity /= 2;
+            }
+            assert!(io.eject().is_err());
+            let state = state.borrow();
+            assert_eq!(state.ejects, 0);
+            assert_eq!(state.drops, 1);
+        }
     }
     #[test]
     fn byte_ranges_cross_sector_boundaries_without_changing_neighbors() {

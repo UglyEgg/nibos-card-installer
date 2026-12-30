@@ -1,7 +1,8 @@
 # Mac operation authorization
 
 `platform::macos_authorization` implements scoped Authorization Services reference
-ownership. It is not connected to the bootstrap service or GUI card actions yet.
+ownership. The development bundle selects its authenticated operation service;
+native GUI card actions remain disabled pending full qualification.
 It does not authenticate a caller, choose media or grant a device capability.
 The staged dispatcher and protected installed-code policy described below are
 not yet a qualified GUI backend for installation, backup or eject.
@@ -54,12 +55,13 @@ an OS right. The internal operation bridge transfers only an anonymous socket en
 both peers match the protected installed code and the helper claims the existing
 administrator right. The caller must acknowledge ownership of its descriptor
 copy before the helper starts I/O. Only one operation may reserve the helper at
-a time. This bridge is staged infrastructure: the shipped bootstrap service
-still registers no operation callbacks, and macOS card actions remain disabled.
-The separate `--native-operation-service` helper entry connects the same shared
+a time. This bridge remains staged infrastructure: macOS card actions stay disabled
+and managed activation is unqualified. The fixed `--native-operation-service`
+helper entry connects the same shared
 controller, bounded image upload, independent source inspection, native lease,
 write/provision/readback and cleanup protocol used by the Windows adapter. It is
-not selected by the shipped launchd plist. Elevated source staging uses an
+selected by the development launchd plist without activation during assembly.
+Elevated source staging uses an
 anonymous file in the fixed protected application parent, outside the signed
 bundle; it accepts no controller-selected staging path or environment override.
 
@@ -91,7 +93,7 @@ pinned test controller. The fixture enables no authorization interaction and
 changes no authorization database rule. Forms are not logged, written to a file,
 placed in arguments or environment variables, or read into the Python harness;
 core dumps are disabled for the fixture processes. The issuer retains its
-reference until the receiver completes, then explicitly destroys its rights,
+reference until helper cleanup completes, then explicitly destroys its rights,
 including on receiver failure or a bounded timeout.
 
 This fixture replaces only its owned test job with a byte-only worker. It checks
@@ -99,7 +101,13 @@ that activation precedes worker I/O, the transferred endpoint exchanges the
 expected bytes, successful completion follows descriptor release, and controller
 loss requests cooperative cleanup. A running cancellation case remains active
 past the bootstrap's five-second timeout. Both cases require refusal of the old
-external form after completion. These are staged test assertions pending native
-results, not claims about an ordinary user's grant, real card I/O, image
-installation or the production Rust worker. The packaged service remains the
-read-only bootstrap and macOS GUI card actions remain disabled.
+external form after the helper and original issuer references have been released.
+The receiver requires an explicit issuer-release notification and issuer pipe EOF
+before attempting reuse, matching the production owner’s final reference cleanup.
+A root issuer deliberately left alive is not treated as completed cleanup. These assertions passed on the owned Intel macOS runner in
+[run 52687779044](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52687779044)
+at `99b5eae` on both Intel and Apple Silicon.
+This is not a claim about an ordinary user's grant, real card I/O, image
+installation or the production Rust worker. The packaged service at that candidate
+was the read-only bootstrap. Current development bundles select the operation
+service; macOS GUI card actions remain disabled.

@@ -16,6 +16,9 @@ pub enum DataAccess {
     ReadOnly,
     ReadWrite,
 }
+// Only the successful O_EXLOCK constructor can produce this proof. A supplied
+// descriptor, claim or serialized intent cannot assert kernel exclusivity.
+struct ExclusiveData;
 
 fn raw_path(name: &str) -> io::Result<String> {
     let number = name
@@ -40,6 +43,7 @@ pub struct ClaimedIo {
     // Rust drops fields in declaration order: data closes before claim teardown.
     io: Option<SectorIo<NativeFile>>,
     claim: Option<Claim>,
+    exclusive: Option<ExclusiveData>,
 }
 impl ClaimedIo {
     /// Open once after preparation, before review/confirmation. Every preparation
@@ -64,7 +68,9 @@ impl ClaimedIo {
             .write(matches!(access, DataAccess::ReadWrite))
             .custom_flags(libc::O_EXLOCK | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(path)?;
-        Self::from_claimed(file, capacity, selected_registry_id, prepared_claim)
+        let mut data = Self::from_claimed(file, capacity, selected_registry_id, prepared_claim)?;
+        data.exclusive = Some(ExclusiveData);
+        Ok(data)
     }
     pub fn from_admitted(
         file: File,
@@ -96,6 +102,7 @@ impl ClaimedIo {
         Ok(Self {
             io: Some(io),
             claim: Some(claim),
+            exclusive: None,
         })
     }
     fn guarded<T>(
@@ -128,6 +135,44 @@ impl ClaimedIo {
     /// A missing claim rejects even cleanup I/O; it is never silently bypassed.
     pub fn synchronize_incomplete(&mut self) -> io::Result<()> {
         self.guarded(|io| io.synchronize_incomplete())
+    }
+    /// Transfer terminal ownership to the SAME exclusive descriptor. End the
+    /// arbitration actor before the intentional media removal: a successful
+    /// eject otherwise revokes its claim and falsely fails its health monitor.
+    /// O_EXLOCK protects the transition; no competing opener or mount is admitted.
+    fn prepare_eject(mut self) -> io::Result<SectorIo<NativeFile>> {
+        let ready = self.revalidate().and_then(|()| {
+            if self.exclusive.is_none() {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "eject requires proven exclusive data ownership",
+                ))
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(primary) = ready {
+            return match self.release() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(io::Error::other(format!(
+                    "eject preparation failed: {primary}; cleanup also failed: {cleanup}"
+                ))),
+            };
+        }
+        // Keep data open while joining arbitration teardown. A real lost claim
+        // still fails before any eject; do not ignore or reclassify that error.
+        self.claim
+            .take()
+            .ok_or_else(|| io::Error::other("claim released"))?
+            .release()?;
+        self.io
+            .take()
+            .ok_or_else(|| io::Error::other("data handle released"))
+    }
+    /// One consuming control after the ownership handoff. NativeFile checks the
+    /// exact retained insertion again. No claim/geometry check follows removal.
+    pub fn eject(self) -> io::Result<()> {
+        self.prepare_eject()?.eject()
     }
     /// Call flush/synchronize_incomplete first. Close the data descriptor before
     /// joining arbitration teardown; no detached claim reference can escape.
@@ -200,15 +245,95 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a separately owned 64 MiB stdin capability on a disposable Mac runner"]
+    fn owned_eject_rejects_unproven_exclusivity() -> io::Result<()> {
+        use std::os::fd::AsFd;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let size = 64 * 1024 * 1024;
+        let (_, registry) = super::super::native_io::macos_binding::identity(&file, size, None)?;
+        let data = ClaimedIo::from_admitted(file, size, registry, crate::cancel::Token::default())?;
+        let error = data
+            .eject()
+            .expect_err("a supplied descriptor asserted exclusive ownership");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("proven exclusive"));
+        println!("NIBOS_EJECT_EXCLUSIVE_CONTROL=unproven-rejected,released");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires transferred owned 64 MiB stdin and parent-closed pipe gate"]
+    fn owned_eject_handoff_retains_exclusive_data() -> io::Result<()> {
+        use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let size = 64 * 1024 * 1024;
+        let (name, registry) = super::super::native_io::macos_binding::identity(&file, size, None)?;
+        let claim = Claim::acquire(&file, size, registry, true, crate::cancel::Token::default())?;
+        drop(file);
+        close_transferred_preparation()?;
+        let data = ClaimedIo::open_prepared(&name, size, registry, DataAccess::ReadOnly, claim)?;
+        let mut terminal = data.prepare_eject()?; // Actor is joined, claim released.
+        for path in [format!("/dev/{name}"), format!("/dev/r{name}")] {
+            for writable in [false, true] {
+                let error = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(writable)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                    .open(&path)
+                    .expect_err("eject handoff admitted a competing open");
+                assert_eq!(error.raw_os_error(), Some(libc::EBUSY));
+            }
+        }
+        terminal.revalidate()?;
+        drop(terminal); // No eject in this control; the next fresh operation tests it.
+        println!(
+            "NIBOS_EJECT_HANDOFF_CONTROL=claim-released,exclusive,contenders-rejected,data-closed"
+        );
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires a mounted idle filesystem on the owned 64 MiB stdin capability"]
     fn owned_mounted_preparation_binds_fresh_data() -> io::Result<()> {
-        mounted_preparation(false)
+        mounted_preparation(false, false)
     }
 
     #[test]
     #[ignore = "requires the owned 64 MiB whole disk with exactly one mounted s1 FAT child"]
     fn owned_partition_preparation_binds_exclusive_whole_data() -> io::Result<()> {
-        mounted_preparation(true)
+        mounted_preparation(true, false)
+    }
+
+    #[test]
+    #[ignore = "requires a separate owned 64 MiB mounted filesystem, not the positive lease fixture"]
+    fn owned_nonexclusive_whole_writer_control() -> io::Result<()> {
+        mounted_preparation(false, true)
+    }
+    #[test]
+    #[ignore = "requires a separate owned 64 MiB image with one mounted s1 FAT child"]
+    fn owned_partition_nonexclusive_whole_writer_control() -> io::Result<()> {
+        mounted_preparation(true, true)
+    }
+
+    #[test]
+    #[ignore = "requires a separate new owned 64 MiB mounted filesystem"]
+    fn owned_readonly_preparation_binds_fresh_data() -> io::Result<()> {
+        readonly_preparation()
+    }
+    #[test]
+    #[ignore = "requires a separate new owned 64 MiB disk with one mounted s1 FAT child"]
+    fn owned_partition_readonly_preparation_binds_fresh_data() -> io::Result<()> {
+        readonly_preparation()
     }
 
     fn close_transferred_preparation() -> io::Result<()> {
@@ -245,7 +370,7 @@ mod tests {
         Ok(())
     }
 
-    fn mounted_preparation(partitioned: bool) -> io::Result<()> {
+    fn mounted_preparation(partitioned: bool, writer_control_only: bool) -> io::Result<()> {
         use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
         assert_eq!(
@@ -315,15 +440,23 @@ mod tests {
         if partitioned {
             assert!(super::super::native_io::macos_binding::child_service_present(&filesystem)?);
         }
-        // A whole-disk writer is also admitted by the deficient capability.
-        // Its close may asynchronously reprobe children; that is not exclusivity.
-        drop(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                .open(raw_path(&name)?)?,
-        );
+        if writer_control_only {
+            // This known-bad writer can tear down/reprobe partition services
+            // even without data writes. Keep it on a separate image: closing it
+            // immediately before an exclusive-open test contaminates that test
+            // with asynchronous reprobe opens. Do not mask EBUSY with retries.
+            drop(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                    .open(raw_path(&name)?)?,
+            );
+            drop(ordinary);
+            claim.release()?;
+            println!("NIBOS_NONEXCLUSIVE_WHOLE_WRITER_CONTROL=opened,released");
+            return Ok(());
+        }
         drop(ordinary);
         let mut data =
             ClaimedIo::open_prepared(&name, size, identity, DataAccess::ReadWrite, claim).map_err(
@@ -430,29 +563,25 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
-        readonly_control(&name, size, identity).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("read-only operation control: {error}"),
-            )
-        })?;
         println!(
-            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,readonly-write-denied,read,released"
+            "NIBOS_MOUNTED_DATA_CONTROL=unmounted,nonexclusive-control-accepted,exclusive,contenders-rejected,mount-rejected,read,released"
         );
         Ok(())
     }
 
-    fn readonly_control(name: &str, capacity: u64, identity: u64) -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let observe = || {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                .open(raw_path(name)?)
-        };
-        // A separate read-only preparation, before any data work for this
-        // operation. No writer is being reopened or resumed after a failure.
-        let preparation = observe()?;
+    fn readonly_preparation() -> io::Result<()> {
+        use std::os::fd::AsFd;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let preparation = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let capacity = 64 * 1024 * 1024;
+        let (name, identity) =
+            super::super::native_io::macos_binding::identity(&preparation, capacity, None)?;
+        // This image has never had a raw data writer. Its operation starts with
+        // mounted, idle preparation rather than a previous writer's reprobes.
         let claim = Claim::acquire(
             &preparation,
             capacity,
@@ -461,17 +590,41 @@ mod tests {
             crate::cancel::Token::default(),
         )?;
         drop(preparation);
-        let mut backup =
-            ClaimedIo::open_prepared(name, capacity, identity, DataAccess::ReadOnly, claim)?;
+        close_transferred_preparation()?;
+        let backup =
+            ClaimedIo::open_prepared(&name, capacity, identity, DataAccess::ReadOnly, claim)?;
+        readonly_data_control(backup, &name, capacity, identity)?;
+        println!(
+            "NIBOS_READONLY_DATA_CONTROL=unmounted,exclusive,readonly-write-denied,read,unchanged,released"
+        );
+        Ok(())
+    }
+
+    fn readonly_data_control(
+        mut backup: ClaimedIo,
+        name: &str,
+        capacity: u64,
+        identity: u64,
+    ) -> io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let observe = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                .open(raw_path(name)?)
+        };
         let mut before = [0; 512];
         backup.read_exact(&mut before)?;
         backup.rewind()?;
         // A would-be writer must fail even when this hosted process is root.
         // This is newly owned scratch media; a broken mode would fail the test
         // and remain contained to its disposable image.
+        let denied = backup
+            .write(&[0xa5; 512])
+            .expect_err("read-only capability accepted a write");
         assert!(
-            backup.write(&[0xa5; 512]).is_err(),
-            "read-only capability accepted a write"
+            matches!(denied.raw_os_error(), Some(libc::EBADF | libc::EACCES)),
+            "write refusal was not a native access/mode denial: {denied}"
         );
         let busy = observe().expect_err("failed read-only write released exclusivity");
         assert_eq!(busy.raw_os_error(), Some(libc::EBUSY), "{busy}");

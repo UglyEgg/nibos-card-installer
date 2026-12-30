@@ -45,12 +45,17 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: 1
+      NIBOS_EXPECTED_ARCH: ${{ matrix.os == 'macos-15-intel' && 'x86_64' || 'arm64' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Require the intended native runner architecture
+        run: python -c "import os,platform; assert platform.machine()==os.environ['NIBOS_EXPECTED_ARCH']; print(platform.machine())"
       - name: Build actual code policy driver and harmless signed fixtures
         run: |
           mkdir -p out/native-owned-code
@@ -64,6 +69,23 @@ jobs:
         with:
           name: code-result-${{ matrix.os }}
           path: code-result.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt, clippy
+      - name: Build actual Rust helper and GUI-free installed controller
+        run: |
+          cargo fmt --manifest-path crates/native-helper/Cargo.toml -- --check
+          cargo clippy --locked --manifest-path crates/native-helper/Cargo.toml --all-targets -- -D warnings
+          cargo build --locked --manifest-path crates/native-helper/Cargo.toml --bin nibos-card-helper --example macos-install-fixture
+          python tools/native/build_macos_install_fixture.py
+      - name: Exercise real Rust source rejection and cancellation without a target
+        run: python tools/native/macos_install_probe.py --run-owned-install-fixture --confirm-disposable-host > install-result.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: install-result-${{ matrix.os }}
+          path: install-result.json
   helpers:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:

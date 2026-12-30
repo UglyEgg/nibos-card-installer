@@ -70,6 +70,8 @@ export component AppWindow inherits Window {
     in-out property <int> target-index: -1;
     in-out property <bool> target-eligible: false;
     in-out property <bool> target-large: false;
+    in-out property <bool> requires-unmount: false;
+    in-out property <bool> unmount-ack: false;
     in-out property <bool> large-target-ack: false;
     in-out property <string> target-details: "No device selected.";
     in-out property <int> edition-index: 0;
@@ -114,7 +116,7 @@ export component AppWindow inherits Window {
     in-out property <bool> download-indeterminate: true;
     in-out property <bool> show-backup: false;
     in-out property <bool> show-setup: false;
-    out property <bool> can-write: !root.busy && root.step == 3 && root.image-ready && root.target-eligible && root.target-index >= 0 && root.target-index < root.targets.length && root.review-ack && (!root.target-large || root.large-target-ack) && root.confirmation == "ERASE";
+    out property <bool> can-write: !root.busy && root.step == 3 && root.image-ready && root.target-eligible && root.target-index >= 0 && root.target-index < root.targets.length && root.review-ack && (!root.requires-unmount || root.unmount-ack) && (!root.target-large || root.large-target-ack) && root.confirmation == "ERASE";
     callback download-image();
     callback refresh-releases();
     callback select-release(int);
@@ -244,6 +246,7 @@ export component AppWindow inherits Window {
                     }
                     Body { text: root.target-details; color: root.target-eligible ? GuideColors.muted : GuideColors.warning; }
                     Note { text: "The chosen card will be erased, including games, saves and settings. Back up anything you want to keep."; }
+                    if root.requires-unmount : unmount-consent := CheckBox { text: "Allow the selected card’s volumes to be safely unmounted. Close files on it first."; checked <=> root.unmount-ack; enabled: !root.busy; }
                     Rule {}
                     Disclosure { label: "Make a whole-card backup (optional)"; expanded <=> root.show-backup; enabled: !root.busy; }
                     if root.show-backup : VerticalBox { alignment: start; padding: 0px; spacing: 8px;
@@ -252,7 +255,8 @@ export component AppWindow inherits Window {
                             LineEdit { text <=> root.backup-path; enabled: !root.busy; }
                             Button { text: "Browse…"; enabled: !root.busy; accessible-label: "Choose a backup destination"; clicked => { root.browse-path(2); } }
                         }
-                        Button { text: "Back up selected card"; enabled: !root.busy && root.target-eligible && root.target-index >= 0 && root.backup-path != ""; clicked => { root.backup-card(); } }
+                        if root.requires-unmount && root.target-large : CheckBox { text: "I confirm this large drive is the intended card."; checked <=> root.large-target-ack; enabled: !root.busy; }
+                        Button { text: "Back up selected card"; enabled: !root.busy && root.target-eligible && root.target-index >= 0 && root.backup-path != "" && (!root.requires-unmount || (root.unmount-ack && (!root.target-large || root.large-target-ack))); clicked => { root.backup-card(); } }
                         Note { text: root.backup-ready ? "A verified backup was made for this selection." : "No backup has been made for this selection in this session."; }
                     }
                     Rule {}
@@ -294,12 +298,12 @@ export component AppWindow inherits Window {
                 if root.step == 4 : VerticalBox { alignment: start; padding: 0px; spacing: 20px;
                     Eyebrow { text: root.busy && !root.ejecting ? "WRITING YOUR CARD" : "INSTALLATION RESULT"; }
                     Heading { text: root.write-succeeded ? (root.ejected ? "Card ready to remove." : "Ready for first boot.") : (root.busy ? "Installing your firmware." : "Installation did not complete."); }
-                    if root.busy && !root.ejecting : ProgressIndicator { progress: root.progress-value; }
+                    if root.busy && !root.ejecting : ProgressIndicator { progress: root.progress-value; indeterminate: root.download-indeterminate; }
                     if root.busy && !root.ejecting : Button { text: "Cancel installation"; enabled: root.cancel-available; clicked => { root.cancel-write(); } }
                     if root.busy && !root.ejecting : Note { text: "Keep the card connected. Cancellation waits for the writer to stop and flush; an interrupted card may be incomplete."; }
                     if root.write-succeeded : VerticalBox { alignment: start; padding: 0px; spacing: 16px;
                         Body { text: "✓  Card write verified"; color: GuideColors.success; font-weight: 600; }
-                        Body { text: (root.ejected ? "1. Remove the ejected card reader." : "1. Choose Eject card below, or safely eject with your desktop file manager.") + "\n2. Insert it into TF1 on the powered-off RG DS+.\n3. Power on and allow first boot to finish."; }
+                        Body { text: (root.ejected ? "1. Remove the ejected card reader." : root.eject-available ? "1. Choose Eject card below, or safely eject with your desktop file manager." : "1. Safely eject the card using your desktop file manager.") + "\n2. Insert it into TF1 on the powered-off RG DS+.\n3. Power on and allow first boot to finish."; }
                         Note { text: "Readback confirms the written bytes. The first boot still needs to complete successfully on the handheld."; }
                     }
                     if root.write-succeeded && root.eject-status != "" : Body { text: root.eject-status; color: root.ejected ? GuideColors.success : GuideColors.muted; }
@@ -321,11 +325,11 @@ export component AppWindow inherits Window {
                 if root.step < 3 : continue-button := Button {
                     text: root.step == 0 ? "Continue with " + (root.edition-index == 0 ? "DSlot" : "plain nibOS") : root.step == 1 ? "Choose a card" : "Review installation";
                     min-height: 40px;
-                    enabled: !root.busy && (root.step != 1 || root.image-ready) && (root.step != 2 || (root.target-index >= 0 && root.target-index < root.targets.length && root.target-eligible));
+                    enabled: !root.busy && (root.step != 1 || root.image-ready) && (root.step != 2 || (root.target-index >= 0 && root.target-index < root.targets.length && root.target-eligible && (!root.requires-unmount || root.unmount-ack)));
                     clicked => { root.step += 1; root.confirmation = ""; if root.step == 1 { root.select-current-release(); if root.release-options.length == 0 { root.refresh-releases(); } } }
                 }
                 if root.step == 3 : write-button := Button { text: "Erase and install"; min-height: 40px; enabled: root.can-write; clicked => { root.write-card(); } }
-                if root.step == 4 && root.write-succeeded : eject-button := Button { text: root.ejected ? "Card ejected" : root.ejecting ? "Ejecting…" : root.eject-status != "" ? "Retry eject" : "Eject card"; min-height: 40px; enabled: root.can-eject; clicked => { root.eject-card(); } }
+                if root.step == 4 && root.write-succeeded && root.eject-available : eject-button := Button { text: root.ejected ? "Card ejected" : root.ejecting ? "Ejecting…" : root.eject-status != "" ? "Retry eject" : "Eject card"; min-height: 40px; enabled: root.can-eject; clicked => { root.eject-card(); } }
                 if root.step == 4 && !root.busy : retry-button := Button { text: root.write-succeeded ? "Prepare another card" : "Choose card and retry"; min-height: 40px; clicked => { root.step = 2; root.target-index = -1; root.confirmation = ""; root.review-ack = false; root.refresh-targets(); } }
             }
         }

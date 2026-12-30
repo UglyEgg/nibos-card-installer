@@ -30,16 +30,17 @@ static void lost(void *raw) { (void)raw; }
 static void released(void *raw) { Monitor *m = raw; atomic_fetch_add(&m->released, 1); }
 #include "macos_operation_fixture.h"
 int nibos_macos_service_authenticated_probe(const uint64_t *nonce, uint32_t *uid);
+int nibos_macos_service_registration_preflight(void);
 int main(int argc, const char **argv) {
     assert(argc == 1 || argc == 2);
     // Forms never reach a core dump, including an assertion failure in a fixture.
     struct rlimit no_core = {0, 0}; assert(setrlimit(RLIMIT_CORE, &no_core) == 0);
     assert(signal(SIGPIPE, SIG_IGN) != SIG_ERR);
     void *owner = 0;
-    assert(nibos_macos_code_open(&owner) == 0 && owner);
-    assert(nibos_macos_code_check_self(owner, NIBOS_TEST_ROLE) == 0);
+    assert(fixture_status("code_open", nibos_macos_code_open(&owner)) == 0 && owner);
+    assert(fixture_status("code_self", nibos_macos_code_check_self(owner, NIBOS_TEST_ROLE)) == 0);
     assert(nibos_macos_code_check_self(owner, 1 - NIBOS_TEST_ROLE) == EACCES);
-    assert(nibos_macos_code_release(owner) == 0);
+    assert(fixture_status("code_release", nibos_macos_code_release(owner)) == 0);
     if (argc == 2) {
         if (NIBOS_TEST_ROLE == 1 && !strcmp(argv[1], "--native-service")) {
             assert(geteuid() == 0);
@@ -50,6 +51,16 @@ int main(int argc, const char **argv) {
             return nibos_macos_service_main_with_operations(&byte_callbacks);
         }
         assert(NIBOS_TEST_ROLE == 0);
+        if (!strcmp(argv[1], "--registration-preflight")) {
+            assert(nibos_macos_service_registration_preflight() == 0);
+            return 0;
+        }
+        if (!strcmp(argv[1], "--reject-registration-copy")) {
+            // Startup already proved that this copy matches the installed code
+            // pin. Its writable location must still prohibit registration.
+            assert(nibos_macos_service_registration_preflight() == EACCES);
+            return 0;
+        }
         if (!strcmp(argv[1], "--issue-fixture-right")) return issue_fixture_right();
         if (!strcmp(argv[1], "--descriptor-operation") || !strcmp(argv[1], "--abandon-descriptor-operation")) {
             fixture_descriptor_operation(!strcmp(argv[1], "--abandon-descriptor-operation")); return 0;

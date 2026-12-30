@@ -1,5 +1,5 @@
-//! Staged Mac adapter for the shared native installation protocol. The shipped
-//! bootstrap registers no operation callbacks and GUI card actions stay disabled.
+//! Mac adapter for shared native installation, backup and eject. The bundle selects
+//! this service, but assembly never activates it and GUI card actions stay disabled.
 use super::{macos_claimed_io::DataAccess, macos_lease::Lease, macos_media::Choice};
 use crate::{native_client::Upload, native_install::PreparedInstall, native_unix::AnonymousStream};
 use anyhow::{Context, Result, ensure};
@@ -60,7 +60,7 @@ unsafe extern "C" fn run(raw: *mut c_void) -> i32 {
             .map_err(|_| anyhow::anyhow!("operation stream poisoned"))?
             .take()
             .context("operation already run")?;
-        crate::native_stream::serve_using(
+        crate::native_stream::serve_all_operations_using(
             stream,
             |choice: &Choice, minimum, large_ack, unmount, cancel| {
                 Lease::prepare(
@@ -69,6 +69,20 @@ unsafe extern "C" fn run(raw: *mut c_void) -> i32 {
                     large_ack,
                     unmount,
                     DataAccess::ReadWrite,
+                    cancel,
+                )
+            },
+            |choice, large_ack, unmount, cancel| {
+                crate::native_backup::NativeSource::prepare(choice, large_ack, unmount, cancel)
+            },
+            |choice, large_ack, unmount, cancel| {
+                cancel.check()?;
+                Lease::prepare(
+                    choice,
+                    choice.capacity,
+                    large_ack,
+                    unmount,
+                    DataAccess::ReadOnly,
                     cancel,
                 )
             },
@@ -106,8 +120,8 @@ static CALLBACKS: Callbacks = Callbacks {
     cancel,
     release,
 };
-/// Separate staged service entry. It is not used by the packaged launchd plist;
-/// no physical operation has been qualified by compiling this adapter.
+/// Fixed packaged service entry. No physical operation or managed activation
+/// has been qualified merely by compiling or bundling this adapter.
 pub fn service() -> std::io::Result<()> {
     // SAFETY: static callbacks with C ABI; the native listener validates root,
     // exact installed code, existing authorization and one-operation ownership.
@@ -190,6 +204,62 @@ pub fn install(
     let owner = super::macos_operation::Installation::begin(cancel.as_ref())?;
     crate::native_client::transfer(image, intent, cancel, progress, upload, owner)
 }
+/// Desktop-worker backup entry. No archive path crosses the helper boundary;
+/// the caller still owns cooperative publication after this stage returns.
+pub fn stage_backup(
+    card: Choice,
+    output: &std::path::Path,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+    progress: impl FnMut(crate::backup::Progress),
+) -> Result<crate::backup::StagedBackup> {
+    super::ensure_unprivileged_gui()?;
+    cancel.check()?;
+    card.validate()?;
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    crate::backup::check_destination(output, card.capacity)?;
+    let intent = crate::native_backup_stream::Intent {
+        expected_bytes: card.capacity,
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::macos_operation::Installation::begin(cancel)?;
+    crate::native_backup_client::stage(intent, output, cancel, progress, owner)
+}
+
+/// Staged fresh eject operation. The GUI must retain its native capability gate
+/// until installed lifecycle and actual media qualification are complete.
+pub fn eject(
+    card: Choice,
+    large_target_acknowledged: bool,
+    allow_unmount: bool,
+    cancel: &crate::cancel::Token,
+) -> Result<()> {
+    cancel.check()?;
+    super::ensure_unprivileged_gui()?;
+    card.validate()?;
+    ensure!(
+        allow_unmount,
+        "explicit non-forced unmount consent is required"
+    );
+    ensure!(
+        card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
+        "large card confirmation is required"
+    );
+    let intent = crate::native_eject_stream::Intent {
+        card,
+        large_target_acknowledged,
+        allow_unmount,
+    };
+    let owner = super::macos_operation::Installation::begin(cancel)?;
+    crate::native_eject_client::eject(intent, cancel, owner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

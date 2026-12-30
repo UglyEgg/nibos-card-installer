@@ -243,7 +243,7 @@ static BOOL has_app_bundle(void) {
     if (![[NSSet setWithArray:plist.allKeys] isEqualToSet:keys]) return NO;
     if (![plist[@"Label"] isEqual:ServiceName]
         || ![plist[@"BundleProgram"] isEqual:@"Contents/MacOS/nibos-card-helper"]
-        || ![plist[@"ProgramArguments"] isEqual:@[@"nibos-card-helper", @"--native-service"]]
+        || ![plist[@"ProgramArguments"] isEqual:@[@"nibos-card-helper", @"--native-operation-service"]]
         || ![plist[@"MachServices"] isEqual:@{ServiceName: @YES}]
         || ![plist[@"ProcessType"] isEqual:@"Background"]) return NO;
     NSURL *helper = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/MacOS/nibos-card-helper"];
@@ -263,13 +263,39 @@ int nibos_macos_service_status(void) {
     }
 }
 
+static NibosProbeCode *registration_code(int *status) {
+    if (!has_app_bundle() || geteuid() == 0) { *status = EINVAL; return nil; }
+    NibosProbeCode *trust = probe_code(0, status);
+    if (!trust) return nil;
+    *status = nibos_macos_code_check_registration(trust.owner);
+    if (*status) { if ([trust close]) *status = EIO; return nil; }
+    return trust;
+}
+
+// Read-only entry for testing/setup guidance. It never queries or mutates
+// Service Management. The real registration holds the same trust owner below.
+int nibos_macos_service_registration_preflight(void) {
+    @autoreleasepool {
+        int code = 0;
+        NibosProbeCode *trust = registration_code(&code);
+        if (!trust) return code;
+        return [trust close];
+    }
+}
+
 int nibos_macos_service_register(void) {
     @autoreleasepool {
-        if (!has_app_bundle() || geteuid() == 0) return EINVAL;
+        int code = 0;
+        NibosProbeCode *trust = registration_code(&code);
+        if (!trust) return code; // No SMAppService object or setup attempt yet.
         SMAppService *service = [SMAppService daemonServiceWithPlistName:ServicePlist];
-        if (service.status == SMAppServiceStatusEnabled || service.status == SMAppServiceStatusRequiresApproval) return 0;
-        NSError *error = nil;
-        return [service registerAndReturnError:&error] ? 0 : registration_error(error);
+        if (service.status != SMAppServiceStatusEnabled && service.status != SMAppServiceStatusRequiresApproval) {
+            NSError *error = nil;
+            code = [service registerAndReturnError:&error] ? 0 : registration_error(error);
+        }
+        int revalidated = nibos_macos_code_revalidate(trust.owner);
+        int closed = [trust close];
+        return revalidated || closed ? EIO : code;
     }
 }
 

@@ -12,3 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 nibos-card-installer = { path = "../..", default-features = false, features = ["standalone-core"] }
+
+# Only the hosted controller example uses these; the shipped helper graph is unchanged.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+anyhow = "1"
+libc = "0.2"

@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import plistlib
+import platform
+import select
 from pathlib import Path
 import stat
 import subprocess
@@ -38,45 +40,108 @@ def file_identity(path):
     return value.st_dev, value.st_ino, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+OPERATION_STAGES = frozenset({
+    'hosted', 'code_open', 'code_self', 'code_release', 'authorization_create',
+    'authorization_right', 'authorization_external', 'form_write', 'form_read',
+    'issuer_ack', 'authorization_items_release', 'authorization_release',
+    'operation_begin', 'operation_activate', 'echo_read', 'operation_finish',
+    'operation_replay', 'monitor_release', 'issuer_release_request',
+    'issuer_release_sent', 'issuer_release_read', 'wire_receipt', 'wire_ack',
+    'source_receipt', 'source_error_kind', 'backup_receipt', 'backup_target_rejection',
+    'eject_receipt', 'eject_target_rejection',
+})
+
+
+def operation_metadata(output):
+    """Whitelist numeric fixture observations; never return raw process output."""
+    if len(output) > 16384:
+        raise RuntimeError('owned operation diagnostics exceeded their bound')
+    result = []
+    for line in output.splitlines():
+        if not line.startswith(b'NIBOS_OPERATION_META='):
+            continue
+        try:
+            value = json.loads(line.split(b'=', 1)[1])
+            valid = (type(value) is dict and set(value) == {'stage', 'code'}
+                and value['stage'] in OPERATION_STAGES and type(value['code']) is int
+                and -(2**31) <= value['code'] < 2**31 and len(result) < 32)
+        except (ValueError, TypeError):
+            valid = False
+        if not valid:
+            raise RuntimeError('owned operation diagnostics failed validation')
+        result.append(value)
+    return result
+
+
 def authorized_byte_operation(executable, abandon):
+    return authorized_operation(executable,
+        '--abandon-descriptor-operation' if abandon else '--descriptor-operation')
+
+
+def authorized_operation(executable, mode, authorizer=None):
     """A fresh root fixture grant, anonymous-pipe transfer, then explicit revoke.
 
     Never read the external form into Python, print issuer stdout, write it to a
     file, or pass it through argv/environment. This is not a user consent test.
     """
+    guard()  # Even direct utility calls must not execute root outside an owned Mac runner.
     issuer = subprocess.Popen([SUDO, '-n', '/usr/bin/env', 'GITHUB_ACTIONS=true',
-        'RUNNER_ENVIRONMENT=github-hosted', str(executable), '--issue-fixture-right'],
+        'RUNNER_ENVIRONMENT=github-hosted', str(authorizer or executable), '--issue-fixture-right'],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     receiver = None
-    success = False
+    failures = []
     try:
-        receiver = subprocess.Popen([str(executable),
-            '--abandon-descriptor-operation' if abandon else '--descriptor-operation'],
+        receiver = subprocess.Popen([str(executable), mode],
             stdin=issuer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         issuer.stdout.close()  # Only the pinned receiver retains the read end.
+        # The receiver requests issuer revocation only after its helper session
+        # has completed. Read one public control byte, never the form pipe.
+        readable, _, _ = select.select([receiver.stdout], [], [], 30)
+        if not readable:
+            raise RuntimeError('owned descriptor receiver did not reach issuer cleanup')
+        request = receiver.stdout.read(1)
+        if request == b'R':
+            issuer.stdin.write(b'D'); issuer.stdin.flush()
+        elif request:
+            raise RuntimeError('unexpected owned descriptor control message')
         output, errors = receiver.communicate(timeout=30)
-        if receiver.returncode or output or len(errors) > 16384:
-            raise RuntimeError('owned descriptor receiver failed; diagnostic output withheld')
-        # Return acknowledgement only after the entire receiver session, replay
-        # refusal and monitor cleanup have completed. The issuer always revokes.
-        issuer.stdin.write(b'D'); issuer.stdin.flush()
-        success = True
+        metadata = operation_metadata(errors)
+        if receiver.returncode or output:
+            raise RuntimeError('owned descriptor receiver failed: ' + json.dumps({
+                'exit': receiver.returncode, 'observations': metadata}))
+        if request != b'R':
+            raise RuntimeError('owned descriptor receiver skipped issuer cleanup')
+    except Exception as error:
+        failures.append(error)
     finally:
         if receiver is not None and receiver.poll() is None:
-            receiver.terminate()  # Only our byte-only controller, never the helper.
             try:
-                receiver.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                receiver.kill(); receiver.wait(timeout=5)
-        issuer.stdout.close()
-        issuer.stdin.close()  # EOF also triggers revocation after receiver failure.
-        issuer.wait(timeout=70)  # Issuer has its own 60-second revocation deadline.
-        errors = issuer.stderr.read(16385)
-        issuer.stderr.close()
-        if issuer.returncode or len(errors) > 16384:
-            raise RuntimeError('owned fixture right creation or revocation failed; output withheld')
-    if not success:
-        raise RuntimeError('owned descriptor operation did not complete')
+                receiver.terminate()  # Byte-only controller, never the helper.
+                try:
+                    receiver.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    receiver.kill(); receiver.wait(timeout=5)
+            except Exception as error:
+                failures.append(error)
+        # Each cleanup is attempted even when an earlier pipe close failed.
+        for stream in (issuer.stdout, issuer.stdin):
+            try:
+                stream.close()  # EOF also requests issuer revocation on failure.
+            except Exception as error:
+                failures.append(error)
+        try:
+            issuer.wait(timeout=70)  # Issuer's own revocation deadline is 60s.
+            metadata = operation_metadata(issuer.stderr.read(16385))
+            if issuer.returncode:
+                raise RuntimeError('owned fixture right issuer failed: ' + json.dumps({
+                    'exit': issuer.returncode, 'observations': metadata}))
+        except Exception as error:
+            failures.append(error)
+        finally:
+            issuer.stderr.close()
+    if failures:
+        raise ExceptionGroup('owned descriptor operation or revocation failed', failures)
+
 
 
 def probe():
@@ -131,6 +196,11 @@ def probe():
         command(DRIVER, '--installed-pair')
         for executable in files:
             command(executable)  # Ordinary user; assert own role and reject other role.
+        # Pure setup preflight only: neither command calls SMAppService, changes
+        # registration or requests an authorization right. Matching code alone
+        # must not authorize registration from a user-writable bundle copy.
+        command(files[0], '--registration-preflight')
+        command(bundle / relative_files[0], '--reject-registration-copy')
         # Regression control for the original malformed fixture: all executable
         # metadata remains safe, but removing the resource seal must reject.
         absent(held_resource)
@@ -289,9 +359,12 @@ def probe():
             failures.append(error)
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
-    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True, 'authenticated_peer_echo_verified': True,
+    return {'commit': os.environ.get('GITHUB_SHA'), 'architecture': platform.machine(), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True, 'authenticated_peer_echo_verified': True,
             'same_identifier_unrelated_sender_rejected': True,
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
+            'protected_registration_preflight_verified': True,
+            'matching_writable_copy_registration_preflight_rejected': True,
+            'managed_registration_requested': False,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
             'owned_namespace_removed': True, 'authorization_services_called': True,
@@ -300,6 +373,7 @@ def probe():
             'authorized_descriptor_handoff_verified': True, 'activation_required_before_worker_io': True,
             'running_operation_survives_bootstrap_deadline': True, 'control_loss_cleanup_verified': True,
             'completed_and_abandoned_form_replay_rejected': True,
+            'issuer_reference_revoked_before_replay': True,
             'physical_operations_available': False, 'host_block_devices_opened': False}
 
 

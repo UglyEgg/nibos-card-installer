@@ -1,12 +1,15 @@
 # Decision 0004: Mac installed-code and operation trust
 
-Status: implementation plan. Scoped Authorization Services ownership and a
+Status: staged implementation. Scoped Authorization Services ownership and a
 [installed namespace, executable holder and native code-pin implementation](../macos-namespace.md)
 exist. Hosted protected-payload and exact-peer controls have passed on Intel and
 Apple Silicon. The staged authorized operation bridge and shared Rust adapter
-are undergoing software qualification; a live valid authorization/descriptor
-handoff, packaged managed-service consent and complete native installation still
-require qualification. Desktop card operations remain disabled.
+are undergoing software qualification. Owned Intel and Apple Silicon fixtures
+passed the live root-created authorization/descriptor lifecycle. Actual user
+consent and complete native installation still require qualification. The
+installed production Rust dispatcher has passed wrong-digest, malformed-XZ and
+partial-upload cancellation cases on both architectures; the test controller is
+GUI-free and supplies no admissible image, real target or erase confirmation. Desktop card operations remain disabled.
 
 ## Trust the installed payload before accepting an operation
 

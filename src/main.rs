@@ -1,8 +1,11 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for_cancellable, inspect};
-use nibos_card_installer::protocol::{BackupRequest, WriteRequest};
 use nibos_card_installer::provision;
-use nibos_card_installer::{backend, backup, cancel, operation, progress, release, target, write};
+use nibos_card_installer::{
+    backend, backup, cancel, desktop_card, progress, release, target, write,
+};
 use slint::{ModelRc, SharedString, VecModel};
 
 use std::path::{Path, PathBuf};
@@ -15,10 +18,10 @@ mod file_dialog;
 
 #[derive(Default)]
 struct Selection {
-    completed_target: Option<target::Target>,
+    completed_target: Option<desktop_card::Card>,
     image: Option<CheckedImage>,
     sums: Option<PathBuf>,
-    targets: Vec<target::InventoryEntry>,
+    targets: Vec<desktop_card::InventoryEntry>,
     release_catalog: Vec<release::Choice>,
     releases: Vec<release::Choice>,
 }
@@ -271,13 +274,18 @@ fn set_status(weak: &slint::Weak<AppWindow>, status: String, busy: bool) {
     });
 }
 
-fn finish_write(weak: &slint::Weak<AppWindow>, success: bool, message: String) {
+fn finish_write(
+    weak: &slint::Weak<AppWindow>,
+    success: bool,
+    eject_available: bool,
+    message: String,
+) {
     let weak = weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
             ui.set_operation_details("".into());
             ui.set_write_succeeded(success);
-            ui.set_eject_available(success);
+            ui.set_eject_available(success && eject_available);
             ui.set_status(message.into());
             ui.set_cancel_available(false);
             ui.set_busy(false);
@@ -297,11 +305,57 @@ fn finish_eject(ui: &AppWindow, result: Result<()>) {
     }
 }
 
+fn bind_card_selection(ui: &AppWindow, selected: &Arc<Mutex<Selection>>) {
+    let weak = ui.as_weak();
+    let state = selected.clone();
+    ui.on_select_target(move |index| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_target_details("No device selected.".into());
+        ui.set_confirmation("".into());
+        ui.set_review_ack(false);
+        ui.set_backup_ready(false);
+        ui.set_target_eligible(false);
+        ui.set_requires_unmount(false);
+        ui.set_unmount_ack(false);
+        ui.set_target_large(false);
+        ui.set_large_target_ack(false);
+        if let Some(entry) = state.lock().unwrap().targets.get(index as usize) {
+            ui.set_target_eligible(entry.target.is_some());
+            ui.set_requires_unmount(
+                entry
+                    .target
+                    .as_ref()
+                    .is_some_and(|card| card.requires_unmount_consent()),
+            );
+            ui.set_target_large(entry.size > target::LARGE_TARGET_BYTES);
+            ui.set_target_details(
+                if entry.target.is_some() {
+                    entry.display()
+                } else {
+                    entry.unavailable_reason.clone()
+                }
+                .into(),
+            );
+        }
+    });
+}
+
+fn reviewed_source_matches(ui: &AppWindow, state: &Selection) -> bool {
+    state
+        .image
+        .as_ref()
+        .is_some_and(|image| image.path.to_string_lossy() == ui.get_image_path().as_str())
+        && state
+            .sums
+            .as_ref()
+            .is_some_and(|sums| sums.to_string_lossy() == ui.get_sums_path().as_str())
+}
+
 fn request_from_selection(
     ui: &AppWindow,
     state: &Selection,
     mode: write::DataMode,
-) -> Result<WriteRequest> {
+) -> Result<desktop_card::Write> {
     ensure!(
         ui.get_image_ready(),
         "verify the current image before continuing"
@@ -314,20 +368,37 @@ fn request_from_selection(
         .and_then(|entry| entry.target.as_ref())
         .context("select a card first")?;
     ensure!(
-        image.path.to_string_lossy() == ui.get_image_path().as_str()
-            && sums.to_string_lossy() == ui.get_sums_path().as_str(),
+        reviewed_source_matches(ui, state),
         "image path changed; verify it again"
     );
-    Ok(WriteRequest {
-        image_path: image.path.clone(),
-        sums_path: sums.clone(),
-        compressed_sha256: image.compressed_sha256.clone(),
-        raw_sha256: image.raw_sha256.clone(),
-        target: target.clone(),
+    desktop_card::Write::prepare(
+        image,
+        sums,
+        target.clone(),
         mode,
-        provision: None,
-        large_target_ack: ui.get_large_target_ack(),
-    })
+        ui.get_large_target_ack(),
+        ui.get_unmount_ack(),
+    )
+}
+
+fn selected_write_request(
+    ui: &AppWindow,
+    state: &Mutex<Selection>,
+    mode: write::DataMode,
+) -> Result<desktop_card::Write> {
+    let (request, source_matches) = {
+        let selection = state.lock().unwrap();
+        (
+            request_from_selection(ui, &selection, mode),
+            reviewed_source_matches(ui, &selection),
+        )
+    };
+    // Drop the selection lock before handling UI failure. Card eligibility does
+    // not invalidate an independently verified source; changed source paths do.
+    if request.is_err() && !source_matches {
+        ui.set_image_ready(false);
+    }
+    request
 }
 
 fn accept_verified_image(
@@ -596,26 +667,7 @@ fn run_ui() -> Result<()> {
         });
     });
 
-    let weak = ui.as_weak();
-    let state = selected.clone();
-    ui.on_select_target(move |index| {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.set_target_eligible(false);
-        ui.set_target_large(false);
-        ui.set_large_target_ack(false);
-        if let Some(entry) = state.lock().unwrap().targets.get(index as usize) {
-            ui.set_target_eligible(entry.target.is_some());
-            ui.set_target_large(entry.size > target::LARGE_TARGET_BYTES);
-            ui.set_target_details(
-                if entry.target.is_some() {
-                    entry.display()
-                } else {
-                    entry.unavailable_reason.clone()
-                }
-                .into(),
-            );
-        }
-    });
+    bind_card_selection(&ui, &selected);
     let weak = ui.as_weak();
     let state = selected.clone();
     ui.on_refresh_targets(move || {
@@ -623,6 +675,8 @@ fn run_ui() -> Result<()> {
         ui.set_busy(true);
         ui.set_target_index(-1);
         ui.set_target_eligible(false);
+        ui.set_requires_unmount(false);
+        ui.set_unmount_ack(false);
         ui.set_target_large(false);
         ui.set_large_target_ack(false);
         ui.set_target_details("No device selected.".into());
@@ -634,13 +688,13 @@ fn run_ui() -> Result<()> {
         ui.set_status("Checking removable whole cards…".into());
         let weak = weak.clone();
         let state = state.clone();
-        std::thread::spawn(move || match backend::inventory() {
+        std::thread::spawn(move || match desktop_card::inventory() {
             Ok(targets) => {
                 let labels: Vec<SharedString> =
                     targets.iter().map(|t| t.display().into()).collect();
-                state.lock().unwrap().targets = targets;
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
+                        state.lock().unwrap().targets = targets;
                         ui.set_targets(ModelRc::new(VecModel::from(labels)));
                         ui.set_target_index(-1);
                         ui.set_status(
@@ -666,10 +720,12 @@ fn run_ui() -> Result<()> {
         };
         let Some(target) = target else { ui.set_status("Select a card first.".into()); return };
         let output = PathBuf::from(ui.get_backup_path().to_string());
-        if let Err(error) = backup::check_destination(&output, target.size) {
+        if let Err(error) = backup::check_destination(&output, target.capacity()) {
             ui.set_status(format!("Backup destination rejected: {error:#}").into());
             return;
         }
+        let large_ack = ui.get_large_target_ack();
+        let allow_unmount = ui.get_unmount_ack();
         let token=begin_work(&ui,&work_slot);
         ui.set_backup_ready(false);
         ui.set_confirmation("".into());
@@ -684,10 +740,7 @@ fn run_ui() -> Result<()> {
                 let mut meter=progress::Meter::default();
                 let mut last_phase=String::new();
                 let mut reported=std::time::Instant::now();
-                let staged=operation::run_backup(
-                    &mut backend::command(backend::Operation::Backup)?,
-                    &serde_json::to_string(&BackupRequest{target:target.clone()})?,&token,
-                    |source|backup::stage_cancellable(source,target.size,&output,&token,|event| {
+                let staged=target.stage_backup(&output,large_ack,allow_unmount,&token,|event| {
                         let (phase,done,total)=match event {
                             backup::Progress::Capturing{done,total}=>("Reading and compressing card",done,Some(total)),
                             backup::Progress::Flushing=>("Flushing backup archive",0,None),
@@ -705,8 +758,7 @@ fn run_ui() -> Result<()> {
                                 ui.set_status(phase.into());
                             });
                         }
-                    })
-                )?;
+                    })?;
                 token.commit()?;
                 let publication_ui=weak.clone();
                 let _=slint::invoke_from_event_loop(move ||if let Some(ui)=publication_ui.upgrade() {
@@ -744,6 +796,8 @@ fn run_ui() -> Result<()> {
             );
             return;
         };
+        let large_ack = ui.get_large_target_ack();
+        let allow_unmount = ui.get_unmount_ack();
         ui.set_busy(true);
         ui.set_ejecting(true);
         ui.set_eject_status(
@@ -751,7 +805,7 @@ fn run_ui() -> Result<()> {
         );
         let weak = weak.clone();
         std::thread::spawn(move || {
-            let result = backend::eject(&target);
+            let result = target.eject(large_ack, allow_unmount, &cancel::Token::default());
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     finish_eject(&ui, result);
@@ -769,11 +823,10 @@ fn run_ui() -> Result<()> {
         if !ui.get_can_write() {
             return;
         }
-        let mut request = match request_from_selection(&ui, &state.lock().unwrap(), mode) {
+        let mut request = match selected_write_request(&ui, &state, mode) {
             Ok(request) => request,
             Err(error) => {
                 ui.set_status(format!("Cannot write: {error:#}").into());
-                ui.set_image_ready(false);
                 return;
             }
         };
@@ -796,6 +849,7 @@ fn run_ui() -> Result<()> {
         ui.set_busy(true);
         ui.set_confirmation("".into());
         ui.set_progress_value(0.0);
+        ui.set_download_indeterminate(true);
         ui.set_elapsed_seconds(0);
         ui.set_operation_details("".into());
         ui.set_cancel_available(true);
@@ -812,49 +866,57 @@ fn run_ui() -> Result<()> {
         let weak = weak.clone();
         let state = state.clone();
         std::thread::spawn(move || {
-            let result = (|| {
-                let request_json = serde_json::to_string(&request)?;
+            let result = {
                 let mut meter = progress::Meter::default();
-                operation::run_writer(
-                    &mut backend::command(backend::Operation::Write)?,
-                    &request_json,
-                    cancel,
-                    |event| {
-                        let details = meter.sample(&event.phase, event.done, Some(event.total));
-                        let weak = weak.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak.upgrade() {
-                                ui.set_progress_value(event.done as f32 / event.total as f32);
-                                if ui.get_cancel_available() {
-                                    ui.set_operation_details(details.into());
-                                    ui.set_status(
-                                        format!(
-                                            "{}: {:.1} GiB / {:.1} GiB",
-                                            event.phase,
-                                            event.done as f64 / 1024_f64.powi(3),
-                                            event.total as f64 / 1024_f64.powi(3)
+                request.run(cancel, |event| {
+                    let details = meter.sample(&event.phase, event.done, event.total);
+                    let weak = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_progress_value(
+                                event
+                                    .total
+                                    .map_or(0.0, |total| event.done as f32 / total as f32),
+                            );
+                            ui.set_download_indeterminate(event.total.is_none());
+                            if ui.get_cancel_available() {
+                                ui.set_operation_details(details.into());
+                                ui.set_status(
+                                    event
+                                        .total
+                                        .map_or_else(
+                                            || event.phase.clone(),
+                                            |total| {
+                                                format!(
+                                                    "{}: {:.1} GiB / {:.1} GiB",
+                                                    event.phase,
+                                                    event.done as f64 / 1024_f64.powi(3),
+                                                    total as f64 / 1024_f64.powi(3)
+                                                )
+                                            },
                                         )
                                         .into(),
-                                    );
-                                }
+                                );
                             }
-                        });
-                    },
-                )
-            })();
+                        }
+                    });
+                })
+            };
             *cancellation.lock().unwrap() = None;
             if result.is_ok() {
-                state.lock().unwrap().completed_target = Some(request.target.clone());
+                state.lock().unwrap().completed_target = Some(request.target().clone());
             }
             match result {
                 Ok(()) => finish_write(
                     &weak,
                     true,
+                    request.target().supports_eject(),
                     "The image and requested first-boot settings passed readback verification."
                         .into(),
                 ),
                 Err(error) => finish_write(
                     &weak,
+                    false,
                     false,
                     format!("Write failed or was cancelled: {error:#}"),
                 ),
@@ -879,6 +941,7 @@ fn main() -> Result<()> {
                 serde_json::json!({
                     "version": env!("CARGO_PKG_VERSION"), "protocol": nibos_card_installer::protocol::PROTOCOL_VERSION,
                     "dev_self_helper": cfg!(feature = "dev-self-helper"), "debug": cfg!(debug_assertions),
+                    "crt_static": cfg!(target_feature = "crt-static"),
                     "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
                     "physical_cards_available": nibos_card_installer::platform::physical_cards_available(),
                 })

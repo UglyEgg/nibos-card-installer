@@ -1,4 +1,4 @@
-# First Linux release readiness
+# Linux release readiness
 
 Status: development preview. Version `0.1.0` in Cargo metadata is not a released binary.
 Public source availability does not establish release qualification.
@@ -8,11 +8,16 @@ The [screenshot tour](screenshots/README.md) illustrates the current UI with syn
 
 ## Supported v1 contract
 
-Community-maintained Linux desktop app; Anbernic RG DS+; official nibOS and DSlot whole-card
+The shared first-release objective includes Linux, Windows and macOS; the
+[three-platform plan](platform-release-plan.md) tracks native implementation and
+qualification. This page tracks the Linux portion of that release contract.
+
+Community-maintained desktop app; Anbernic RG DS+; official nibOS and DSlot whole-card
 images from upstream GitHub Releases; fresh installs only; explicit card selection and erase
 confirmation; full written-image readback; optional Wi-Fi and SSH-public-key provisioning.
-Back up games, saves and settings before writing. No data-preserving reinstall, OTA updater,
-game transfer, macOS or Windows support is promised for v1.
+Back up games, saves and settings before writing. No data-preserving reinstall,
+OTA updater or game transfer is included. Windows and macOS remain disabled development previews
+until their separate release gates pass.
 
 ## Source review corrections
 

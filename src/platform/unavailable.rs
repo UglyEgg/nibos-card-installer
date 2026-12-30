@@ -37,6 +37,12 @@ pub mod backend {
         unsupported()
     }
     pub fn inventory() -> Result<Vec<InventoryEntry>> {
+        #[cfg(any(target_os = "macos", windows))]
+        return Ok(
+            crate::platform::inventory::collect(&crate::cancel::Token::default())?
+                .desktop_inventory(),
+        );
+        #[cfg(not(any(target_os = "macos", windows)))]
         unsupported()
     }
     pub fn eject(_: &Target) -> Result<()> {
