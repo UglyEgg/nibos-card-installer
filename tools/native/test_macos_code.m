@@ -43,6 +43,17 @@ int main(int argc, const char **argv) {
                 observed = verified_requirement(url, role, &pin);
                 fprintf(stderr, "NIBOS_CODE_META={\"role\":%u,\"signature_status\":%d}\n", role, observed);
                 if (pin) CFRelease(pin);
+                SecStaticCodeRef observedCode = NULL;
+                OSStatus created = SecStaticCodeCreateWithPath((__bridge CFURLRef)url, kSecCSDefaultFlags, &observedCode);
+                OSStatus validity = observedCode ? SecStaticCodeCheckValidity(observedCode, kSecCSStrictValidate | kSecCSCheckAllArchitectures, NULL) : created;
+                CFDictionaryRef rawInfo = NULL;
+                OSStatus information = observedCode ? SecCodeCopySigningInformation(observedCode, kSecCSSigningInformation, &rawInfo) : created;
+                NSDictionary *info = CFBridgingRelease(rawInfo);
+                fprintf(stderr, "NIBOS_CODE_META={\"role\":%u,\"create_status\":%d,\"validity_status\":%d,\"information_status\":%d,\"identifier_matches\":%d,\"has_entitlements\":%d}\n",
+                    role, (int)created, (int)validity, (int)information,
+                    [info[(__bridge NSString *)kSecCodeInfoIdentifier] isEqual:RoleIdentifiers[role]],
+                    info[(__bridge NSString *)kSecCodeInfoEntitlements] != nil || info[(__bridge NSString *)kSecCodeInfoEntitlementsDict] != nil);
+                if (observedCode) CFRelease(observedCode);
             }
         }
         CHECK(code == 0 && owner);
