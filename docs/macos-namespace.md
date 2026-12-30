@@ -62,9 +62,12 @@ distinguish that case from an unsuccessful metadata lookup.
 
 ## Executable payload and native code pins (not activated)
 
-The internal payload holder additionally retains `Contents`, `MacOS` and the two
-fixed executable files. Files must be root-owned regular nonempty executables,
-with one hard link, no set-ID bits and no group/other writes or unsafe ACL grants.
+The internal payload holder additionally retains `Contents`, `MacOS`, the two
+fixed executable files, `Info.plist`, the fixed service configuration under
+`Contents/Library/LaunchDaemons`, and `Contents/_CodeSignature/CodeResources`,
+including each directory ancestor. All files must be root-owned, regular and nonempty, with one hard link, no set-ID
+bits and no group/other writes or unsafe ACL grants. The two executable roles
+additionally require executable permission; metadata files need no execute bit.
 Revalidation compares parent entries and retained objects, including size, link
 count and nanosecond modification/change timestamps. Any observed change
 permanently invalidates the payload holder. No caller selects an executable path.
@@ -114,3 +117,7 @@ service, request an administrator right, open a device or validate distribution.
 within the existing disposable-runner helper-lifecycle scope. This focused branch
 avoids rebuilding unrelated GUI/helper and media checks for a code-test diagnostic.
 It grants no physical-device, host-installation or authorization-database access.
+
+The owned fixture also makes each signed metadata file writable without changing
+its bytes. The actual factory must reject that state and succeed after mode
+restoration: cryptographic validity alone does not establish protected metadata.

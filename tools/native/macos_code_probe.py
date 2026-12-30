@@ -97,6 +97,14 @@ def probe():
         if file_identity(resource) != original_resource:
             raise RuntimeError('resource seal was not restored')
         command(DRIVER, '--installed-pair')
+        # Signatures do not cover POSIX permissions. Configuration and seals
+        # must be protected too, without changing their signed bytes.
+        for metadata in installed_files[2:]:
+            original_mode = stat.S_IMODE(metadata.lstat().st_mode)
+            command(SUDO, '-n', '/bin/chmod', '666', metadata)
+            command(DRIVER, '--reject-installed-code')
+            command(SUDO, '-n', '/bin/chmod', format(original_mode, 'o'), metadata)
+            command(DRIVER, '--installed-pair')
         # POSIX ownership and a valid signature cannot hide unsafe mode or ACL.
         command(SUDO, '-n', '/bin/chmod', '777', files[0])
         command(DRIVER, '--reject-installed-code')
@@ -176,7 +184,7 @@ def probe():
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
     return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True,
-            'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True,
+            'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
             'owned_namespace_removed': True, 'authorization_services_called': False,

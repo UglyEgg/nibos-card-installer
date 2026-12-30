@@ -47,7 +47,7 @@ static int readonly_security(filesec_t security) {
     if (acl && acl_free(acl) != 0) return EIO;
     return code;
 }
-static int protected_object(int fd, struct stat *metadata, bool directory) {
+static int protected_object(int fd, struct stat *metadata, bool directory, bool executable) {
     filesec_t security = filesec_init();
     if (!security) return errno ? errno : ENOMEM;
     int code = 0;
@@ -55,13 +55,13 @@ static int protected_object(int fd, struct stat *metadata, bool directory) {
     else if (metadata->st_uid != 0 || (metadata->st_mode & 022)) code = EACCES;
     else if (directory ? !S_ISDIR(metadata->st_mode)
         : (!S_ISREG(metadata->st_mode) || metadata->st_nlink != 1 || metadata->st_size <= 0
-            || !(metadata->st_mode & 0111) || (metadata->st_mode & 06000))) code = EACCES;
+            || (executable && !(metadata->st_mode & 0111)) || (metadata->st_mode & 06000))) code = EACCES;
     else code = readonly_security(security);
     filesec_free(security);
     return code;
 }
 static int protected_directory(int fd, struct stat *metadata) {
-    return protected_object(fd, metadata, true);
+    return protected_object(fd, metadata, true, false);
 }
 int nibos_macos_namespace_release(void *raw) {
     if (!raw) return EINVAL;
@@ -123,17 +123,25 @@ int nibos_macos_namespace_open(void **result) {
 // Keep executable ancestors and both files open for the entire trust lifetime.
 #include "macos_trust_internal.h"
 static const char * const PayloadNames[] = {
-    "Contents", "MacOS", "nibos-card-installer", "nibos-card-helper"
+    "Contents", "MacOS", "nibos-card-installer", "nibos-card-helper", "Info.plist",
+    "Library", "LaunchDaemons", "io.github.uglyegg.nibos-card-installer.helper.plist",
+    "_CodeSignature", "CodeResources"
 };
+// -1 selects the retained .app directory. Every other parent precedes its child.
+static const int PayloadParents[] = {-1, 0, 1, 1, 0, 0, 5, 6, 0, 8};
+static const bool PayloadDirectories[] = {true, true, false, false, false, true, true, false, true, false};
+#define PAYLOAD_COUNT (sizeof(PayloadNames) / sizeof(PayloadNames[0]))
+_Static_assert(sizeof(PayloadParents) / sizeof(PayloadParents[0]) == PAYLOAD_COUNT, "payload parents");
+_Static_assert(sizeof(PayloadDirectories) / sizeof(PayloadDirectories[0]) == PAYLOAD_COUNT, "payload kinds");
 struct NibosPayload {
     struct NibosNamespace *namespace;
-    int descriptors[4];
-    struct stat identities[4];
+    int descriptors[PAYLOAD_COUNT];
+    struct stat identities[PAYLOAD_COUNT];
     bool valid;
 };
 static int payload_parent(struct NibosPayload *owner, size_t index) {
-    return index == 0 ? owner->namespace->descriptors[NODE_COUNT - 1]
-        : owner->descriptors[index == 1 ? 0 : 1];
+    int parent = PayloadParents[index];
+    return parent < 0 ? owner->namespace->descriptors[NODE_COUNT - 1] : owner->descriptors[parent];
 }
 static bool same_payload(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino
@@ -147,7 +155,7 @@ int nibos_macos_payload_release(void *raw) {
     if (!raw) return EINVAL;
     struct NibosPayload *owner = raw;
     int code = 0;
-    for (size_t i = 4; i-- > 0;) {
+    for (size_t i = PAYLOAD_COUNT; i-- > 0;) {
         if (owner->descriptors[i] >= 0 && close(owner->descriptors[i]) != 0) code = EIO;
     }
     if (owner->namespace && nibos_macos_namespace_release(owner->namespace) != 0) code = EIO;
@@ -159,9 +167,9 @@ int nibos_macos_payload_revalidate(void *raw) {
     struct NibosPayload *owner = raw;
     if (!owner->valid) return ESTALE;
     int code = nibos_macos_namespace_revalidate(owner->namespace);
-    for (size_t i = 0; !code && i < 4; ++i) {
+    for (size_t i = 0; !code && i < PAYLOAD_COUNT; ++i) {
         struct stat current;
-        code = protected_object(owner->descriptors[i], &current, i < 2);
+        code = protected_object(owner->descriptors[i], &current, PayloadDirectories[i], i == 2 || i == 3);
         if (!code && !same_payload(&current, &owner->identities[i])) code = ESTALE;
         if (!code && fstatat(payload_parent(owner, i), PayloadNames[i], &current, AT_SYMLINK_NOFOLLOW) != 0) code = errno;
         if (!code && !same_payload(&current, &owner->identities[i])) code = ESTALE;
@@ -174,17 +182,17 @@ int nibos_macos_payload_open(void **result) {
     *result = NULL;
     struct NibosPayload *owner = calloc(1, sizeof(*owner));
     if (!owner) return ENOMEM;
-    for (size_t i = 0; i < 4; ++i) owner->descriptors[i] = -1;
+    for (size_t i = 0; i < PAYLOAD_COUNT; ++i) owner->descriptors[i] = -1;
     void *namespace = NULL;
     int code = nibos_macos_namespace_open(&namespace);
     owner->namespace = namespace;
     owner->valid = true;
-    for (size_t i = 0; !code && i < 4; ++i) {
+    for (size_t i = 0; !code && i < PAYLOAD_COUNT; ++i) {
         int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-        if (i < 2) flags |= O_DIRECTORY;
+        if (PayloadDirectories[i]) flags |= O_DIRECTORY;
         int fd = openat(payload_parent(owner, i), PayloadNames[i], flags);
         owner->descriptors[i] = fd;
-        code = fd < 0 ? errno : protected_object(fd, &owner->identities[i], i < 2);
+        code = fd < 0 ? errno : protected_object(fd, &owner->identities[i], PayloadDirectories[i], i == 2 || i == 3);
     }
     if (!code) code = nibos_macos_payload_revalidate(owner);
     if (code) {
