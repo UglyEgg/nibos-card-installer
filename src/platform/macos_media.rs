@@ -19,11 +19,7 @@ impl Choice {
     pub fn validate(&self) -> Result<()> {
         ensure!(whole_name(&self.bsd_name), "invalid whole-device selection");
         ensure!(self.registry_id != 0, "missing selected registry identity");
-        ensure!(
-            (15_000_000_000..=2_000_000_000_000).contains(&self.capacity)
-                && self.capacity.is_multiple_of(512),
-            "unsupported selected card capacity"
-        );
+        crate::media_policy::validate_card_capacity(self.capacity)?;
         Ok(())
     }
 }

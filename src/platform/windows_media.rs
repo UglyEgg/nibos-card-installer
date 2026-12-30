@@ -88,6 +88,7 @@ pub fn inventory(cancel: &crate::cancel::Token) -> Result<Vec<InventoryEntry>> {
         .map(|disk| {
             cancel.check()?;
             let observed = (|| -> Result<Choice> {
+                crate::media_policy::validate_card_capacity(disk.size)?;
                 ensure!(
                     matches!(disk.bus_type, Some(7 | 12 | 13)),
                     "only USB/SD/MMC cards are supported"
@@ -558,6 +559,7 @@ impl Lease {
         cancel: &crate::cancel::Token,
         writable: bool,
     ) -> Result<Self> {
+        crate::media_policy::validate_card_capacity(choice.capacity)?;
         ensure!(
             super::windows_helper_entry::is_elevated()?,
             "native card preparation requires the helper"

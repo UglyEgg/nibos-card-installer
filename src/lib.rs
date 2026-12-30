@@ -2,6 +2,7 @@ pub mod backend;
 pub mod backup;
 #[cfg(target_os = "linux")]
 pub mod broker;
+pub mod desktop_card;
 #[cfg(not(target_os = "linux"))]
 pub use platform::unavailable::broker;
 pub mod cancel;

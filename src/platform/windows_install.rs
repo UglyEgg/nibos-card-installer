@@ -122,11 +122,16 @@ pub fn install(
 ) -> Result<crate::native_transaction::Receipt> {
     super::ensure_unprivileged_gui()?;
     crate::cancel::Check::check(cancel.as_ref())?;
+    crate::media_policy::validate_card_capacity(card.capacity)?;
     if let Some(settings) = &settings {
         settings.render()?;
     }
     ensure!(
-        card.capacity >= image.data_start + 1024 * 1024,
+        card.capacity
+            >= image
+                .data_start
+                .checked_add(1024 * 1024)
+                .context("reviewed image capacity overflow")?,
         "card is too small"
     );
     ensure!(
@@ -168,11 +173,7 @@ pub fn stage_backup(
 ) -> Result<crate::backup::StagedBackup> {
     super::ensure_unprivileged_gui()?;
     cancel.check()?;
-    ensure!(
-        (15_000_000_000..=2_000_000_000_000).contains(&card.capacity)
-            && card.capacity.is_multiple_of(512),
-        "unsupported selected card capacity"
-    );
+    crate::media_policy::validate_card_capacity(card.capacity)?;
     ensure!(
         card.capacity <= crate::media_policy::LARGE_TARGET_BYTES || large_target_acknowledged,
         "large card confirmation is required"

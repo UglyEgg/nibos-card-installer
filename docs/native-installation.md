@@ -48,8 +48,23 @@ completion before every offline phase. These use owned files and in-process
 peers; neither test channel qualifies OS peer authentication. Successful installed backup capture and actual-reader qualification remain
 pending. The owned Mac helper suite additionally requests only a fixed absent
 target and requires rejection, no data, receipt acknowledgement, same-owner
-finish and issuer revocation; it does not qualify capture or a physical reader. The GUI backup action is not connected yet. No small-media
+finish and issuer revocation; it does not qualify capture or a physical reader. Native GUI card actions remain disabled pending admission and release qualification. No small-media
 exception is added to production admission.
+
+The desktop callbacks now use a typed card-operation layer. Linux keeps its
+existing v1 request/target fields; macOS keeps the IOMedia registry identity and
+Windows keeps its interface/media counter. A write plan freezes the verified
+source and selected identity without converting a native card to a Linux path.
+The native write/backup adapters are connected behind the disabled capability
+gate; metadata-only rows still cannot become selectable targets. Native plans
+require explicit non-forced unmount consent, and unavailable eject support uses
+the desktop-file-manager instructions. Selection changes invalidate prior erase,
+backup and unmount acknowledgements. Unknown progress totals are indeterminate.
+
+The nominal 16 GB–2 TB capacity rule is shared by desktop review, Mac intent
+validation and Windows native discovery/admission. Large-drive acknowledgement
+does not override eligibility. This is separate from the small regular-file and
+owned-media component tests; no miniature production-card exception is introduced.
 
 `PreparedInstall` receives an exactly bounded compressed stream into a private
 anonymous file. It independently checks the release filename, compressed digest,
