@@ -85,6 +85,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--installed-helper-trust" {
+        let mut helper = platform::windows_helper_trust::InstalledHelper::open()?;
+        helper.revalidate()?;
+        println!(
+            "{}",
+            serde_json::json!({"installed_helper_identity_verified":true,"helper_launched":false,"physical_operations_available":false})
+        );
+        return Ok(());
+    }
+    #[cfg(windows)]
     if args.len() == 1
         && (args[0] == "--ci-helper-elevation-proof" || args[0] == "--ci-helper-control-proof")
     {
