@@ -80,8 +80,8 @@ cleanup:
     if (granted && fixture_status("authorization_items_release", AuthorizationFreeItemSet(granted)) != errAuthorizationSuccess) result = EIO;
     if (authorization && fixture_status("authorization_release", AuthorizationFree(authorization, kAuthorizationFlagDestroyRights)) != errAuthorizationSuccess) result = EIO;
     if (!result) {
-        uint8_t released = 'F';
-        result = fixture_status("issuer_release_sent", exact_bytes(STDOUT_FILENO, &released, 1, 1));
+        uint8_t released_signal = 'F';
+        result = fixture_status("issuer_release_sent", exact_bytes(STDOUT_FILENO, &released_signal, 1, 1));
     }
     return result;
 }
@@ -196,9 +196,9 @@ static void fixture_descriptor_operation(int abandon) {
     // process, so request explicit revocation and wait for its notification AND
     // pipe EOF (issuer exit) before testing the stale form. A still-live root
     // issuer is not a completed one-operation authorization lifetime.
-    uint8_t request = 'R', released = 0;
+    uint8_t request = 'R', released_signal = 0;
     assert(fixture_status("issuer_release_request", exact_bytes(STDOUT_FILENO, &request, 1, 1)) == 0);
-    assert(fixture_status("issuer_release_read", exact_bytes(STDIN_FILENO, &released, 1, 0)) == 0 && released == 'F');
+    assert(fixture_status("issuer_release_read", exact_bytes(STDIN_FILENO, &released_signal, 1, 0)) == 0 && released_signal == 'F');
     uint8_t trailing;
     assert(read(STDIN_FILENO, &trailing, 1) == 0);
     // In the abandon case worker FD EOF can precede helper right/slot release.
