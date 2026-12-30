@@ -178,3 +178,14 @@ The first stage is prepared, not yet qualified. A passing host preflight would
 establish a usable actual standard-user context, not installed GUI startup,
 user-facing consent, any card operation or hardware qualification. Production
 GUI privilege checks and native card-operation gates remain unchanged.
+
+The runner has passed the parent visible-station gate, profile creation and the
+actual suspended-child SID/elevation checks, but its resumed observer has timed
+out without a receipt. Removing the interpreter and console did not resolve that
+failure. The next diagnostic records a fixed, bounded sequence of startup stages
+in the new user's own temporary directory. On timeout the parent reports only
+the last complete recognized stage, or its absence; it never exports arbitrary
+file contents. These markers distinguish application entry, token inspection,
+host observation and receipt synchronization. They are diagnostics only and
+cannot authorize cleanup, count as a receipt or qualify a GUI. No desktop ACL,
+UAC policy or token restrictions are relaxed to obtain a passing result.

@@ -17,12 +17,39 @@ The fixture size remains below the nominal 16 GB production-card threshold.
 The receipt is reported only after the shared transaction releases its lease.
 Wrong-confirmation and pre-write cancellation cases use that same transaction.
 
-The current `native-full-image.yml` stage compiles the worker, tests its guard
-and capacity separation, and requires refusal without explicit media approval.
-It creates no media. The parent creation/identity/independent readback controller
-and native runs are still pending; the worker is not yet a passing full-image
-test. Native GUI card gates, ordinary consent and physical-reader qualification
-remain unchanged.
+The compile jobs in `native-full-image.yml` test the guard and capacity
+separation and require refusal without explicit media approval. They create no
+media. A separately approved Windows job additionally creates exactly one new
+8 GiB VHD and reuses it for both official editions with provisioning off. Its
+parent owns the VHD creation handle, checks the opened whole-device number and
+actual capacity before every transfer/read, and closes its data alias before
+allowing the worker to proceed. After the shared transaction reports release,
+Python independently reads and hashes every source-image byte and checks the
+fresh-data clearing regions. Source expansion is streamed; no expanded image
+file is needed.
+
+The VHD stays attached for VM disposal if writer completion or cleanup is
+unknown; a parent timeout never kills the writer and starts a concurrent detach.
+Known cleanup uses only non-forced removal of that exact VHD and its unchanged
+backing file. Ordinary development pushes create no media; this job requires its
+approved branch or explicit default-false dispatch input. The first Windows run
+completed both official beta 5 editions, independently matched every raw-image
+byte, checked clearing and removed its VHD. This used the owned-capability
+adapter, not the installed helper or production volume admission.
+
+The separate Mac jobs each create one new raw 8 GiB image and reuse it for both
+editions. The parent checks the image-to-device mapping, original IOMedia registry
+ID, raw-node identity and actual geometry before each open. The product worker
+then takes its real Disk Arbitration claim and exclusive data descriptor. After
+release, Python independently checks both the raw-device bytes and backing-file
+bytes. Only bounded, unmounted children of the original whole image are accepted;
+this does not qualify partition-arrival behavior. Unknown writer completion
+prevents detach and removal. Known cleanup requires the original ownership and
+registry identity, one non-forced detach, native absence and unchanged backing
+identity before deleting the owned file. Initial live Mac results are pending.
+
+Provisioning, backup, partition-arrival pressure, production admission, installed
+helper transport, native GUI and physical qualification remain separate gates.
 
 ## Staged product transaction
 

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,6 +15,22 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
+    def test_startup_metadata_is_bounded_ordered_and_not_a_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/'owned.startup'
+            self.assertEqual(fixture.startup_observation(path),{'state':'absent'})
+            for count in range(1,len(fixture.STARTUP_STAGES)+1):
+                data='\n'.join(fixture.STARTUP_STAGES[:count])+'\n'
+                path.write_text(data)
+                self.assertEqual(fixture.startup_observation(path),{'state':'observed','last_stage':fixture.STARTUP_STAGES[count-1]})
+                path.write_text(data+'partially-written')
+                self.assertEqual(fixture.startup_observation(path)['last_stage'],fixture.STARTUP_STAGES[count-1])
+            for value in ('arbitrary-sensitive-content\n','own-token-verified\n','X'*1025):
+                path.write_text(value)
+                self.assertEqual(fixture.startup_observation(path),{'state':'invalid'})
+            path.unlink(); path.symlink_to(Path(temporary)/'elsewhere')
+            self.assertEqual(fixture.startup_observation(path),{'state':'invalid'})
+
     def test_no_approval_or_wrong_host_cannot_reach_account_apis(self):
         with patch.object(fixture, 'host_guard', side_effect=RuntimeError('wrong host')), patch.object(fixture, 'Native') as native:
             with self.assertRaisesRegex(RuntimeError, 'wrong host'): fixture.probe()

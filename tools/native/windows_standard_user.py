@@ -16,6 +16,26 @@ ROOT = Path(__file__).resolve().parents[2]
 U32, PTR = C.c_uint32, C.c_void_p
 PROFILE_KEY = r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
 PROFILE_PATH_CHARS = 260  # CreateProfile's RPC output bound, not the general NT path limit.
+STARTUP_STAGES = ['entered','host-context-checked','own-token-verified',
+                  'before-host-observation','host-observation-returned','receipt-synchronized']
+
+
+def startup_observation(path):
+    """Bounded owned-child diagnostics, never a receipt or cleanup authority."""
+    try:
+        value=path.lstat()
+        if (not stat.S_ISREG(value.st_mode) or getattr(value,'st_file_attributes',0)&0x400
+                or value.st_nlink!=1 or value.st_size>1024): return {'state':'invalid'}
+        data=path.read_bytes()
+        if len(data)>1024: return {'state':'invalid'}
+        # A concurrent append may leave the final label incomplete. Only full
+        # newline-terminated stages are observations; never echo arbitrary data.
+        lines=data.split(b'\n')[:-1]
+        labels=[s.encode('ascii') for s in STARTUP_STAGES]
+        if not lines or lines!=labels[:len(lines)]: return {'state':'invalid'}
+        return {'state':'observed','last_stage':STARTUP_STAGES[len(lines)-1]}
+    except FileNotFoundError: return {'state':'absent'}
+    except OSError: return {'state':'unavailable'}
 
 
 class User1(C.Structure):
@@ -375,6 +395,7 @@ def probe():
             raise RuntimeError('owned preflight child did not complete; wait status '
                                + str(wait) + '; own window classes='
                                + json.dumps(native.owned_window_classes(info.pid))
+                               + '; startup=' + json.dumps(startup_observation(temporary / ('nibos-standard-user-' + nonce + '.startup')))
                                + '; receipt present=' + str(os.path.lexists(temporary / ('nibos-standard-user-' + nonce + '.json')))
                                + '; no concurrent cleanup')
         settled = True

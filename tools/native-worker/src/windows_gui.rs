@@ -521,11 +521,28 @@ fn record_nonce(value: &str) -> bool {
 /// process may publish its bounded, exclusive receipt in its own user temp dir.
 pub fn record_preflight() -> Result<bool> {
     use std::io::Write;
-    host_context()?;
-    unelevated(&token(unsafe { GetCurrentProcess() })?)?;
     let nonce = std::env::var("NIBOS_STANDARD_USER_NONCE")?;
     ensure!(record_nonce(&nonce), "invalid standard-user receipt nonce");
+    // Diagnostic only. These bounded stages never authorize cleanup or qualify
+    // a GUI. An absent first stage distinguishes pre-main/loader startup from
+    // the token, station and receipt operations below without changing policy.
+    let mut stages = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(std::env::temp_dir().join(format!("nibos-standard-user-{nonce}.startup")))?;
+    fn stage(file: &mut File, label: &[u8]) -> std::io::Result<()> {
+        file.write_all(label)?;
+        file.write_all(b"\n")?;
+        file.sync_all()
+    }
+    stage(&mut stages, b"entered")?;
+    host_context()?;
+    stage(&mut stages, b"host-context-checked")?;
+    unelevated(&token(unsafe { GetCurrentProcess() })?)?;
+    stage(&mut stages, b"own-token-verified")?;
+    stage(&mut stages, b"before-host-observation")?;
     let report = run(true);
+    stage(&mut stages, b"host-observation-returned")?;
     let success = report.success;
     let data = serde_json::to_vec(&serde_json::json!({
         "nonce":nonce,"pid":unsafe { GetCurrentProcessId() },"report":report
@@ -538,6 +555,7 @@ pub fn record_preflight() -> Result<bool> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(&data)?;
     file.sync_all()?;
+    stage(&mut stages, b"receipt-synchronized")?;
     Ok(success)
 }
 
