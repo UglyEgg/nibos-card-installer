@@ -1,0 +1,87 @@
+import ctypes as C
+import importlib.util
+from pathlib import Path
+import stat
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+spec = importlib.util.spec_from_file_location('standard_control', Path(__file__).parent / 'native/windows_standard_user.py')
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+
+class NativeStartupControlTests(unittest.TestCase):
+    def native(self, wait=0, identity=('owned-sid', False)):
+        native = fixture.Native.__new__(fixture.Native)
+        native.kernel, native.adv = Mock(), Mock()
+        native.token_identity = Mock(return_value=identity)
+        native.check = lambda ok, label: None if ok else (_ for _ in ()).throw(RuntimeError(label))
+        def created(*args):
+            info = args[-1]._obj
+            info.process, info.thread, info.pid, info.tid = 101, 102, 103, 104
+            self.assertEqual(args[7]._obj.desktop, 'WinSta0\\Default')
+            return True
+        native.adv.CreateProcessWithTokenW.side_effect = created
+        native.kernel.ResumeThread.return_value = 1
+        native.kernel.WaitForSingleObject.return_value = wait
+        native.kernel.GetExitCodeProcess.return_value = True
+        return native
+
+    def invoke(self, native, marker=b'entered\ndesktop\nknown-folder\ndone\n', alias=False, existing=False):
+        grant, state = Mock(), {'settled': True}
+        grant.launch_desktop.return_value = 'WinSta0\\Default'
+        self.grant, self.state = grant, state
+        info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(marker), st_file_attributes=0)
+        with patch.object(Path, 'is_symlink', return_value=alias), patch.object(Path, 'is_file', return_value=True), \
+                patch.object(Path, 'stat', return_value=info), patch.object(Path, 'lstat', return_value=info), \
+                patch.object(Path, 'read_bytes', return_value=marker), patch.object(fixture.os.path, 'lexists', return_value=existing):
+            return native.native_startup_control(1, None, 'C:/Windows', 'owned-sid', grant,
+                                                 Path('owned-profile/Temp'), 'a' * 32, state)
+
+    def test_complete_native_marker_actual_child_and_explicit_same_desktop_are_required(self):
+        native = self.native()
+        result = self.invoke(native)
+        self.assertTrue(result['native_c_control_completed'])
+        self.assertFalse(result['installed_gui_tested'])
+        self.assertTrue(self.state['settled'])
+        self.grant.verify_child.assert_called_once_with(101, 'owned-sid')
+        native.kernel.TerminateProcess.assert_not_called()
+        self.assertEqual(native.kernel.CloseHandle.call_count, 2)
+        arguments = native.adv.CreateProcessWithTokenW.call_args.args
+        self.assertEqual(arguments[4], 0x08000404)
+        self.assertTrue(arguments[2].endswith('out/windows-logon-control/control.exe'))
+
+    def test_unknown_resumed_native_control_never_kills_or_claims_completion(self):
+        native = self.native(wait=258)
+        with self.assertRaisesRegex(RuntimeError, 'completion unknown'): self.invoke(native)
+        self.assertFalse(self.state['settled'])
+        native.kernel.TerminateProcess.assert_not_called()
+        self.assertEqual(native.kernel.CloseHandle.call_count, 2)
+
+    def test_foreign_or_elevated_control_never_resumes(self):
+        for identity in [('foreign-sid', False), ('owned-sid', True)]:
+            native = self.native(identity=identity)
+            with self.assertRaisesRegex(RuntimeError, 'SID or elevation'): self.invoke(native)
+            native.kernel.ResumeThread.assert_not_called()
+            self.grant.verify_child.assert_not_called()
+            native.kernel.TerminateProcess.assert_called_once_with(101, 1)
+            self.assertTrue(self.state['settled'])
+
+    def test_partial_or_unexpected_marker_is_not_native_startup_evidence(self):
+        for marker in [b'entered\n', b'entered\ndesktop\nknown-folder\ndoneX', b'']:
+            native = self.native()
+            with self.assertRaisesRegex(RuntimeError, 'exact complete observation'): self.invoke(native, marker)
+            self.assertTrue(self.state['settled'])
+            native.kernel.TerminateProcess.assert_not_called()
+
+    def test_aliased_executable_or_preexisting_marker_never_starts_a_process(self):
+        for alias, existing in [(True, False), (False, True)]:
+            native = self.native()
+            with self.assertRaisesRegex(RuntimeError, 'identity is invalid'):
+                self.invoke(native, alias=alias, existing=existing)
+            native.adv.CreateProcessWithTokenW.assert_not_called()
+            self.assertTrue(self.state['settled'])
+
+
+if __name__ == '__main__': unittest.main()

@@ -255,6 +255,49 @@ class Native:
             for handle in (process.thread,process.process):
                 if handle: self.kernel.CloseHandle(handle)
 
+    def native_startup_control(self, token, environment, system, sid, grant, temporary, nonce, state):
+        """Fixed MSVC /MT control separates native startup from the Rust observer."""
+        executable = ROOT / 'out/windows-logon-control/control.exe'
+        marker = temporary / ('nibos-c-startup-' + nonce + '.txt')
+        if (len(nonce) != 32 or any(c not in '0123456789abcdef' for c in nonce)
+                or executable.is_symlink() or not executable.is_file() or executable.stat().st_file_attributes & 0x400
+                or os.path.lexists(marker)):
+            raise RuntimeError('fixed native control or new marker identity is invalid')
+        command = C.create_unicode_buffer(subprocess.list2cmdline([str(executable)]))
+        startup = Startup(cb=C.sizeof(Startup), desktop=grant.launch_desktop())
+        process, resumed = Process(), False
+        try:
+            state['settled'] = False
+            self.check(self.adv.CreateProcessWithTokenW(token, 1, str(executable), command, 0x08000404,
+                environment, system, C.byref(startup), C.byref(process)), 'owned native-control suspended creation')
+            if self.token_identity(process.process) != (sid, False):
+                raise RuntimeError('native-control child SID or elevation differs')
+            grant.verify_child(process.process, sid)
+            if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
+            resumed = True
+            wait = self.kernel.WaitForSingleObject(process.process, 30000)
+            if wait != 0:
+                raise RuntimeError('native-control completion unknown; wait status ' + str(wait)
+                                   + '; marker present=' + str(os.path.lexists(marker)))
+            state['settled'] = True
+            code = U32()
+            self.check(self.kernel.GetExitCodeProcess(process.process, C.byref(code)), 'native-control exit')
+            if code.value != 0: raise RuntimeError('native-control exit status ' + str(code.value))
+            value = marker.lstat()
+            if (not stat.S_ISREG(value.st_mode) or value.st_nlink != 1 or value.st_file_attributes & 0x400
+                    or value.st_size != 34 or marker.read_bytes() != b'entered\ndesktop\nknown-folder\ndone\n'):
+                raise RuntimeError('native-control marker is not the exact complete observation')
+            return {'native_c_control_completed': True, 'actual_standard_child_identity_checked': True,
+                    'current_visible_desktop_verified': True, 'known_folder_query_completed': True,
+                    'installed_gui_tested': False}
+        finally:
+            if process.process and not resumed:
+                self.kernel.TerminateProcess(process.process, 1)
+                state['settled'] = self.kernel.WaitForSingleObject(process.process, 5000) == 0
+            for handle in (process.thread, process.process):
+                if handle: self.kernel.CloseHandle(handle)
+
+
     def observer_access(self,token,worker):
         """Observe exact new-user read/execute access, without changing any ACL."""
         station_name,desktop_name=self.desktop_names()
@@ -522,6 +565,13 @@ def probe():
             native.ensure_users_only(name, sid)
             grant = DesktopGrant(native, token, sid)
             grant.apply()
+            control_state = {'settled': True}
+            settled = False
+            try:
+                control = native.native_startup_control(token, block, system, sid, grant, temporary, nonce, control_state)
+            finally:
+                settled = control_state['settled']
+            print('OWNED_NATIVE_STARTUP_CONTROL=' + json.dumps(control, sort_keys=True), file=sys.stderr)
         worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
         if worker.is_symlink() or not worker.is_file() or worker.stat().st_file_attributes & 0x400:
             raise RuntimeError('fixed native observer is missing or aliased')

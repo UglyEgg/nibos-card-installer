@@ -38,6 +38,7 @@ jobs:
         run: |
           python -m unittest discover -s tools -p 'test_windows_standard_user.py'
           python -m unittest discover -s tools -p 'test_windows_desktop_access.py'
+          python -m unittest discover -s tools -p 'test_windows_logon_control.py'
           cargo test --locked --manifest-path tools/native-worker/Cargo.toml
           cargo build --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Retain dynamic imports and match the shipped static-CRT build contract
@@ -61,6 +62,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Static observer build failed' }
           & $dumpbin /nologo /dependents $worker > observer-static-imports.txt
           if ($LASTEXITCODE -ne 0) { throw 'Static observer import observation failed' }
+          if ($env:NIBOS_CI_DESKTOP_ACCESS_APPROVED -eq 'true') {
+            $vcvars = Join-Path $installation[0] 'VC/Auxiliary/Build/vcvars64.bat'
+            if (!(Test-Path -LiteralPath $vcvars -PathType Leaf)) { throw 'Preinstalled native compiler environment missing' }
+            if (Test-Path -LiteralPath 'out/windows-logon-control') { throw 'Preserve existing native control directory' }
+            New-Item -ItemType Directory -Path 'out/windows-logon-control' | Out-Null
+            @"
+          @echo off
+          call "$vcvars" >nul
+          if errorlevel 1 exit /b %errorlevel%
+          cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE tools\native\windows_logon_control.c /Foout\windows-logon-control\control.obj /Feout\windows-logon-control\control.exe /link user32.lib shell32.lib ole32.lib
+          exit /b %errorlevel%
+          "@ | Set-Content -LiteralPath 'out/windows-logon-control/build.cmd' -Encoding ascii
+            & $env:ComSpec /d /c out\windows-logon-control\build.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Native C startup control build failed before account creation' }
+            & $dumpbin /nologo /dependents out/windows-logon-control/control.exe > observer-native-control-imports.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Native C control import observation failed' }
+          }
       - name: Use only one fresh standard account and remove its exact profile and SID
         run: python tools/native/windows_standard_user.py --run-approved-standard-user-preflight > standard-user-preflight.json
       - uses: actions/upload-artifact@v4
@@ -76,4 +94,5 @@ jobs:
           path: |
             observer-dynamic-imports.txt
             observer-static-imports.txt
+            observer-native-control-imports.txt
           if-no-files-found: warn
