@@ -43,7 +43,7 @@ OPERATION_STAGES = frozenset({
     'authorization_right', 'authorization_external', 'form_write', 'form_read',
     'issuer_ack', 'authorization_items_release', 'authorization_release',
     'operation_begin', 'operation_activate', 'echo_read', 'operation_finish',
-    'operation_replay',
+    'operation_replay', 'monitor_release',
 })
 
 

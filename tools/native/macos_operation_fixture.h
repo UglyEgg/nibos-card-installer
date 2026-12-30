@@ -186,7 +186,7 @@ static void fixture_descriptor_operation(int abandon) {
         assert(close(fd) == 0);
         assert(fixture_status("operation_finish", nibos_macos_operation_finish(operation)) == 0);
     }
-    assert(atomic_load(&monitor.released) == 1);
+    assert(fixture_status("monitor_release", atomic_load(&monitor.released)) == 1);
     // Claim destruction must make the same external form unusable. In the
     // abandon case FD EOF can precede right/slot release, so wait for the live
     // service to become available, never treating a timeout as proof of refusal.
@@ -194,6 +194,7 @@ static void fixture_descriptor_operation(int abandon) {
         Monitor replay = {0}; void *again = NULL; int replay_fd = -1;
         int code = nibos_macos_operation_begin(form, sizeof(form),
             (NibosPeerMonitor){&replay, lost, released}, &again, &replay_fd);
+        if (attempt == 0 || code != EBUSY) fixture_status("operation_replay", code);
         assert(!again && replay_fd == -1 && atomic_load(&replay.released) == 1);
         if (code == EAUTH) { fixture_status("operation_replay", code); break; }
         if (code != EBUSY) fixture_status("operation_replay", code);
