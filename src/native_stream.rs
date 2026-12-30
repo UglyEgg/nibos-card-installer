@@ -48,6 +48,17 @@ pub struct Intent<C> {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Opening<C> {
+    Begin {
+        intent: Intent<C>,
+    },
+    Backup {
+        intent: crate::native_backup_stream::Intent<C>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command<C> {
     Begin { intent: Intent<C> },
     Chunk { bytes: Vec<u8> },
@@ -90,6 +101,16 @@ pub struct Wire<T> {
 impl<T: Channel> Wire<T> {
     pub(crate) fn await_controller_close(&self) -> Result<()> {
         self.channel.await_controller_close()
+    }
+    pub(crate) fn split(self, stop: Arc<AtomicBool>) -> Result<(Self, Self)> {
+        let reader = self.channel.reader(stop)?;
+        Ok((
+            Self {
+                channel: reader,
+                sequence: self.sequence,
+            },
+            Self::new(self.channel),
+        ))
     }
     pub fn new(channel: T) -> Self {
         Self {
@@ -311,6 +332,74 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
     let Command::Begin { intent } = input.receive::<Command<C>>()? else {
         bail!("native install must begin with an intent")
     };
+    serve_intent_using(input, intent, factory, prepare)
+}
+
+/// Shared operation composition for unprivileged/disposable-file tests. Installed
+/// helpers use serve_operations_using to provide their protected source snapshot.
+pub fn serve_operations<
+    C: DeserializeOwned + Send + 'static,
+    D: CardLease,
+    B: crate::native_backup::ReadLease,
+    T: Channel,
+>(
+    channel: T,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    backup_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<B>,
+) -> Result<()> {
+    serve_operations_using(
+        channel,
+        factory,
+        backup_factory,
+        |source, input, cancel, progress| {
+            PreparedInstall::receive(
+                &source.name,
+                &source.compressed_sha256,
+                source.compressed_bytes,
+                input,
+                cancel,
+                progress,
+            )
+        },
+    )
+}
+/// Installed services select an operation once, before creating any media lease.
+/// Legacy install-only fixtures continue through serve_using without a new header.
+pub(crate) fn serve_operations_using<
+    C: DeserializeOwned + Send + 'static,
+    D: CardLease,
+    B: crate::native_backup::ReadLease,
+    T: Channel,
+>(
+    channel: T,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    backup_factory: impl FnOnce(&C, bool, bool, &cancel::Token) -> Result<B>,
+    prepare: impl FnOnce(
+        &Source,
+        Input,
+        &AtomicBool,
+        &mut dyn FnMut(image::InspectionProgress),
+    ) -> Result<PreparedInstall>,
+) -> Result<()> {
+    let mut input = Wire::new(channel);
+    match input.receive::<Opening<C>>()? {
+        Opening::Begin { intent } => serve_intent_using(input, intent, factory, prepare),
+        Opening::Backup { intent } => {
+            crate::native_backup_stream::serve(input, intent, backup_factory)
+        }
+    }
+}
+fn serve_intent_using<C: DeserializeOwned + Send + 'static, D: CardLease, T: Channel>(
+    input: Wire<T>,
+    intent: Intent<C>,
+    factory: impl FnOnce(&C, u64, bool, bool, &cancel::Token) -> Result<D>,
+    prepare: impl FnOnce(
+        &Source,
+        Input,
+        &AtomicBool,
+        &mut dyn FnMut(image::InspectionProgress),
+    ) -> Result<PreparedInstall>,
+) -> Result<()> {
     let state = Arc::new(State {
         cancel: AtomicBool::new(false),
         protocol_failed: AtomicBool::new(false),
@@ -318,12 +407,7 @@ pub(crate) fn serve_using<C: DeserializeOwned + Send + 'static, D: CardLease, T:
         stop: Arc::new(AtomicBool::new(false)),
         phase: AtomicU8::new(0),
     });
-    let reader = input.channel.reader(state.stop.clone())?;
-    let reader = Wire {
-        channel: reader,
-        sequence: input.sequence,
-    };
-    let mut output = Wire::new(input.channel);
+    let (reader, mut output) = input.split(state.stop.clone())?;
     let (upload_send, upload_receive) = mpsc::sync_channel(2);
     let (uploaded_send, uploaded_receive) = mpsc::sync_channel(1);
     let (confirm_send, confirm_receive) = mpsc::sync_channel(1);

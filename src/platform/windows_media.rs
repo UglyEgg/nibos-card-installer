@@ -523,6 +523,41 @@ impl Lease {
         allow_dismount: bool,
         cancel: &crate::cancel::Token,
     ) -> Result<Self> {
+        Self::prepare_access(
+            choice,
+            minimum_capacity,
+            large_ack,
+            allow_dismount,
+            cancel,
+            true,
+        )
+    }
+    /// The raw disk capability requests read access only. Volume locks still
+    /// require their existing native control handles; eligibility is unchanged.
+    pub fn prepare_read_only(
+        choice: &Choice,
+        minimum_capacity: u64,
+        large_ack: bool,
+        allow_dismount: bool,
+        cancel: &crate::cancel::Token,
+    ) -> Result<Self> {
+        Self::prepare_access(
+            choice,
+            minimum_capacity,
+            large_ack,
+            allow_dismount,
+            cancel,
+            false,
+        )
+    }
+    fn prepare_access(
+        choice: &Choice,
+        minimum_capacity: u64,
+        large_ack: bool,
+        allow_dismount: bool,
+        cancel: &crate::cancel::Token,
+        writable: bool,
+    ) -> Result<Self> {
         ensure!(
             super::windows_helper_entry::is_elevated()?,
             "native card preparation requires the helper"
@@ -569,7 +604,7 @@ impl Lease {
         cancel.check()?;
         let file = OpenOptions::new()
             .read(true)
-            .write(true)
+            .write(writable)
             .share_mode(0)
             .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH)
             .open(&selected.path)
@@ -583,7 +618,9 @@ impl Lease {
             Some(removable_bus(&file)? as u16) == selected.bus_type,
             "opened media transport changed"
         );
-        control(&file, IOCTL_DISK_IS_WRITABLE, &[], &mut []).context("card is not writable")?;
+        if writable {
+            control(&file, IOCTL_DISK_IS_WRITABLE, &[], &mut []).context("card is not writable")?;
+        }
         let media_counter = counter(&file)?;
         ensure!(
             media_counter == choice.media_counter,
