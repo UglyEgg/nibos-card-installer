@@ -121,3 +121,9 @@ It grants no physical-device, host-installation or authorization-database access
 The owned fixture also makes each signed metadata file writable without changing
 its bytes. The actual factory must reject that state and succeed after mode
 restoration: cryptographic validity alone does not establish protected metadata.
+
+Installed-code tests warm native framework state before independently comparing
+OS descriptor counts across 32 repeated successful inspections/releases. Rejected
+owned fixtures also repeat 32 times after warmup to expose partial-constructor
+leaks. These checks run in the native driver; they do not infer cleanup from a
+Rust flag or a fabricated receipt.

@@ -183,7 +183,7 @@ def probe():
             failures.append(error)
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
-    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True,
+    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True,
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,

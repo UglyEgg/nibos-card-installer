@@ -8,9 +8,23 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "NIBOS_CODE_META={\"check_line\":%d}\n", __LINE__); abort(); \
 } } while (0)
+static size_t descriptor_count(void) {
+    DIR *directory = opendir("/dev/fd");
+    CHECK(directory);
+    size_t count = 0;
+    struct dirent *entry;
+    errno = 0;
+    while ((entry = readdir(directory))) {
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) ++count;
+    }
+    CHECK(errno == 0);
+    CHECK(closedir(directory) == 0);
+    return count;
+}
 int main(int argc, const char **argv) {
     CHECK(argc == 1 || argc == 2);
     CHECK(nibos_macos_code_open(NULL) == EINVAL);
@@ -81,11 +95,27 @@ int main(int argc, const char **argv) {
             CHECK(nibos_macos_code_revalidate(owner) == ESTALE);
         }
         CHECK(nibos_macos_code_release(owner) == 0);
+        if (!strcmp(argv[1], "--installed-pair")) {
+            // Warm framework state above, then independently observe OS FDs.
+            size_t before = descriptor_count();
+            for (size_t i = 0; i < 32; ++i) {
+                owner = NULL;
+                CHECK(nibos_macos_code_open(&owner) == 0 && owner);
+                CHECK(nibos_macos_code_revalidate(owner) == 0);
+                CHECK(nibos_macos_code_release(owner) == 0);
+            }
+            CHECK(descriptor_count() == before);
+        }
         return 0;
     }
     if (!strcmp(argv[1], "--reject-installed-code")) {
-        void *owner = NULL;
-        CHECK(nibos_macos_code_open(&owner) != 0 && !owner);
+        size_t before = 0;
+        for (size_t attempt = 0; attempt < 33; ++attempt) {
+            if (attempt == 1) before = descriptor_count();
+            void *owner = NULL;
+            CHECK(nibos_macos_code_open(&owner) != 0 && !owner);
+        }
+        CHECK(descriptor_count() == before);
         return 0;
     }
     @autoreleasepool {
