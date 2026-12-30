@@ -62,13 +62,19 @@ def mac_device(attached, info, image, partitioned=False):
 
 
 def validate_mac_partition(metadata, device, whole_device):
-    if (device != whole_device + 's1' or metadata.get('DeviceNode') != device
-            or metadata.get('WholeDisk') is not False
-            or metadata.get('ParentWholeDisk') != whole_device.removeprefix('/dev/')
-            or metadata.get('VirtualOrPhysical') != 'Virtual'
-            or type(metadata.get('TotalSize')) is not int
-            or not 0 < metadata['TotalSize'] < SIZE):
-        raise RuntimeError('owned child filesystem identity or parent is inconsistent')
+    detail = {'exact_child': device == whole_device + 's1',
+              'node_matches': metadata.get('DeviceNode') == device,
+              'whole_disk_false': metadata.get('WholeDisk') is False,
+              'parent_key_present': 'ParentWholeDisk' in metadata,
+              'parent_matches': metadata.get('ParentWholeDisk') == whole_device.removeprefix('/dev/'),
+              'virtual_or_physical': (metadata.get('VirtualOrPhysical')
+                                      if metadata.get('VirtualOrPhysical') in ('Virtual', 'Physical', 'Unknown', None)
+                                      else '<invalid>'),
+              'total_size': metadata.get('TotalSize') if type(metadata.get('TotalSize')) is int else None}
+    if (not all(detail[key] for key in ('exact_child', 'node_matches', 'whole_disk_false', 'parent_matches'))
+            or detail['virtual_or_physical'] != 'Virtual'
+            or detail['total_size'] is None or not 0 < detail['total_size'] < SIZE):
+        raise RuntimeError('owned child filesystem identity or parent is inconsistent: ' + json.dumps(detail))
 
 
 def validate_mac_identity(metadata, device):
