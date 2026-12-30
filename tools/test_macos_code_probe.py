@@ -26,6 +26,12 @@ class CodeGuardTests(unittest.TestCase):
                         probe.probe()
             command.assert_not_called()
 
+    def test_direct_authorizer_utility_rejects_unowned_host_before_spawn(self):
+        with patch.dict(namespace.os.environ, {}, clear=True), patch.object(probe.subprocess, 'Popen') as popen:
+            with self.assertRaises(RuntimeError):
+                probe.authorized_operation(Path('/untrusted/controller'), '--invalid-xz')
+            popen.assert_not_called()
+
     def test_existing_installation_stops_before_commands(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(probe, 'guard'), patch.object(probe, 'DOMAIN', Path(directory)), patch.object(probe, 'command') as command:
@@ -89,7 +95,7 @@ else:
         def ordinary_children(args, **kwargs):
             role = 'issuer' if args[0] == probe.SUDO else ('broken' if broken else 'receiver')
             return native_popen([sys.executable, '-c', child, role], **kwargs)
-        with patch.object(probe.subprocess, 'Popen', side_effect=ordinary_children):
+        with patch.object(probe, 'guard'), patch.object(probe.subprocess, 'Popen', side_effect=ordinary_children):
             if broken:
                 with self.assertRaises(ExceptionGroup) as raised:
                     probe.authorized_byte_operation(Path('/fixture/controller'), False)

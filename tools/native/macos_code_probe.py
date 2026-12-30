@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import plistlib
+import platform
 import select
 from pathlib import Path
 import stat
@@ -45,7 +46,8 @@ OPERATION_STAGES = frozenset({
     'issuer_ack', 'authorization_items_release', 'authorization_release',
     'operation_begin', 'operation_activate', 'echo_read', 'operation_finish',
     'operation_replay', 'monitor_release', 'issuer_release_request',
-    'issuer_release_sent', 'issuer_release_read',
+    'issuer_release_sent', 'issuer_release_read', 'wire_receipt', 'wire_ack',
+    'source_receipt', 'source_error_kind',
 })
 
 
@@ -71,19 +73,24 @@ def operation_metadata(output):
 
 
 def authorized_byte_operation(executable, abandon):
+    return authorized_operation(executable,
+        '--abandon-descriptor-operation' if abandon else '--descriptor-operation')
+
+
+def authorized_operation(executable, mode, authorizer=None):
     """A fresh root fixture grant, anonymous-pipe transfer, then explicit revoke.
 
     Never read the external form into Python, print issuer stdout, write it to a
     file, or pass it through argv/environment. This is not a user consent test.
     """
+    guard()  # Even direct utility calls must not execute root outside an owned Mac runner.
     issuer = subprocess.Popen([SUDO, '-n', '/usr/bin/env', 'GITHUB_ACTIONS=true',
-        'RUNNER_ENVIRONMENT=github-hosted', str(executable), '--issue-fixture-right'],
+        'RUNNER_ENVIRONMENT=github-hosted', str(authorizer or executable), '--issue-fixture-right'],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     receiver = None
     failures = []
     try:
-        receiver = subprocess.Popen([str(executable),
-            '--abandon-descriptor-operation' if abandon else '--descriptor-operation'],
+        receiver = subprocess.Popen([str(executable), mode],
             stdin=issuer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         issuer.stdout.close()  # Only the pinned receiver retains the read end.
         # The receiver requests issuer revocation only after its helper session
@@ -346,7 +353,7 @@ def probe():
             failures.append(error)
     if failures:
         raise ExceptionGroup('owned code proof or cleanup failed', failures)
-    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True, 'authenticated_peer_echo_verified': True,
+    return {'commit': os.environ.get('GITHUB_SHA'), 'architecture': platform.machine(), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True, 'authenticated_peer_echo_verified': True,
             'same_identifier_unrelated_sender_rejected': True,
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,

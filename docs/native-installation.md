@@ -315,3 +315,28 @@ prefix and gap verification, and upload cancellation preserving every byte.
 Its miniature source is a private test composition fixture; production RG DS+
 validation and native device admission are unchanged. These tests do not prove
 XPC descriptor transfer, native rights, actual card access or hardware behavior.
+
+## Staged installed Mac source-validation proof
+
+The owned-helper workflow now stages the actual compiled Rust helper with a
+GUI-free test controller in a matched, protected bundle. It executes this stage
+only after that runner passes the anonymous-byte authorization lifecycle tests.
+The tests send a wrong digest, an invalid XZ stream with its correct digest, and a
+partial upload followed by cancellation. The only target intent is a fixed
+nonexistent BSD name and registry identity. Both raw and buffered names must be
+absent before a right is requested. No board image or confirmation is supplied.
+
+The test controller uses the real bounded protocol with separate sequence counters
+for each direction. It requires the expected terminal receipt, known cleanup,
+no incomplete card, an acknowledgement, full endpoint close and the same owned
+helper's completion. An independent pipe protocol retains and then explicitly
+releases the test issuer's original authorization reference. Staging entries and
+the owned protected namespace must be cleaned up. The shared issuer utility accepts
+only pipes, never form paths or caller commands; it remains outside shipped code.
+
+This stage is not yet natively qualified. Its authorizations are root-created
+fixture inputs, not ordinary-user consent. It does not qualify native card
+admission, writing, readback, removal, eject, backup or the production GUI. The
+packaged Mac plist remains the read-only bootstrap and desktop card actions stay
+disabled. These tests neither open host block devices nor expand the separately
+authorized 64 MiB virtual-media scope.

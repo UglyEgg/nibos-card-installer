@@ -104,7 +104,7 @@ The receiver requires an explicit issuer-release notification and issuer pipe EO
 before attempting reuse, matching the production owner’s final reference cleanup.
 A root issuer deliberately left alive is not treated as completed cleanup. These assertions passed on the owned Intel macOS runner in
 [run 52687779044](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52687779044)
-at `99b5eae`; Apple Silicon qualification for this fixture remains pending.
+at `99b5eae` on both Intel and Apple Silicon.
 This is not a claim about an ordinary user's grant, real card I/O, image
 installation or the production Rust worker. The packaged service remains the
 read-only bootstrap and macOS GUI card actions remain disabled.

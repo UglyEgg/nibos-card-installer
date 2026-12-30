@@ -4,9 +4,9 @@ Status: implementation plan. Scoped Authorization Services ownership and a
 [installed namespace, executable holder and native code-pin implementation](../macos-namespace.md)
 exist. Hosted protected-payload and exact-peer controls have passed on Intel and
 Apple Silicon. The staged authorized operation bridge and shared Rust adapter
-are undergoing software qualification. An owned Intel fixture passed the live
-root-created authorization/descriptor lifecycle; its Apple Silicon result, actual
-user consent, installed Rust dispatcher and complete native installation still
+are undergoing software qualification. Owned Intel and Apple Silicon fixtures
+passed the live root-created authorization/descriptor lifecycle. Actual user
+consent, the installed Rust dispatcher and complete native installation still
 require qualification. Desktop card operations remain disabled.
 
 ## Trust the installed payload before accepting an operation
