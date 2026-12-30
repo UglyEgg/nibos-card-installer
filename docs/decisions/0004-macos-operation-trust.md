@@ -1,9 +1,10 @@
 # Decision 0004: Mac installed-code and operation trust
 
 Status: implementation plan. Scoped Authorization Services ownership and a
-[metadata-only installed namespace holder](../macos-namespace.md) exist.
-Executable/signature verification, authenticated operation transport and packaging
-are not implemented by this decision. Desktop card operations remain disabled.
+[installed namespace, executable holder and native code-pin implementation](../macos-namespace.md)
+exist. The code-pin checker is undergoing hosted testing; positive protected-payload
+qualification and authenticated operation transport/packaging remain incomplete.
+Desktop card operations remain disabled.
 
 ## Trust the installed payload before accepting an operation
 

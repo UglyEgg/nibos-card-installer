@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Owned installed-code fixture on approved disposable runners. Never device I/O."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+
+from macos_namespace_probe import APP, DOMAIN, absent, command, guard, identity, ready
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / 'out/code-fixtures'
+DRIVER = ROOT / 'out/native-owned-code/code-smoke'
+SUDO = '/usr/bin/sudo'
+
+
+def file_identity(path):
+    value = path.lstat()
+    if not stat.S_ISREG(value.st_mode) or value.st_uid != 0 or value.st_nlink != 1:
+        raise RuntimeError('installed fixture file identity is unsafe')
+    return value.st_dev, value.st_ino, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def probe():
+    guard()  # Must precede any administrator command or mutation.
+    absent(DOMAIN)
+    sources = [FIXTURES / name for name in ('controller', 'helper')]
+    for path in [DRIVER, *sources]:
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('build the fixed native code fixtures first')
+    directories = [DOMAIN, APP, APP / 'Contents', APP / 'Contents/MacOS']
+    files = [directories[-1] / name for name in ('nibos-card-installer', 'nibos-card-helper')]
+    held = directories[-1] / 'controller-held'
+    directory_ids = {}
+    file_ids = set()
+    process = None
+    failures = []
+    try:
+        for path in directories:
+            command(SUDO, '-n', '/bin/mkdir', '-m', '755', path)
+            directory_ids[path] = identity(path)
+        for source, destination in zip(sources, files):
+            command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '755', source, destination)
+            value = file_identity(destination)
+            file_ids.add(value)
+            if value[2] != hashlib.sha256(source.read_bytes()).hexdigest():
+                raise RuntimeError('installed fixture content differs from the signed source')
+        command(DRIVER, '--installed-pair')
+        # POSIX ownership and a valid signature cannot hide unsafe mode or ACL.
+        command(SUDO, '-n', '/bin/chmod', '777', files[0])
+        command(DRIVER, '--reject-installed-code')
+        command(SUDO, '-n', '/bin/chmod', '755', files[0])
+        command(SUDO, '-n', '/bin/chmod', '+a', 'everyone allow write', files[0])
+        if stat.S_IMODE(files[0].lstat().st_mode) != 0o755:
+            raise RuntimeError('write ACL control changed POSIX mode')
+        command(DRIVER, '--reject-installed-code')
+        command(SUDO, '-n', '/bin/chmod', '-N', files[0])
+        command(DRIVER, '--installed-pair')
+        process = subprocess.Popen([str(DRIVER), '--hold-payload'], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        ready(process, b'code-held\n')
+        absent(held)
+        original = file_identity(files[0])
+        command(SUDO, '-n', '/bin/mv', files[0], held)
+        if file_identity(held) != original:
+            raise RuntimeError('held code file changed while renaming')
+        # A symlink to the original signed file must still be refused.
+        command(SUDO, '-n', '/bin/ln', '-s', held.name, files[0])
+        command(DRIVER, '--reject-installed-code')
+        if not files[0].is_symlink() or os.readlink(files[0]) != held.name:
+            raise RuntimeError('fixture alias changed before removal')
+        command(SUDO, '-n', '/bin/rm', files[0])
+        command(SUDO, '-n', '/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '755', sources[0], files[0])
+        replacement = file_identity(files[0])
+        file_ids.add(replacement)
+        if replacement[:2] == original[:2]:
+            raise RuntimeError('replacement reused retained file identity')
+        process.stdin.write(b'C'); process.stdin.flush()
+        ready(process, b'code-stale\n')
+        if file_identity(files[0]) != replacement:
+            raise RuntimeError('replacement changed before removal')
+        command(SUDO, '-n', '/bin/rm', files[0])
+        command(SUDO, '-n', '/bin/mv', held, files[0])
+        if file_identity(files[0]) != original:
+            raise RuntimeError('original code file was not restored')
+        command(DRIVER, '--installed-pair')
+        process.stdin.write(b'D'); process.stdin.flush()
+        output, errors = process.communicate(timeout=30)
+        if process.returncode or output or errors:
+            raise RuntimeError('held code owner did not reject restoration and close')
+    except Exception as error:
+        failures.append(error)
+    finally:
+        if process is not None:
+            try:
+                if process.poll() is None:
+                    process.kill()  # Only our metadata/signature test driver, never writer/helper.
+                    process.wait(timeout=10)
+            except Exception as error:
+                failures.append(error)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception as error:
+                        failures.append(error)
+        try:
+            # Root-owned ancestors must still be exactly the ones we created.
+            for path, expected in directory_ids.items():
+                if identity(path) != expected:
+                    raise RuntimeError('foreign fixture ancestor; refuse cleanup')
+            for path in [*files, held]:
+                try:
+                    value = file_identity(path)
+                except FileNotFoundError:
+                    continue
+                if value not in file_ids:
+                    raise RuntimeError('unknown installed fixture file; refuse cleanup')
+                command(SUDO, '-n', '/bin/rm', path)
+            for path in reversed(directories):
+                if path in directory_ids:
+                    command(SUDO, '-n', '/bin/rmdir', path)  # Nonempty/foreign contents fail.
+        except Exception as error:
+            failures.append(error)
+    if failures:
+        raise ExceptionGroup('owned code proof or cleanup failed', failures)
+    return {'commit': os.environ.get('GITHUB_SHA'), 'installed_pair_verified': True,
+            'unrelated_running_code_rejected': True, 'unsafe_mode_rejected': True,
+            'write_acl_rejected': True, 'symlink_rejected': True,
+            'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
+            'owned_namespace_removed': True, 'authorization_services_called': False,
+            'physical_operations_available': False, 'host_block_devices_opened': False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run-owned-code-fixture', action='store_true')
+    parser.add_argument('--confirm-disposable-host', action='store_true')
+    args = parser.parse_args()
+    if not args.run_owned_code_fixture or not args.confirm_disposable_host:
+        parser.error('explicit owned-helper fixture confirmation is required')
+    print(json.dumps(probe()))
+
+
+if __name__ == '__main__':
+    main()

@@ -92,3 +92,15 @@ Mach-O fixtures: correct controller/helper, unsigned or unrelated identifier,
 missing runtime, debugger entitlement, and another build with the same identifier.
 They do not install those fixtures or qualify the positive protected-code factory.
 The installed code factory fails on an uninstalled runner without mutation.
+
+A separate job in the approved owned-helper workflow installs only two harmless,
+ad-hoc runtime-signed fixture programs into a previously absent protected tree.
+It verifies the actual installed-code factory and rejects the unrelated running
+test driver as either role. Unsafe mode, a write ACL with unchanged POSIX mode,
+and a symlink to otherwise valid signed code must fail. A retained owner must
+reject replacement by an identical signed file with a new inode, and remain
+invalid after restoration while a fresh owner succeeds. Cleanup checks created
+directory identities and each file's identity/content digest, then removes only
+those files and empty directories. Unknown contents fail cleanup rather than
+being deleted recursively. This test does not register or run an installed
+service, request an administrator right, open a device or validate distribution.

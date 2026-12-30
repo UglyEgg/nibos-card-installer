@@ -37,6 +37,33 @@ jobs:
         with:
           name: namespace-result-${{ matrix.os }}
           path: namespace-result.json
+  code:
+    name: Owned installed code (${{ matrix.os }})
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build actual code policy driver and harmless signed fixtures
+        run: |
+          mkdir -p out/native-owned-code
+          clang -fobjc-arc -fblocks -Werror -mmacosx-version-min=13.0 src/platform/macos_namespace.m tools/native/test_macos_code.m -framework Foundation -framework Security -o out/native-owned-code/code-smoke
+          python tools/native/build_macos_code_fixtures.py
+          out/native-owned-code/code-smoke out/code-fixtures
+      - name: Verify only the new protected fixture and remove it
+        run: python tools/native/macos_code_probe.py --run-owned-code-fixture --confirm-disposable-host > code-result.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: code-result-${{ matrix.os }}
+          path: code-result.json
   helpers:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:
