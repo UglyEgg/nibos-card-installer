@@ -4,6 +4,15 @@ The macOS and Windows desktop card-writing actions are still disabled. The
 following shared components are implemented underneath those actions; they do
 not yet constitute an end-to-end native installer or hardware qualification.
 
+Desktop card discovery and `--list-devices` now use unprivileged native metadata.
+Windows lists USB/SD/MMC media only when all three system-disk flags are explicitly
+false. macOS lists media explicitly marked removable by IOKit. Internal and
+unclassified media are excluded. Every displayed observation is unavailable for
+writing, backup or eject; `--list-cards` remains empty on native previews. Listing
+does not open a raw device, request authorization or claim an insertion-bound
+identity. Native helper admission must still establish topology, occupancy and
+exclusive ownership before an operation can be enabled.
+
 `PreparedInstall` receives an exactly bounded compressed stream into a private
 anonymous file. It independently checks the release filename, compressed digest,
 expanded digest and RG DS+ partition layout before device admission. No privileged

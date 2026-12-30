@@ -35,3 +35,13 @@ class SmokeContract(unittest.TestCase):
     def test_excess_output_rejects_before_json_decoding(self):
         with self.assertRaises(RuntimeError):
             smoke.document(b' ' * (smoke.LIMIT + 1))
+
+    def test_desktop_entry_points_never_expose_a_write_target(self):
+        self.assertEqual(smoke.disabled_desktop_inventory(b'', b''), 0)
+        self.assertEqual(smoke.disabled_desktop_inventory(
+            b'external card [Unavailable: native actions disabled]\n', b''), 1)
+        for devices, cards in [(b'card without a refusal\n', b''),
+                               (b'', b'write target\n'),
+                               (b'x' * (smoke.LIMIT + 1), b'')]:
+            with self.subTest(devices=devices[:40], cards=cards), self.assertRaises(RuntimeError):
+                smoke.disabled_desktop_inventory(devices, cards)
