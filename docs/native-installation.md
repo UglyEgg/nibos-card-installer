@@ -548,3 +548,19 @@ nonexclusive-writer control, even after explicit unmount and verification. Scope
 filesystem opener diagnostics found no processes; that does not rule out raw-device
 openers or an in-kernel transition. The aggregate remains failed and the cleanup
 cause unresolved. Its earlier `63ef3f6` result remains separate evidence.
+
+Failure diagnostics now additionally inspect raw/block openers for that exact
+owned whole disk and its expected child, only after refreshing image ownership.
+They also read the already-bound IOMedia registry service's busy count, with
+identity/class checks and explicit reference release. A zero busy count is not
+proof that no process holds the device. This count reflects asynchronous service
+registration/matching/termination, as described by
+[Apple's IOKit interface](https://github.com/apple-oss-distributions/IOKitUser/blob/main/IOKitLib.h).
+Intel passed the diagnostic candidate at `89a567e` in
+[run 52729112078](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52729112078),
+including SDK ABI checks and all six filesystem fixtures. Each recorded a zero
+busy count before successful detach. That passing observation does not explain
+the earlier Apple Silicon failure; its cancelled job has been retried separately.
+The diagnostic changes introduce no probe request,
+state-changing control, wait, retry or forced detach. Missing diagnostics cannot
+turn a cleanup failure into success.

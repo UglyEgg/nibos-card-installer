@@ -989,6 +989,7 @@ fn main() -> Result<()> {
         }
         Some(
             "--native-helper-status"
+            | "--native-helper-registration-preflight"
             | "--register-native-helper"
             | "--unregister-native-helper"
             | "--probe-native-helper",
@@ -998,6 +999,13 @@ fn main() -> Result<()> {
                 "unexpected native bootstrap arguments"
             );
             match action.as_deref() {
+                Some("--native-helper-registration-preflight") => println!(
+                    "{}",
+                    serde_json::to_string(
+                        &nibos_card_installer::platform::native_bootstrap::registration_preflight(
+                        )?
+                    )?
+                ),
                 Some("--native-helper-status") => println!(
                     "{}",
                     serde_json::to_string(

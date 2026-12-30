@@ -35,6 +35,9 @@ def main():
         assert value['registration_requested'] is False
 
     check(True)
+    preflight = subprocess.run([str(binary), '--registration-preflight'], capture_output=True, check=True, timeout=15)
+    observed = json.loads(preflight.stdout)
+    assert observed['registration_preflight_code'] != 0 and observed['registration_requested'] is False
     replacements = [b'not a property list', b' ' * 4097]
     for field, value in [('BundleProgram', '../outside-helper'),
                          ('Label', 'other.service'),

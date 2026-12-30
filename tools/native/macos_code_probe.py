@@ -196,6 +196,11 @@ def probe():
         command(DRIVER, '--installed-pair')
         for executable in files:
             command(executable)  # Ordinary user; assert own role and reject other role.
+        # Pure setup preflight only: neither command calls SMAppService, changes
+        # registration or requests an authorization right. Matching code alone
+        # must not authorize registration from a user-writable bundle copy.
+        command(files[0], '--registration-preflight')
+        command(bundle / relative_files[0], '--reject-registration-copy')
         # Regression control for the original malformed fixture: all executable
         # metadata remains safe, but removing the resource seal must reject.
         absent(held_resource)
@@ -357,6 +362,9 @@ def probe():
     return {'commit': os.environ.get('GITHUB_SHA'), 'architecture': platform.machine(), 'installed_pair_verified': True, 'sealed_bundle_fixture': True, 'code_descriptor_counts_stable': True, 'authenticated_peer_echo_verified': True,
             'same_identifier_unrelated_sender_rejected': True,
             'unrelated_running_code_rejected': True, 'installed_running_roles_verified': True, 'unsafe_mode_rejected': True, 'unsafe_signed_metadata_mode_rejected': True,
+            'protected_registration_preflight_verified': True,
+            'matching_writable_copy_registration_preflight_rejected': True,
+            'managed_registration_requested': False,
             'write_acl_rejected': True, 'missing_resource_seal_rejected': True, 'symlink_rejected': True,
             'held_file_replacement_rejected': True, 'restoration_does_not_revive_owner': True,
             'owned_namespace_removed': True, 'authorization_services_called': True,

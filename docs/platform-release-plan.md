@@ -21,7 +21,7 @@ OTA and preserving an existing installation remain outside scope.
 | Helper and authenticated install transport | Installed helper and Flatpak broker implemented; package/host matrix remains open | Installed dispatcher/controller and rejection/cancellation tests implemented | Installed rejection tests on both architectures; development bundle selects operation service, managed activation pending |
 | Retained device ownership and byte I/O | Existing block backend | Exclusive-device/volume primitives, owned VHD I/O and terminal eject-control result | Both architectures passed isolated eject; explicit cleanup passed Intel, Apple Silicon negative-writer fixture teardown remains unresolved |
 | Full GUI installation, backup and eject | Owner-reported hardware flows passed; broader package/desktop coverage remains | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending | Typed callbacks and source/capture/eject pipelines staged behind disabled gate; full installed image transaction pending |
-| Distribution | AppImage and Flatpak prototypes only | Build-only unsigned MSI stage; native assembly and installation/signing qualification pending | Build-only unsigned PKG stage; native assembly, installation and release signing/notarization pending |
+| Distribution | AppImage prototype; fresh Flatpak build/export and CLI smoke passed | Unsigned x64 MSI construction/validation passed; installation/signing pending | Both architectures passed unsigned PKG construction/payload audit; installation/signing pending |
 
 Use the exact-candidate evidence in [native installation](native-installation.md),
 [native owned media](native-owned-media.md), and [release readiness](release-readiness.md)
