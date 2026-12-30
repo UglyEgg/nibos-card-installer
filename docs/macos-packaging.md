@@ -43,8 +43,9 @@ with architecture, package/payload hashes and explicit unqualified status. The
 installer declares macOS 13 or newer and the built architecture. Package creation
 and structural model tests do not establish installation permissions, existing
 bundle handling, upgrade rollback, removal, standard-user authorization, managed
-service activation, Finder launch or Gatekeeper behavior. Those tests remain
-pending. Release signing/notarization and the helper setup UX also remain open.
+service activation, Finder launch or Gatekeeper behavior. The owned-runner result below covers a narrow installation/removal scope on both architectures.
+Release signing/notarization and native approval of the implemented helper setup
+UI remain open.
 
 Both native Mac builds at `4af5435` passed in
 [run 52726056819](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52726056819),
@@ -59,7 +60,7 @@ guard and does not qualify that guard or any installation/consent/hardware flow.
 The separately approved disposable helper workflow now includes a package fixture.
 Ordinary development pushes still only build/audit packages. The owned fixture
 requires a new application namespace, absent Finder launcher and absent component
-receipts before installation. It checks the package against this job's actual built
+receipts before installation. It checks the package against this job's freshly assembled, signed bundle
 executables, repeats the native payload audit, then uses the standard installer.
 It verifies the complete installed inventory, root ownership/modes, signatures,
 unprivileged GUI build report and read-only protected-source preflight. It never
@@ -71,9 +72,40 @@ recursive deletion or modification of shared system ancestors. If the installer
 client times out or is killed, its transaction is unknown and no concurrent file
 removal is attempted. Such a run fails and leaves the disposable VM to be discarded.
 
-This fixture is implemented but awaits native results. It does not establish a
-real Finder launch, ordinary-user consent, managed activation, upgrade rollback
-or physical-card qualification. Those remain separate gates.
+Both Intel and ARM fixtures passed for `de2f2e8` in
+[run 52742428947](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52742428947).
+Each downloaded report matched its workflow artifact digest before parsing. They
+record actual installation of the debug development payload, complete payload
+and protected-source verification, unchanged shared ancestor identities/modes,
+and removal of all owned files and receipts on both architectures.
+This does not establish a real Finder launch, ordinary-user consent, managed
+activation, upgrade rollback or physical-card qualification.
 
 Native tool references: [pkgbuild](https://keith.github.io/xcode-man-pages/pkgbuild.1.html)
 and [productbuild](https://keith.github.io/xcode-man-pages/productbuild.1.html).
+
+
+## Installed GUI startup observation
+
+The next package fixture launches the installed GUI as the ordinary console user,
+with its default renderer configuration, and observes only a stable, visible,
+normal-layer window owned by that exact child process. A successful `--build-info`
+process with no window must be rejected by the same observer. The native SDK
+compile check verifies the ctypes sizes/constants before this test runs. No screen
+capture, accessibility input, permission override or helper setup is requested.
+
+Only the retained child is terminated and reaped after this idle observation. An
+unknown child exit prevents package removal; the disposable VM is then discarded.
+The fixture rechecks that managed helper setup remains unregistered. The Intel startup observation passed at `6c4b6f9` in
+[run 52751825452](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52751825452);
+the ARM observation remains pending. Even a passing window observation does not establish
+rendered pixels, interactive controls, normal window closing, Finder launch,
+Service Management approval or card operations.
+
+
+The window observation uses Apple's
+[window metadata API](https://developer.apple.com/documentation/coregraphics/cgwindowlistcopywindowinfo(_:_:)),
+filtering the [owner PID](https://developer.apple.com/documentation/coregraphics/kcgwindowownerpid)
+before retaining bounds. A missing GUI security session is an unavailable
+qualification environment, not evidence of a product failure. Window metadata
+alone is not a rendered-content assertion.

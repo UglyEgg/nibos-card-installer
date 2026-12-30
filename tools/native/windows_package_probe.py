@@ -168,6 +168,43 @@ class OwnedInstaller:
         return status
 
 
+class OwnedGui:
+    """An unknown worker/child outcome prohibits removing its installed image."""
+    def __init__(self):
+        self.settled = True
+
+    def observe(self):
+        self.settled = False
+        worker = ROOT / 'tools/native-worker/target/debug/nibos-native-io-worker.exe'
+        result = subprocess.run([str(worker), '--ci-installed-gui-window'],
+                                capture_output=True, timeout=75)
+        if len(result.stdout) > 16384 or len(result.stderr) > 16384:
+            raise RuntimeError('GUI observer output exceeded its bound; cleanup state unknown')
+        report = json.loads(result.stdout)
+        # Only this exact bounded worker report may establish that no child remains.
+        expected = {'success', 'children_settled', 'normal_user_token_verified',
+                    'cli_no_window_rejected', 'stable_visible_window', 'event_loop_responded',
+                    'normal_close_exit_zero', 'width', 'height', 'error',
+                    'physical_device_opened', 'standard_user_consent_qualified',
+                    'pixels_or_interaction_qualified'}
+        if (not isinstance(report, dict) or set(report) != expected
+                or any(type(report[name]) is not bool for name in expected - {'width', 'height', 'error'})
+                or any(report[name] is not False for name in
+                       ('physical_device_opened', 'standard_user_consent_qualified', 'pixels_or_interaction_qualified'))):
+            raise RuntimeError('invalid GUI observer report; cleanup state unknown')
+        self.settled = report['children_settled']
+        if (result.returncode or report['error'] is not None
+                or not all(report[name] for name in
+                           ('success', 'children_settled', 'normal_user_token_verified',
+                            'cli_no_window_rejected', 'stable_visible_window',
+                            'event_loop_responded', 'normal_close_exit_zero'))
+                or type(report['width']) is not int or type(report['height']) is not int
+                or not (700 <= report['width'] <= 8192 and 620 <= report['height'] <= 8192)):
+            error = report['error'] if isinstance(report['error'], str) else 'incomplete observation'
+            raise RuntimeError('owned GUI startup was not qualified: ' + error[:512])
+        return report
+
+
 def package_input(directory, native, hashes, version):
     report_path = directory / 'package.json'
     if directory.is_symlink() or report_path.is_symlink() or report_path.stat().st_size > 16384:
@@ -246,12 +283,14 @@ def probe():
         raise RuntimeError('cannot resolve Windows Installer executable')
     msiexec = Path(buffer.value) / 'msiexec.exe'
     installer = OwnedInstaller(msiexec)
+    gui = OwnedGui()
     failures = []
     try:
         status = installer.run('/i', msi, inputs / 'install.log')
         if status or native.msi.MsiQueryProductStateW(code) != 5:  # INSTALLSTATE_DEFAULT
             raise RuntimeError(f'owned MSI installation did not complete successfully ({status})')
         identities = observe_installed(native, directory, menu, hashes, version, code)
+        gui_startup = gui.observe()
         peer_log = inputs / 'same-version-refusal.log'
         status = installer.run('/i', peer, peer_log)
         same_version_refusal(status, peer_log)
@@ -271,7 +310,7 @@ def probe():
     except Exception as error:
         failures.append(error)
     finally:
-        if installer.completed:
+        if installer.completed and gui.settled:
             try:
                 if native.msi.MsiQueryProductStateW(peer_code) != -1:
                     raise RuntimeError('peer registration is ambiguous; refuse cleanup')
@@ -289,6 +328,8 @@ def probe():
                     raise RuntimeError('owned MSI left payload behind; no recursive cleanup attempted')
             except Exception as error:
                 failures.append(error)
+        elif not gui.settled:
+            failures.append(RuntimeError('GUI child completion unknown; refuse concurrent uninstall'))
     if failures:
         raise ExceptionGroup('owned Windows package lifecycle failed', failures)
     return {'commit': os.environ.get('GITHUB_SHA'), 'package_sha256': digest(msi),
@@ -296,6 +337,7 @@ def probe():
             'installed_payload_verified': True, 'installed_helper_trust_verified': True,
             'advertised_shortcut_target_verified': True, 'uninstall_verified': True,
             'same_version_peer_refused': True, 'missing_license_repaired': True,
+            'installed_gui_startup': gui_startup,
             'standard_user_consent_qualified': False, 'shortcut_launch_qualified': False,
             'upgrade_rollback_qualified': False, 'physical_device_opened': False,
             'hardware_qualified': False}
