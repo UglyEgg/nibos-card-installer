@@ -306,8 +306,13 @@ def probe():
         native.check(native.adv.LogonUserW(name, '.', password, 2, 0, C.byref(token)), 'owned interactive logon')
         C.memset(C.addressof(password), 0, C.sizeof(password))
         buffer = C.create_unicode_buffer(32768)
-        if native.userenv.CreateProfile(sid, name, buffer, len(buffer)) < 0:
-            raise RuntimeError('new owned profile creation failed')
+        profile_status = native.userenv.CreateProfile(sid, name, buffer, len(buffer))
+        if profile_status < 0:
+            raise RuntimeError('new owned profile creation failed; HRESULT '
+                + f'0x{profile_status & 0xffffffff:08x}'
+                + '; same-SID profile registry present=' + str(registry_value(sid) is not None)
+                + '; expected profile directory present=' + str(os.path.lexists(expected_profile))
+                + '; returned profile path present=' + str(bool(buffer.value)))
         profile = Path(buffer.value)
         if profile != expected_profile or registry_value(sid) != profile:
             raise RuntimeError('new owned profile identity is unexpected')
