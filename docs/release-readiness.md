@@ -88,7 +88,30 @@ the Linux GUI privilege trade-off. Hosted-feed maintenance, storage/write/boot a
 qualification remain pending. Signed image
 digest metadata belongs in a separately agreed upstream release-format change.
 
-## Latest native checkpoint
+## Current software qualification checkpoint
+
+Candidate `976b4a1` passed the [four-platform software and current-image checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351666),
+including both official beta 5 editions and independent expanded-image checks.
+Its [AppImage construction and packaged CLI checks](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555)
+also passed on the Ubuntu 24.04 build baseline. This does not establish older
+Linux compatibility, FUSE execution or installed Flatpak portal/helper behavior.
+The exported Flatpak evidence retains its earlier `4af5435` source identity.
+
+The [Windows owned MSI fixture](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745360755)
+passed install, production helper trust, shortcut-target resolution, same-version
+peer refusal, license repair and uninstall at `976b4a1`. The
+[Mac owned package fixture](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52751825452)
+passed installation, protected-source checks, native-window startup and cleanup
+on Intel and ARM at `6c4b6f9`. These exact-candidate observations do not qualify
+ordinary consent dialogs, interactive controls, removable readers or boot.
+
+Windows GUI startup under a restricted normal-user token is undergoing a separate
+hosted check. Native Windows/Mac card operations remain disabled. The next full
+image and external hardware gates are tracked in the
+[three-platform plan](platform-release-plan.md); no larger virtual-media test is
+authorized by the existing 64 MiB fixture approval.
+
+## Earlier native checkpoints
 
 The `native-install-stream` checkpoint `8fc46a5` passed the four-platform
 [software run 48718985320](https://github.com/UglyEgg/nibos-card-installer/actions/runs/48718985320)

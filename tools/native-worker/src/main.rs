@@ -34,6 +34,8 @@ pub mod platform;
 #[path = "../../../src/platform/sector_io.rs"]
 pub mod sector_io;
 #[cfg(windows)]
+mod windows_gui;
+#[cfg(windows)]
 #[path = "../../../src/platform/windows_helper_entry.rs"]
 pub mod windows_helper_entry;
 #[cfg(windows)]
@@ -64,6 +66,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             })?;
         println!("{report}");
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--ci-installed-gui-window" {
+        let report = windows_gui::run();
+        println!("{}", serde_json::to_string(&report)?);
+        if !report.success {
+            return Err(
+                io::Error::other("owned GUI observation failed; consult bounded report").into(),
+            );
+        }
         return Ok(());
     }
     #[cfg(windows)]

@@ -118,7 +118,11 @@ perform no discovery, helper authorization, card writes or mounts. The workflow
 retains exact tool identities, final AppImage hash and actual ELF/glibc metadata.
 It publishes a development workflow artifact only, never a GitHub Release.
 
-This new construction gate is pending native results. Ubuntu 24.04 is its build
+This construction gate passed for `976b4a1` in
+[run 52745351555](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555).
+The downloaded workflow artifact digest and enclosed AppImage checksum were
+verified independently. The packaged entry point inspected both beta 5 editions
+and rejected wrong checksums. Ubuntu 24.04 is its build
 baseline, not a claim of support for older glibc installations or a complete
 Linux desktop matrix. FUSE execution, graphical desktop integration, license and
 bundled-library audit, installation of the narrow host components, interactive
