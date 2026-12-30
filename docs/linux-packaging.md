@@ -126,6 +126,17 @@ perform no discovery, helper authorization, card writes or mounts. The workflow
 retains exact tool identities, final AppImage hash and actual ELF/glibc metadata.
 It publishes a development workflow artifact only, never a GitHub Release.
 
+For a read-only packaged startup check when FUSE is unavailable, use the
+runtime's extract-and-run mode:
+
+```sh
+APPIMAGE_EXTRACT_AND_RUN=1 ./nibos-card-installer-linux-x86_64-development.AppImage --build-info
+```
+
+The current packaged CLI has passed this mode in the Fedora development
+environment. Normal FUSE startup and graphical desktop behavior require their
+own checks.
+
 This construction gate passed for `976b4a1` in
 [run 52745351555](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745351555).
 The downloaded workflow artifact digest and enclosed AppImage checksum were

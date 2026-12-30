@@ -11,6 +11,9 @@ on:
         default: false
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   namespace:
     name: Owned installed namespace (${{ matrix.os }})
@@ -123,11 +126,38 @@ jobs:
           python tools/build_macos_package.py --bundle out/macos-package-input/nibos-card-installer.app --output out/macos-package-fixture
       - name: Install only the new owned app/helper package, inspect it and remove its owned payload and receipts
         run: python tools/native/macos_package_probe.py --run-owned-package-fixture --confirm-disposable-host > package-lifecycle-result.json
+      - name: Bind the retained package to this successful lifecycle
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          folder=Path('out/macos-package-fixture')
+          report=json.loads((folder/'package.json').read_bytes())
+          result=json.loads(Path('package-lifecycle-result.json').read_bytes())
+          name=Path(report['package'])
+          assert name.name==report['package'] and name.suffix=='.pkg'
+          package=folder/name
+          assert not package.is_symlink() and package.is_file()
+          with package.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          assert result['commit']==os.environ['GITHUB_SHA']
+          assert digest==report['sha256']==result['package_sha256']
+          assert all(result[k] is True for k in ('native_package_installed','installed_payload_verified','owned_payload_and_receipts_removed'))
+          PY
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: package-lifecycle-result-${{ matrix.os }}
           path: package-lifecycle-result.json
+      - name: Retain the exact development package tested by this lifecycle
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: macos-lifecycle-development-package-${{ matrix.os }}
+          path: |
+            out/macos-package-fixture/*.pkg
+            out/macos-package-fixture/package.json
+            package-lifecycle-result.json
+          if-no-files-found: error
   windows-package:
     name: Owned Windows MSI
     if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-helper-install-approved' || github.ref == 'refs/heads/native-windows-package-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
@@ -170,11 +200,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows peer package assembly failed' }
       - name: Install owned MSI, observe unelevated GUI, reject peer, repair license and uninstall
         run: python tools/native/windows_package_probe.py --run-owned-package-fixture --confirm-disposable-host > windows-package-lifecycle-result.json
+      - name: Bind the retained MSI to this successful lifecycle
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          folder=Path('out/windows-package')
+          report=json.loads((folder/'package.json').read_bytes())
+          result=json.loads(Path('windows-package-lifecycle-result.json').read_bytes())
+          name=Path(report['package'])
+          assert name.name==report['package'] and name.suffix=='.msi'
+          package=folder/name
+          assert not package.is_symlink() and package.is_file()
+          with package.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          assert result['commit']==os.environ['GITHUB_SHA']
+          assert digest==report['sha256']==result['package_sha256']
+          assert all(result[k] is True for k in ('installed_payload_verified','installed_helper_trust_verified','uninstall_verified'))
+          PY
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: windows-package-lifecycle-result
           path: windows-package-lifecycle-result.json
+      - name: Retain the exact development MSI tested by this lifecycle
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: windows-lifecycle-development-package
+          path: |
+            out/windows-package/*.msi
+            out/windows-package/package.json
+            windows-package-lifecycle-result.json
+          if-no-files-found: error
   helpers:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/native-helper-install-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:

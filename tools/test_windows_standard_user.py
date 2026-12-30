@@ -15,6 +15,35 @@ spec.loader.exec_module(fixture)
 
 
 class StandardUserTests(unittest.TestCase):
+    def test_actual_child_access_uses_only_the_owned_unelevated_child_token(self):
+        native=self.control_native()
+        native.observer_access=Mock(return_value={'new_user_desktop_window_access_verified':False})
+        def opened(process,rights,result):
+            result._obj.value=202
+            return True
+        native.adv.OpenProcessToken.side_effect=opened
+        result=native.child_observer_access(101,Path('fixed-built-observer.exe'),'owned-sid')
+        self.assertFalse(result['new_user_desktop_window_access_verified'])
+        native.token_identity.assert_called_once_with(101)
+        self.assertEqual(native.adv.OpenProcessToken.call_args.args[:2],(101,0xa))
+        actual_token=native.observer_access.call_args.args[0]
+        self.assertEqual(actual_token.value,202)
+        native.kernel.CloseHandle.assert_called_once_with(actual_token)
+        native.observer_access.side_effect=RuntimeError('context restoration unknown')
+        native.kernel.CloseHandle.reset_mock()
+        with self.assertRaisesRegex(RuntimeError,'context restoration unknown'):
+            native.child_observer_access(101,Path('fixed-built-observer.exe'),'owned-sid')
+        native.kernel.CloseHandle.assert_called_once()
+
+    def test_foreign_or_elevated_child_never_reaches_access_impersonation(self):
+        for identity in [('foreign-sid',False),('owned-sid',True)]:
+            native=self.control_native(identity=identity)
+            native.observer_access=Mock()
+            with self.assertRaisesRegex(RuntimeError,'foreign or elevated'):
+                native.child_observer_access(101,Path('fixed-built-observer.exe'),'owned-sid')
+            native.adv.OpenProcessToken.assert_not_called()
+            native.observer_access.assert_not_called()
+
     def test_read_execute_access_does_not_imply_interactive_object_access(self):
         for station,desktop in ((0,105),(104,0),(0,0)):
             native=self.control_native()

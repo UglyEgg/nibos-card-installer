@@ -285,6 +285,24 @@ class Native:
             if not self.context_safe:
                 raise RuntimeError('original thread context restoration unknown; no account cleanup or child launch')
 
+    def child_observer_access(self,process,worker,sid):
+        """Additional read-only observation of the exact owned suspended child.
+
+        A native launch may use a different logon context. Do not infer the
+        child's access from the original LogonUser token, or alter either DACL.
+        This diagnostic does not replace the existing launch refusal gate.
+        """
+        if self.token_identity(process)!=(sid,False):
+            raise RuntimeError('refuse access observation for a foreign or elevated child')
+        token=PTR()
+        # TOKEN_QUERY | TOKEN_DUPLICATE, required to impersonate a primary token
+        # for read-only access checks. No privilege or token adjustment rights.
+        self.check(self.adv.OpenProcessToken(process,0xa,C.byref(token)), 'owned child access token open')
+        try:
+            return self.observer_access(token,worker)
+        finally:
+            self.check(self.kernel.CloseHandle(token),'owned child access token close')
+
     def desktop_names(self):
         # Borrowed current objects: do not close, switch or change permissions.
         station=self.user.GetProcessWindowStation()
@@ -505,6 +523,8 @@ def probe():
         # AFTER that documented transition, still BEFORE any child instruction.
         interactive=native.observer_access(token,worker)
         print('OWNED_OBSERVER_SUSPENDED_ACCESS='+json.dumps(interactive,sort_keys=True),file=sys.stderr)
+        actual_child=native.child_observer_access(info.process,worker,sid)
+        print('OWNED_ACTUAL_CHILD_ACCESS='+json.dumps(actual_child,sort_keys=True),file=sys.stderr)
         if any(interactive.get(k) is not True for k in ('new_user_read_execute_access_verified',
                 'new_user_station_metadata_access_verified','new_user_desktop_window_access_verified')):
             raise RuntimeError('new user lacks inherited interactive-object access; suspended observer not resumed')
