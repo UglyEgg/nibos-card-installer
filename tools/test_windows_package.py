@@ -35,15 +35,17 @@ class WindowsPackageTests(unittest.TestCase):
     def test_native_pe_architecture_rejects_other_architectures_and_truncation(self):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'fixture.exe'
-            valid = bytearray(90)
+            valid = bytearray(158)
             valid[:2] = b'MZ'
             struct.pack_into('<I', valid, 60, 64)
             valid[64:68] = b'PE\0\0'
             struct.pack_into('<H', valid, 68, 0x8664)
             valid[88:90] = b'\x0b\x02'
+            valid[156:158] = b'\x02\x00'
             binary.write_bytes(valid)
             package.pe_x64(binary)
-            for bad in (valid[:89], b'not a PE', valid[:68] + b'\x64\xaa' + valid[70:]):
+            for bad in (valid[:157], b'not a PE', valid[:68] + b'\x64\xaa' + valid[70:],
+                        valid[:156] + b'\x03\x00'):
                 binary.write_bytes(bad)
                 with self.assertRaises(ValueError):
                     package.pe_x64(binary)

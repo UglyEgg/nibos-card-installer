@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::{Context, Result, bail, ensure};
 use nibos_card_installer::image::{CheckedImage, Edition, checksum_for_cancellable, inspect};
 use nibos_card_installer::provision;

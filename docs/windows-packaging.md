@@ -17,7 +17,7 @@ write Program Files; each card operation has its separate helper authorization.
 The GUI explicitly embeds `asInvoker` with `uiAccess=false`. Assembly extracts
 the actual PE manifest with the Windows SDK and rejects a missing, elevated or
 ambiguous execution-level declaration. This is a manifest check, not a test of
-the ordinary-user desktop or UAC dialog. Both binaries must be x64 PE32+, report
+the ordinary-user desktop or UAC dialog. Both binaries must be x64 PE32+ GUI-subsystem executables, report
 the matching version and use a static CRT; the builder rejects development
 self-helper builds. `standalone-core` statically links the XZ dependency.
 

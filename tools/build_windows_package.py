@@ -40,9 +40,11 @@ def pe_x64(path):
         if not 64 <= offset <= 1024 * 1024:
             raise ValueError('invalid PE header offset')
         f.seek(offset)
-        header = f.read(26)
-    if len(header) != 26 or header[:4] != b'PE\0\0' or struct.unpack_from('<H', header, 4)[0] != 0x8664 or header[24:] != b'\x0b\x02':
-        raise ValueError('package inputs must be native x64 PE32+ executables')
+        header = f.read(94)
+    if (len(header) != 94 or header[:4] != b'PE\0\0'
+            or struct.unpack_from('<H', header, 4)[0] != 0x8664
+            or header[24:26] != b'\x0b\x02' or header[92:94] != b'\x02\x00'):
+        raise ValueError('package inputs must be native x64 PE32+ GUI-subsystem executables')
 
 
 def validate_identity(gui, helper, version):
