@@ -12,12 +12,19 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <stdio.h>
+static int fixture_status(const char *stage, int code) {
+    // stage is a compile-time fixture label, code a numeric status only.
+    // Never send forms, buffers, OS messages or arbitrary strings to diagnostics.
+    fprintf(stderr, "NIBOS_OPERATION_META={\"stage\":\"%s\",\"code\":%d}\n", stage, code);
+    return code;
+}
 
 static void require_hosted(void) {
     const char *actions = getenv("GITHUB_ACTIONS");
     const char *runner = getenv("RUNNER_ENVIRONMENT");
-    assert(actions && !strcmp(actions, "true"));
-    assert(runner && !strcmp(runner, "github-hosted"));
+    int code = actions && !strcmp(actions, "true") && runner && !strcmp(runner, "github-hosted") ? 0 : EACCES;
+    assert(fixture_status("hosted", code) == 0);
 }
 static void wipe_fixture(void *raw, size_t length) {
     volatile uint8_t *p = raw;
@@ -47,18 +54,18 @@ static int issue_fixture_right(void) {
     AuthorizationRights *granted = NULL;
     AuthorizationExternalForm external = {{0}};
     int result = EIO;
-    if (AuthorizationCreate(NULL, kAuthorizationEmptyEnvironment,
-            kAuthorizationFlagDefaults, &authorization) != errAuthorizationSuccess) goto cleanup;
+    if (fixture_status("authorization_create", AuthorizationCreate(NULL, kAuthorizationEmptyEnvironment,
+            kAuthorizationFlagDefaults, &authorization)) != errAuthorizationSuccess) goto cleanup;
     AuthorizationItem item = {"system.privilege.admin", 0, NULL, 0};
     AuthorizationRights rights = {1, &item};
     // Root fixture only: require a real right from the OS without interaction.
     // Whether this works on a hosted OS is a measured assumption, never a skip.
-    if (AuthorizationCopyRights(authorization, &rights, kAuthorizationEmptyEnvironment,
-            kAuthorizationFlagExtendRights, &granted) != errAuthorizationSuccess) goto cleanup;
+    if (fixture_status("authorization_right", AuthorizationCopyRights(authorization, &rights, kAuthorizationEmptyEnvironment,
+            kAuthorizationFlagExtendRights, &granted)) != errAuthorizationSuccess) goto cleanup;
     if (!granted || granted->count != 1 || !granted->items
         || !granted->items[0].name || strcmp(granted->items[0].name, item.name)) goto cleanup;
-    if (AuthorizationMakeExternalForm(authorization, &external) != errAuthorizationSuccess) goto cleanup;
-    if (exact_bytes(STDOUT_FILENO, &external, sizeof(external), 1)) goto cleanup;
+    if (fixture_status("authorization_external", AuthorizationMakeExternalForm(authorization, &external)) != errAuthorizationSuccess) goto cleanup;
+    if (fixture_status("form_write", exact_bytes(STDOUT_FILENO, &external, sizeof(external), 1))) goto cleanup;
     wipe_fixture(&external, sizeof(external));
     // Parent closes the acknowledgement pipe after the receiver exits. Keep
     // ownership through its session, then revoke even on EOF, timeout or error.
@@ -69,8 +76,9 @@ static int issue_fixture_right(void) {
     }
 cleanup:
     wipe_fixture(&external, sizeof(external));
-    if (granted && AuthorizationFreeItemSet(granted) != errAuthorizationSuccess) result = EIO;
-    if (authorization && AuthorizationFree(authorization, kAuthorizationFlagDestroyRights) != errAuthorizationSuccess) result = EIO;
+    fixture_status("issuer_ack", result);
+    if (granted && fixture_status("authorization_items_release", AuthorizationFreeItemSet(granted)) != errAuthorizationSuccess) result = EIO;
+    if (authorization && fixture_status("authorization_release", AuthorizationFree(authorization, kAuthorizationFlagDestroyRights)) != errAuthorizationSuccess) result = EIO;
     return result;
 }
 typedef struct {
@@ -140,10 +148,10 @@ static void fixture_descriptor_operation(int abandon) {
     struct stat input;
     assert(fstat(STDIN_FILENO, &input) == 0 && S_ISFIFO(input.st_mode));
     uint8_t form[32] = {0};
-    assert(exact_bytes(STDIN_FILENO, form, sizeof(form), 0) == 0);
+    assert(fixture_status("form_read", exact_bytes(STDIN_FILENO, form, sizeof(form), 0)) == 0);
     Monitor monitor = {0}; void *operation = NULL; int fd = -1;
-    assert(nibos_macos_operation_begin(form, sizeof(form),
-        (NibosPeerMonitor){&monitor, lost, released}, &operation, &fd) == 0);
+    assert(fixture_status("operation_begin", nibos_macos_operation_begin(form, sizeof(form),
+        (NibosPeerMonitor){&monitor, lost, released}, &operation, &fd)) == 0);
     assert(operation && fd >= 0);
     int descriptor_flags = fcntl(fd, F_GETFD);
     assert(descriptor_flags >= 0 && (descriptor_flags & FD_CLOEXEC));
@@ -158,9 +166,9 @@ static void fixture_descriptor_operation(int abandon) {
     assert(exact_bytes(fd, bytes, sizeof(bytes), 1) == 0);
     struct pollfd pending = {fd, POLLIN, 0};
     assert(poll(&pending, 1, 50) == 0);
-    assert(nibos_macos_operation_activate(operation) == 0);
+    assert(fixture_status("operation_activate", nibos_macos_operation_activate(operation)) == 0);
     uint8_t echoed[32] = {0};
-    assert(exact_bytes(fd, echoed, sizeof(echoed), 0) == 0);
+    assert(fixture_status("echo_read", exact_bytes(fd, echoed, sizeof(echoed), 0)) == 0);
     assert(!memcmp(bytes, echoed, sizeof(bytes)));
     if (abandon) {
         // Exceed the bootstrap's five-second deadline while an operation is
@@ -176,7 +184,7 @@ static void fixture_descriptor_operation(int abandon) {
         // A full close, not SHUT_WR: any hidden publication/encoding alias would
         // keep the worker's final read alive and prevent successful finish.
         assert(close(fd) == 0);
-        assert(nibos_macos_operation_finish(operation) == 0);
+        assert(fixture_status("operation_finish", nibos_macos_operation_finish(operation)) == 0);
     }
     assert(atomic_load(&monitor.released) == 1);
     // Claim destruction must make the same external form unusable. In the
@@ -187,7 +195,8 @@ static void fixture_descriptor_operation(int abandon) {
         int code = nibos_macos_operation_begin(form, sizeof(form),
             (NibosPeerMonitor){&replay, lost, released}, &again, &replay_fd);
         assert(!again && replay_fd == -1 && atomic_load(&replay.released) == 1);
-        if (code == EAUTH) break;
+        if (code == EAUTH) { fixture_status("operation_replay", code); break; }
+        if (code != EBUSY) fixture_status("operation_replay", code);
         assert(code == EBUSY && abandon && attempt < 99);
         struct timespec delay = {0, 20000000}; assert(nanosleep(&delay, NULL) == 0);
     }

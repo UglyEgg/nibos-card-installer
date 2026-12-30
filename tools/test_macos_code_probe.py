@@ -31,6 +31,24 @@ class CodeGuardTests(unittest.TestCase):
                     probe.probe()
                 command.assert_not_called()
 
+    def test_operation_diagnostics_do_not_echo_unrelated_output(self):
+        raw = (b'private diagnostic that must never be returned\n'
+            b'NIBOS_OPERATION_META={"stage":"operation_begin","code":80}\n')
+        self.assertEqual(probe.operation_metadata(raw), [{'stage': 'operation_begin', 'code': 80}])
+
+    def test_operation_diagnostics_reject_unbounded_or_unqualified_observations(self):
+        for raw in (
+            b'x' * 16385,
+            b'NIBOS_OPERATION_META=not-json',
+            b'NIBOS_OPERATION_META={"stage":"secret-value","code":0}',
+            b'NIBOS_OPERATION_META={"stage":"operation_begin","code":true}',
+            b'NIBOS_OPERATION_META={"stage":"operation_begin","code":2147483648}',
+            b'NIBOS_OPERATION_META={"stage":"operation_begin","code":0,"extra":"secret"}',
+            b'NIBOS_OPERATION_META={"stage":"operation_begin","code":0}\n' * 33,
+        ):
+            with self.assertRaises(RuntimeError):
+                probe.operation_metadata(raw)
+
     def test_fixture_builder_rejects_wrong_platform_before_output(self):
         with patch.object(fixtures.sys, 'platform', 'linux'), patch.object(Path, 'mkdir') as mkdir, patch.object(fixtures.subprocess, 'run') as run:
             with self.assertRaises(RuntimeError):

@@ -38,6 +38,36 @@ def file_identity(path):
     return value.st_dev, value.st_ino, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+OPERATION_STAGES = frozenset({
+    'hosted', 'code_open', 'code_self', 'code_release', 'authorization_create',
+    'authorization_right', 'authorization_external', 'form_write', 'form_read',
+    'issuer_ack', 'authorization_items_release', 'authorization_release',
+    'operation_begin', 'operation_activate', 'echo_read', 'operation_finish',
+    'operation_replay',
+})
+
+
+def operation_metadata(output):
+    """Whitelist numeric fixture observations; never return raw process output."""
+    if len(output) > 16384:
+        raise RuntimeError('owned operation diagnostics exceeded their bound')
+    result = []
+    for line in output.splitlines():
+        if not line.startswith(b'NIBOS_OPERATION_META='):
+            continue
+        try:
+            value = json.loads(line.split(b'=', 1)[1])
+            valid = (type(value) is dict and set(value) == {'stage', 'code'}
+                and value['stage'] in OPERATION_STAGES and type(value['code']) is int
+                and -(2**31) <= value['code'] < 2**31 and len(result) < 32)
+        except (ValueError, TypeError):
+            valid = False
+        if not valid:
+            raise RuntimeError('owned operation diagnostics failed validation')
+        result.append(value)
+    return result
+
+
 def authorized_byte_operation(executable, abandon):
     """A fresh root fixture grant, anonymous-pipe transfer, then explicit revoke.
 
@@ -48,35 +78,50 @@ def authorized_byte_operation(executable, abandon):
         'RUNNER_ENVIRONMENT=github-hosted', str(executable), '--issue-fixture-right'],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     receiver = None
-    success = False
+    failures = []
     try:
         receiver = subprocess.Popen([str(executable),
             '--abandon-descriptor-operation' if abandon else '--descriptor-operation'],
             stdin=issuer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         issuer.stdout.close()  # Only the pinned receiver retains the read end.
         output, errors = receiver.communicate(timeout=30)
-        if receiver.returncode or output or len(errors) > 16384:
-            raise RuntimeError('owned descriptor receiver failed; diagnostic output withheld')
-        # Return acknowledgement only after the entire receiver session, replay
-        # refusal and monitor cleanup have completed. The issuer always revokes.
+        metadata = operation_metadata(errors)
+        if receiver.returncode or output:
+            raise RuntimeError('owned descriptor receiver failed: ' + json.dumps({
+                'exit': receiver.returncode, 'observations': metadata}))
+        # Return acknowledgement only after receiver cleanup and replay refusal.
         issuer.stdin.write(b'D'); issuer.stdin.flush()
-        success = True
+    except Exception as error:
+        failures.append(error)
     finally:
         if receiver is not None and receiver.poll() is None:
-            receiver.terminate()  # Only our byte-only controller, never the helper.
             try:
-                receiver.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                receiver.kill(); receiver.wait(timeout=5)
-        issuer.stdout.close()
-        issuer.stdin.close()  # EOF also triggers revocation after receiver failure.
-        issuer.wait(timeout=70)  # Issuer has its own 60-second revocation deadline.
-        errors = issuer.stderr.read(16385)
-        issuer.stderr.close()
-        if issuer.returncode or len(errors) > 16384:
-            raise RuntimeError('owned fixture right creation or revocation failed; output withheld')
-    if not success:
-        raise RuntimeError('owned descriptor operation did not complete')
+                receiver.terminate()  # Byte-only controller, never the helper.
+                try:
+                    receiver.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    receiver.kill(); receiver.wait(timeout=5)
+            except Exception as error:
+                failures.append(error)
+        # Each cleanup is attempted even when an earlier pipe close failed.
+        for stream in (issuer.stdout, issuer.stdin):
+            try:
+                stream.close()  # EOF also requests issuer revocation on failure.
+            except Exception as error:
+                failures.append(error)
+        try:
+            issuer.wait(timeout=70)  # Issuer's own revocation deadline is 60s.
+            metadata = operation_metadata(issuer.stderr.read(16385))
+            if issuer.returncode:
+                raise RuntimeError('owned fixture right issuer failed: ' + json.dumps({
+                    'exit': issuer.returncode, 'observations': metadata}))
+        except Exception as error:
+            failures.append(error)
+        finally:
+            issuer.stderr.close()
+    if failures:
+        raise ExceptionGroup('owned descriptor operation or revocation failed', failures)
+
 
 
 def probe():

@@ -36,10 +36,10 @@ int main(int argc, const char **argv) {
     struct rlimit no_core = {0, 0}; assert(setrlimit(RLIMIT_CORE, &no_core) == 0);
     assert(signal(SIGPIPE, SIG_IGN) != SIG_ERR);
     void *owner = 0;
-    assert(nibos_macos_code_open(&owner) == 0 && owner);
-    assert(nibos_macos_code_check_self(owner, NIBOS_TEST_ROLE) == 0);
+    assert(fixture_status("code_open", nibos_macos_code_open(&owner)) == 0 && owner);
+    assert(fixture_status("code_self", nibos_macos_code_check_self(owner, NIBOS_TEST_ROLE)) == 0);
     assert(nibos_macos_code_check_self(owner, 1 - NIBOS_TEST_ROLE) == EACCES);
-    assert(nibos_macos_code_release(owner) == 0);
+    assert(fixture_status("code_release", nibos_macos_code_release(owner)) == 0);
     if (argc == 2) {
         if (NIBOS_TEST_ROLE == 1 && !strcmp(argv[1], "--native-service")) {
             assert(geteuid() == 0);
