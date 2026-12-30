@@ -98,7 +98,12 @@ impl AnonymousStream {
     fn finish<T>(&self, result: Result<T>) -> Result<T> {
         if result.is_err() {
             self.state.valid.store(false, Ordering::SeqCst);
-            let _ = self.socket.shutdown(Shutdown::Both);
+            let shutdown = self.socket.shutdown(Shutdown::Both);
+            #[cfg(test)]
+            if let Err(error) = &shutdown {
+                eprintln!("ANON_META shutdown_error={:?}", error.raw_os_error());
+            }
+            let _ = shutdown;
         }
         result
     }
@@ -342,7 +347,7 @@ mod tests {
             vec![0, 0],
             vec![0, 0, 0, 1, b'x'],
         ];
-        for bytes in frames {
+        for (index, bytes) in frames.into_iter().enumerate() {
             let (channel, mut peer) = pair();
             let mut reader = channel.reader(Arc::new(AtomicBool::new(false))).unwrap();
             peer.write_all(&bytes).unwrap();
@@ -350,7 +355,9 @@ mod tests {
             assert!(reader.receive::<serde_json::Value>().is_err());
             let mut writer = channel;
             assert!(writer.send(&true).is_err());
-            assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+            let observed = peer.read(&mut [0]);
+            eprintln!("ANON_META invalid_frame={index} peer_read={observed:?}");
+            assert_eq!(observed.unwrap(), 0);
         }
     }
     #[test]
@@ -396,14 +403,17 @@ mod tests {
         );
         let message = "a".repeat(90_000);
         let start = Instant::now();
-        assert!(
-            channel
-                .send_with_idle(&message, Duration::from_millis(100))
-                .is_err()
+        let failure = channel
+            .send_with_idle(&message, Duration::from_millis(100))
+            .unwrap_err();
+        eprintln!(
+            "ANON_META backpressure_error={failure:#} elapsed_ms={}",
+            start.elapsed().as_millis()
         );
         assert!(start.elapsed() < Duration::from_secs(2));
         let mut bytes = Vec::new();
         peer.read_to_end(&mut bytes).unwrap();
+        eprintln!("ANON_META backpressure_bytes={}", bytes.len());
         assert!(bytes.len() >= 4);
         assert_eq!(u32::from_be_bytes(bytes[..4].try_into().unwrap()), 90_002);
         assert!(
