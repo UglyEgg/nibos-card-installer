@@ -216,6 +216,37 @@ class NativeStartupControlTests(unittest.TestCase):
         self.assertEqual(arguments[4], 0x08000404)
         self.assertEqual(Path(arguments[2]), fixture.ROOT / 'out/windows-logon-control/control.exe')
 
+    def test_fixed_dependency_controls_do_not_qualify_user32_or_a_window(self):
+        source = (fixture.ROOT / 'tools/native/windows_logon_control.c').read_text()
+        self.assertIn('L"win32u.dll"', source)
+        self.assertIn('L"gdi32.dll"', source)
+        self.assertIn('NULL, LOAD_LIBRARY_SEARCH_SYSTEM32', source)
+        for mode in ('win32u', 'gdi32'):
+            native = self.native()
+            result = self.invoke(native, marker=b'entered\nmodule-loaded\ndone\n', mode=mode)
+            self.assertTrue(result['native_c_control_completed'])
+            self.assertFalse(result['user32_dynamic_load_completed'])
+            self.assertFalse(result['current_visible_desktop_verified'])
+            self.assertFalse(result['installed_gui_tested'])
+            args = native.adv.CreateProcessWithTokenW.call_args.args
+            self.assertEqual(Path(args[2]).name, mode + '-control.exe')
+            self.assertEqual(args[4], 0x08000404)
+            native.kernel.TerminateProcess.assert_not_called()
+
+    def test_dependency_timeout_cannot_settle_child_or_reach_later_controls(self):
+        for mode in ('win32u', 'gdi32'):
+            native = self.native(wait=258)
+            with self.assertRaisesRegex(RuntimeError, 'completion unknown'):
+                self.invoke(native, mode=mode)
+            self.assertFalse(self.state['settled'])
+            native.kernel.TerminateProcess.assert_not_called()
+
+    def test_arbitrary_dependency_name_is_rejected_before_process_creation(self):
+        native = self.native()
+        with self.assertRaisesRegex(RuntimeError, 'unsupported fixed native'):
+            self.invoke(native, mode='arbitrary.dll')
+        native.adv.CreateProcessWithTokenW.assert_not_called()
+
     def test_unknown_resumed_native_control_never_kills_or_claims_completion(self):
         native = self.native(wait=258)
         with self.assertRaisesRegex(RuntimeError, 'completion unknown'): self.invoke(native)

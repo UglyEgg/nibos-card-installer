@@ -312,6 +312,8 @@ class Native:
     def native_startup_control(self, token, environment, system, sid, grant, temporary, nonce, state, mode='full'):
         """Fixed MSVC /MT control separates native startup from the Rust observer."""
         variants = {'kernel': ('kernel-control.exe', 'nibos-c-kernel-startup-', b'entered\nkernel-only\ndone\n'),
+                    'win32u': ('win32u-control.exe', 'nibos-c-win32u-startup-', b'entered\nmodule-loaded\ndone\n'),
+                    'gdi32': ('gdi32-control.exe', 'nibos-c-gdi32-startup-', b'entered\nmodule-loaded\ndone\n'),
                     'loader': ('loader-control.exe', 'nibos-c-loader-startup-', b'entered\nbefore-user32-load\nuser32-load-returned\nuser32-loaded\ndone\n'),
                     'desktop': ('desktop-control.exe', 'nibos-c-desktop-startup-', b'entered\ndesktop\ndone\n'),
                     'full': ('control.exe', 'nibos-c-startup-', b'entered\ndesktop\nknown-folder\ndone\n')}
@@ -689,7 +691,7 @@ def probe():
                 access = native.read_security_access(token)
                 print('OWNED_READ_SECURITY_ACCESS='+json.dumps(access,sort_keys=True),file=sys.stderr)
                 require_read_security(access)
-            for control_mode in ('kernel', 'loader', 'desktop', 'full'):
+            for control_mode in ('kernel', 'win32u', 'gdi32', 'loader', 'desktop', 'full'):
                 control_state = {'settled': True}
                 settled = False
                 try:

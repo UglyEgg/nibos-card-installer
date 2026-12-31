@@ -276,3 +276,12 @@ by Microsoft's [EXCEPTION_RECORD contract](https://learn.microsoft.com/en-us/win
 Reinterpreting the retained numeric report corrects the sensor result; it does
 not rerun native code, establish absence of all access failures, qualify complete
 cleanup or resolve GUI startup. No further desktop rights have been added.
+
+The next bounded comparison checks fixed system `win32u.dll` and `gdi32.dll`
+loads in separate Kernel32-only control processes before repeating the User32
+control. Both keep the existing launch API, flags, fresh-user token and desktop
+grant. Names are compiled in and loading is restricted to System32. Actual
+system DLL dependency reports are retained separately from the control imports;
+a dependency load result does not establish that it can draw a window or that
+its dependencies are independent. Unknown child completion stops the sequence
+and prevents cleanup. Native results remain pending.
