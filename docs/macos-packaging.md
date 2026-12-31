@@ -149,3 +149,11 @@ Each retained package hash matches its successful installed lifecycle report.
 These unsigned development packages do not qualify Finder launch, interactive
 controls, normal consent, managed registration or card operations. See the [candidate checkpoint](platform-release-plan.md#current-candidate-checkpoint)
 for the remaining integration and external gates.
+
+A further installed-helper rejection control is prepared on the dedicated
+`native-macos-source-layout-approved` branch. It supplies a tiny, independently
+verified valid XZ stream whose sector-aligned content has no MBR/GPT, and requires
+a layout-specific terminal failure before native admission. This preserves the
+existing fixed absent targets, credential lifetime, protected namespace checks,
+terminal acknowledgement and cleanup. It adds no storage operation or release
+qualification; native results are pending.

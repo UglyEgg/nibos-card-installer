@@ -26,6 +26,21 @@ mod fixture {
         },
     };
     const SOURCE_HASH: &str = "944044fe482bc4e91085c15c5a923a1b9e02eac98d3bce04997d6dbecd2a5b8d";
+    // Valid CRC64 XZ of 64 KiB of sector-aligned zero bytes: no MBR/GPT.
+    const INVALID_LAYOUT_XZ: &[u8] = &[
+        0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0xe6, 0xd6, 0xb4, 0x46, 0x02, 0x00, 0x21,
+        0x01, 0x16, 0x00, 0x00, 0x00, 0x74, 0x2f, 0xe5, 0xa3, 0xe0, 0xff, 0xff, 0x00, 0x4c, 0x5d,
+        0x00, 0x00, 0x6f, 0xfd, 0xff, 0xff, 0xa3, 0xb7, 0xff, 0x47, 0x3e, 0x48, 0x15, 0x72, 0x39,
+        0x61, 0x51, 0xb8, 0x92, 0x28, 0xe6, 0xa3, 0x86, 0x07, 0xf9, 0xee, 0xe4, 0x1e, 0x82, 0xd3,
+        0x2f, 0xc5, 0x3a, 0x3c, 0x01, 0x4b, 0xb1, 0x7e, 0xc9, 0x8a, 0x8a, 0x4d, 0x2f, 0xa3, 0x0d,
+        0xd9, 0x7f, 0xa6, 0xe3, 0x8c, 0x23, 0x11, 0x53, 0xe0, 0x59, 0x18, 0xc5, 0x75, 0x8a, 0xe2,
+        0x77, 0xf8, 0xb6, 0x94, 0x7f, 0x0c, 0x6a, 0xc0, 0xde, 0x74, 0x49, 0x64, 0x5c, 0x9e, 0x3a,
+        0xd1, 0x00, 0x00, 0x5e, 0x65, 0x4f, 0x49, 0xca, 0x09, 0xaf, 0x26, 0x00, 0x01, 0x68, 0x80,
+        0x80, 0x04, 0x00, 0x00, 0x9f, 0xf7, 0x44, 0x7c, 0xb1, 0xc4, 0x67, 0xfb, 0x02, 0x00, 0x00,
+        0x00, 0x00, 0x04, 0x59, 0x5a,
+    ];
+    const INVALID_LAYOUT_HASH: &str =
+        "4a6f3a6d1bc59c6ba082915cfd64a2cc07ce863f053a935ff517692e88f4a690";
     #[repr(C)]
     struct Monitor {
         context: *const c_void,
@@ -189,6 +204,7 @@ mod fixture {
                 case,
                 "--wrong-digest"
                     | "--invalid-xz"
+                    | "--invalid-layout"
                     | "--cancel-upload"
                     | "--backup-absent-target"
                     | "--eject-absent-target"
@@ -278,13 +294,20 @@ mod fixture {
             session.finish()?;
             return finish_issuer(&mut input);
         }
-        let source_bytes = 4 * SOURCE_CHUNK;
+        let invalid_layout = case == "--invalid-layout";
+        let source_bytes = if invalid_layout {
+            INVALID_LAYOUT_XZ.len()
+        } else {
+            4 * SOURCE_CHUNK
+        };
         outgoing.send(Command::Begin {
             intent: Intent {
                 source: Source {
                     name: "dslot-ci-invalid-rg-ds-plus.img.xz".into(),
                     compressed_sha256: if case == "--wrong-digest" {
                         "0".repeat(64)
+                    } else if invalid_layout {
+                        INVALID_LAYOUT_HASH.into()
                     } else {
                         SOURCE_HASH.into()
                     },
@@ -301,15 +324,21 @@ mod fixture {
             },
         })?;
         outgoing.send(Command::<Choice>::Chunk {
-            bytes: vec![0x5a; SOURCE_CHUNK],
+            bytes: if invalid_layout {
+                INVALID_LAYOUT_XZ.to_vec()
+            } else {
+                vec![0x5a; SOURCE_CHUNK]
+            },
         })?;
         if case == "--cancel-upload" {
             outgoing.send(Command::<Choice>::Cancel {})?;
         } else {
-            for _ in 1..4 {
-                outgoing.send(Command::<Choice>::Chunk {
-                    bytes: vec![0x5a; SOURCE_CHUNK],
-                })?;
+            if !invalid_layout {
+                for _ in 1..4 {
+                    outgoing.send(Command::<Choice>::Chunk {
+                        bytes: vec![0x5a; SOURCE_CHUNK],
+                    })?;
+                }
             }
             outgoing.send(Command::<Choice>::End {})?;
         }
@@ -335,9 +364,11 @@ mod fixture {
             receipt.cleanup_completed && !receipt.card_may_be_incomplete && receipt.error.is_some(),
             "source fixture cleanup or non-mutation is unknown"
         );
-        if case == "--wrong-digest" || case == "--invalid-xz" {
+        if case == "--wrong-digest" || case == "--invalid-xz" || invalid_layout {
             let expected = if case == "--wrong-digest" {
                 "SHA-256"
+            } else if invalid_layout {
+                "missing MBR signature"
             } else {
                 "decompress image"
             };

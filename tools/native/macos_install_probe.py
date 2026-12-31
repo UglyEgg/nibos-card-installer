@@ -99,7 +99,7 @@ def probe():
         command(SUDO, '-n', '/bin/launchctl', 'bootstrap', 'system', job)
         bootstrapped = True
         expected_domain = {APP.name, authorizer.name, job.name}
-        for case in ('--wrong-digest', '--invalid-xz', '--cancel-upload', '--backup-absent-target', '--eject-absent-target'):
+        for case in ('--wrong-digest', '--invalid-xz', '--invalid-layout', '--cancel-upload', '--backup-absent-target', '--eject-absent-target'):
             absent_targets()
             if file_identity(authorizer) not in file_ids or stat.S_IMODE(authorizer.lstat().st_mode) != 0o755:
                 raise RuntimeError('owned authorizer changed before use')
@@ -141,7 +141,8 @@ def probe():
         raise ExceptionGroup('owned Rust operation proof or cleanup failed', failures)
     return {'commit': os.environ.get('GITHUB_SHA'), 'architecture': platform.machine(), 'production_rust_helper': True,
         'production_gui_controller': False, 'source_digest_rejection_verified': True,
-        'malformed_source_rejection_verified': True, 'partial_upload_cancellation_verified': True,
+        'malformed_source_rejection_verified': True, 'valid_xz_invalid_layout_rejection_verified': True,
+        'partial_upload_cancellation_verified': True,
         'backup_absent_target_rejection_verified': True,
         'eject_absent_target_rejection_verified': True,
         'terminal_receipts_and_owned_finish_verified': True, 'published_staging_leftovers': False,

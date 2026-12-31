@@ -1,7 +1,7 @@
 name: Owned helper lifecycle (separate approval required)
 on:
   push:
-    branches: [native-helper-install-approved, native-installed-code-approved, native-windows-package-approved]
+    branches: [native-helper-install-approved, native-installed-code-approved, native-windows-package-approved, native-macos-source-layout-approved]
   workflow_dispatch:
     inputs:
       confirm_helper_lifecycle:
@@ -42,7 +42,7 @@ jobs:
           path: namespace-result.json
   code:
     name: Owned installed code (${{ matrix.os }})
-    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-helper-install-approved' || github.ref == 'refs/heads/native-installed-code-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-helper-install-approved' || github.ref == 'refs/heads/native-installed-code-approved' || github.ref == 'refs/heads/native-macos-source-layout-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_helper_lifecycle) }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +59,8 @@ jobs:
           python-version: '3.13'
       - name: Require the intended native runner architecture
         run: python -c "import os,platform; assert platform.machine()==os.environ['NIBOS_EXPECTED_ARCH']; print(platform.machine())"
+      - name: Require source-fixture guards and independently validate the layout input
+        run: python -m unittest discover -s tools -p 'test_macos_install_probe.py'
       - name: Build actual code policy driver and harmless signed fixtures
         run: |
           mkdir -p out/native-owned-code
