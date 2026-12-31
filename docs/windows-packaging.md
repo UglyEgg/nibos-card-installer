@@ -304,3 +304,13 @@ actual retained child token separately records a bounded group count, with
 failed or malformed responses left unknown. This tests the current restricting
 list directly rather than interpreting the historical-filter flag. Native
 results are pending.
+
+The GUI-subsystem comparison at `0c83359` in
+[run 52887069421](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52887069421)
+passed native compilation and the independent x64 GUI PE-header check. Kernel
+and win32u controls passed, while the GUI-subsystem GDI32 loader still exited
+with 1114. Actual child `TokenRestrictedSids` queries succeeded, returning an
+empty list (count zero, eight-byte response). This does not establish that every
+token property is unrestricted. It leaves the graphics initialization cause
+unresolved and supplies no installed GUI or complete cleanup qualification.
+No permission or process-launch change followed from this result.
