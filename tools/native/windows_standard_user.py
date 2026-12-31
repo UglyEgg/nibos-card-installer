@@ -71,8 +71,12 @@ def native_loader_diagnostics(path):
                     or any(type(sample[k]) is not int or not 0 <= sample[k] <= 0xffffffff for k in ('code', 'flags'))
                     or type(sample['phase']) is not int or sample['phase'] not in (0, 1, 2)):
                 return {'state': 'invalid'}
-        before = [i for i, s in enumerate(value['samples']) if s == {'code': 0xe0424e49, 'flags': 0, 'phase': 0}]
-        after = [i for i, s in enumerate(value['samples']) if s == {'code': 0xe0424e4a, 'flags': 0, 'phase': 0}]
+        # ExceptionFlags may include reserved system flags. Preserve their raw
+        # value; test only documented EXCEPTION_NONCONTINUABLE, not exact zero.
+        def self_test_indices(code):
+            return [i for i, sample in enumerate(value['samples'])
+                    if sample['code'] == code and sample['phase'] == 0 and not sample['flags'] & 1]
+        before, after = self_test_indices(0xe0424e49), self_test_indices(0xe0424e4a)
         window = (len(before) == len(after) == 1 and before[0] < after[0]
             and all(before[0] < i < after[0] for i, s in enumerate(value['samples']) if s['phase'] == 1)
             and all(i > after[0] for i, s in enumerate(value['samples']) if s['phase'] == 2))

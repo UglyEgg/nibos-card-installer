@@ -45,6 +45,37 @@ class NativeStartupControlTests(unittest.TestCase):
             self.assertTrue(partial['records_truncated'])
             self.assertFalse(partial['records_snapshot_complete'])
 
+    def test_sensor_preserves_system_flags_and_checks_only_documented_continuability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'owned-diagnostic.json'
+            for flags in (0, 0x80, 0x80000000):
+                report = self.diagnostics()
+                for index in (0, 2): report['samples'][index]['flags'] = flags
+                path.write_text(json.dumps(report))
+                observed = fixture.native_loader_diagnostics(path)
+                self.assertTrue(observed['sensor_self_test_passed'])
+                self.assertEqual(observed['samples'][0]['flags'], flags)
+                for index in (0, 2):
+                    report['samples'][index]['flags'] = flags | 1
+                    path.write_text(json.dumps(report))
+                    self.assertFalse(fixture.native_loader_diagnostics(path)['sensor_self_test_passed'])
+                    report['samples'][index]['flags'] = flags
+
+    def test_two_known_exceptions_do_not_invent_a_loader_exception(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'owned-diagnostic.json'
+            report = self.diagnostics()
+            report['samples'] = [report['samples'][0], report['samples'][2]]
+            report['total'] = 2
+            for sample in report['samples']: sample['flags'] = 0x80
+            path.write_text(json.dumps(report))
+            observed = fixture.native_loader_diagnostics(path)
+            self.assertTrue(observed['sensor_self_test_passed'])
+            self.assertTrue(observed['records_snapshot_complete'])
+            self.assertEqual(observed['load_status'], 1114)
+            self.assertFalse(observed['module_loaded'])
+            self.assertEqual([s for s in observed['samples'] if s['phase'] == 1], [])
+
     def test_invalid_exception_diagnostics_are_never_echoed_or_normalized_to_success(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'owned-diagnostic.json'

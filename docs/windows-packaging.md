@@ -263,3 +263,16 @@ snapshots are diagnostic only; they cannot authorize cleanup or establish the
 absence of access failures. No attach API, new process API, registry debugging
 configuration, external debugger or privilege adjustment is involved. Unexpected
 child identity keeps cleanup unsafe even after a never-resumed child is stopped.
+
+The in-process observer at `cab612a` in
+[run 52884715361](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52884715361)
+compiled and ran. It captured both known test exceptions, which normal SEH
+handling caught, and no exceptions during the load; User32 still returned 1114.
+Registration/removal and a complete two-record snapshot were observed. The
+initial parser incorrectly required `ExceptionFlags == 0`; Windows supplied
+128 for each known exception. The parser now preserves raw flags and tests only
+the documented noncontinuable bit, allowing reserved system flags as described
+by Microsoft's [EXCEPTION_RECORD contract](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-exception_record).
+Reinterpreting the retained numeric report corrects the sensor result; it does
+not rerun native code, establish absence of all access failures, qualify complete
+cleanup or resolve GUI startup. No further desktop rights have been added.

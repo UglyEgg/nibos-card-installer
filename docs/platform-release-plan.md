@@ -67,9 +67,20 @@ blocked at native User32 startup on the hosted desktop. The kernel-only control
 passes, and the basic granted station/desktop access checks succeed; the cause
 is not established. The separately approved `READ_CONTROL` experiment permitted
 both security queries but did not resolve User32 startup. A fixed kernel-only
-control that loads User32 explicitly is the next diagnostic; no extra permissions
-are added. No installed GUI success or permission restoration is inferred
-from a child whose completion is unknown.
+control then reached its explicit system User32 load and returned Windows error
+1114 (`ERROR_DLL_INIT_FAILED`); that identifies DLL initialization failure, not
+its cause. An attempted debug launch was rejected with error 87 before collecting
+events. The current diagnostic retains the original process-creation flags and
+observes exceptions in the owned loader process, with known exceptions before
+and after the call to check the observer. In
+[run 52884715361](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52884715361),
+User32 still returned 1114. Only the two known test exceptions reached the
+observer; none were recorded during the load. The initial diagnostic parser
+incorrectly required zero exception flags and has been corrected to preserve
+reserved system flags while testing documented continuability. This is a
+harness correction; the startup cause remains unresolved. No extra permissions
+are added. No installed GUI success or permission
+restoration is inferred from a child whose completion is unknown.
 
 These are software, owned virtual-media and scoped package observations.
 Native Windows/Mac GUI card actions remain disabled. Installed positive card
