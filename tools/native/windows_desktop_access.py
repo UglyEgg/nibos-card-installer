@@ -280,15 +280,17 @@ class DesktopGrant:
             raise RuntimeError('mandatory-label ACE lies outside its ACL')
         return {'query_status': 0, 'label_present': True} | mandatory_label(C.string_at(ace, 20))
 
-    def token_boolean(self, token, kind):
+    def token_boolean_observation(self, token, kind):
         if type(kind) is not int or kind not in (21, 29):
             raise RuntimeError('unsupported read-only child token selector')
         scalar, returned = U32(), U32()
-        self.n.check(self.n.adv.GetTokenInformation(token, kind, C.byref(scalar), 4, C.byref(returned)),
-                     'owned child token context query')
-        if returned.value != 4:
-            raise RuntimeError('owned child token context is not a native DWORD')
-        return bool(scalar.value)
+        ok = self.n.adv.GetTokenInformation(token, kind, C.byref(scalar), 4, C.byref(returned))
+        # Observations never authorize a grant/launch/cleanup. Preserve a native
+        # response that differs from the documented DWORD instead of assuming
+        # it is false or making an optional diagnostic stop the control.
+        return {'query_status': 0 if ok else C.get_last_error(), 'returned_bytes': returned.value,
+                'raw_scalar': scalar.value if ok and returned.value in (1, 4) else None,
+                'value': bool(scalar.value) if ok and returned.value == 4 else None}
 
     def startup_metadata(self, process, pid, account_sid):
         """Read-only queries against the exact retained fresh-user child."""
@@ -308,7 +310,7 @@ class DesktopGrant:
             rid = integrity_rid(self._sid(data, label.sid, length.value))
             properties = {}
             for kind, name in ((21, 'child_token_ever_filtered'), (29, 'child_is_app_container')):
-                properties[name] = self.token_boolean(token, kind)
+                properties[name] = self.token_boolean_observation(token, kind)
         finally:
             n.check(n.kernel.CloseHandle(token), 'owned child integrity token close')
         flags = U32()
