@@ -78,8 +78,12 @@ User32 still returned 1114. Only the two known test exceptions reached the
 observer; none were recorded during the load. The initial diagnostic parser
 incorrectly required zero exception flags and has been corrected to preserve
 reserved system flags while testing documented continuability. This is a
-harness correction; the startup cause remains unresolved. No extra permissions
-are added. No installed GUI success or permission
+harness correction. A subsequent
+[fixed dependency comparison](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52885889493)
+loaded `win32u.dll`, then failed to initialize `gdi32.dll` with error 1114 before
+reaching User32. The system import report confirms User32 depends on GDI32;
+the underlying cause remains unresolved. No extra permissions are added.
+No installed GUI success or permission
 restoration is inferred from a child whose completion is unknown.
 
 These are software, owned virtual-media and scoped package observations.

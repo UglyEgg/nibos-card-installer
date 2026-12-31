@@ -285,3 +285,12 @@ system DLL dependency reports are retained separately from the control imports;
 a dependency load result does not establish that it can draw a window or that
 its dependencies are independent. Unknown child completion stops the sequence
 and prevents cleanup. Native results remain pending.
+
+That comparison at `268460f` in
+[run 52885889493](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52885889493)
+passed its kernel and `win32u.dll` controls, then the separate `gdi32.dll` control
+exited with 1114. The later User32 and GUI controls were not launched. The
+independently retained system import report lists GDI32 as a User32 dependency.
+This narrows the failing graphics initialization path in the fresh-account test
+context; it does not identify the failed initialization routine or establish a
+missing permission. No further access change is justified by this result alone.
