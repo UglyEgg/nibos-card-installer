@@ -165,3 +165,11 @@ to exactly 8 MiB (1,356 compressed bytes); both sizes have been checked through
 the retained packaged inspector, which returns the short-image and missing-MBR
 errors respectively. The production size floor and parser are unchanged. The
 corrected native result remains pending.
+
+The corrected `5ae0311` candidate passed the Intel installed-helper job in
+[run 52889314339](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52889314339).
+Its exact reports confirm layout-specific rejection, terminal acknowledgement,
+owned helper completion, fixture-right cleanup, no staging leftovers and removal
+of the owned namespace. The native report explicitly records no host block-device
+opens and no ordinary-user consent or GUI-controller qualification. Apple Silicon
+remains pending on this candidate; the result must not be generalized to it.
