@@ -46,6 +46,20 @@ def native_loader_observation(path):
     return _stage_observation(path, ['entered', 'before-user32-load', 'user32-loaded', 'done'])
 
 
+def owned_debug_module():
+    if __package__:
+        from . import windows_debug_events
+    else:
+        import windows_debug_events
+    return windows_debug_events
+
+
+def owned_debug_enabled():
+    if os.environ.get('NIBOS_CI_OWNED_LOADER_DEBUG_ENABLED') in (None, 'false'):
+        return False
+    return owned_debug_module().enabled(os.environ)
+
+
 class User1(C.Structure):
     _fields_ = [('name', W.LPWSTR), ('password', W.LPWSTR), ('password_age', U32),
                 ('privilege', U32), ('home', W.LPWSTR), ('comment', W.LPWSTR),
@@ -285,10 +299,12 @@ class Native:
             raise RuntimeError('fresh user lacks effective native-control or interactive-object access')
         command = C.create_unicode_buffer(subprocess.list2cmdline([str(executable)]))
         startup = Startup(cb=C.sizeof(Startup), desktop=grant.launch_desktop())
-        process, resumed = Process(), False
+        process, resumed, trace = Process(), False, None
+        trace_enabled = mode == 'loader' and owned_debug_enabled()
         try:
             state['settled'] = False
-            self.check(self.adv.CreateProcessWithTokenW(token, 1, str(executable), command, 0x08000404,
+            self.check(self.adv.CreateProcessWithTokenW(token, 1, str(executable), command,
+                0x08000404 | (2 if trace_enabled else 0),
                 environment, system, C.byref(startup), C.byref(process)), 'owned native-control suspended creation')
             if self.token_identity(process.process) != (sid, False):
                 raise RuntimeError('native-control child SID or elevation differs')
@@ -297,17 +313,23 @@ class Native:
             metadata['fresh_logon_read_security'] = self.read_security_access(token)
             metadata['owned_profile_loaded_before_resume'] = not profile_unloaded(sid)
             print('OWNED_NATIVE_STARTUP_POLICY=' + json.dumps({'kind': mode} | metadata, sort_keys=True), file=sys.stderr)
+            if trace_enabled:
+                trace = owned_debug_module().OwnedTrace(self, process, sid)
             if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
             resumed = True
-            wait = self.kernel.WaitForSingleObject(process.process, 30000)
+            traced_code = trace.wait() if trace is not None else None
+            handle = trace.process if trace is not None else process.process
+            wait = 0 if trace is not None else self.kernel.WaitForSingleObject(handle, 30000)
             if mode == 'loader':
                 print('OWNED_NATIVE_LOADER_PROGRESS='+json.dumps(native_loader_observation(marker),sort_keys=True),file=sys.stderr)
             if wait != 0:
                 raise RuntimeError('native-control completion unknown; wait status ' + str(wait)
                                    + '; marker present=' + str(os.path.lexists(marker)))
-            state['settled'] = True
             code = U32()
-            self.check(self.kernel.GetExitCodeProcess(process.process, C.byref(code)), 'native-control exit')
+            self.check(self.kernel.GetExitCodeProcess(handle, C.byref(code)), 'native-control exit')
+            if trace is not None and code.value != traced_code:
+                raise RuntimeError('owned debug child exit changed after confirmation')
+            state['settled'] = True
             if code.value != 0: raise RuntimeError('native-control exit status ' + str(code.value))
             value = marker.lstat()
             if (not stat.S_ISREG(value.st_mode) or value.st_nlink != 1 or value.st_file_attributes & 0x400
@@ -322,8 +344,15 @@ class Native:
             if process.process and not resumed:
                 self.kernel.TerminateProcess(process.process, 1)
                 state['settled'] = self.kernel.WaitForSingleObject(process.process, 5000) == 0
+            trace_failure = None
+            if trace is not None:
+                try: trace.close()
+                except Exception as error:
+                    self.context_safe = False
+                    trace_failure = error
             for handle in (process.thread, process.process):
                 if handle: self.kernel.CloseHandle(handle)
+            if trace_failure is not None: raise trace_failure
 
 
     def read_security_access(self, token):
@@ -570,6 +599,8 @@ def probe():
     read_control = read_security_approved(os.environ)
     host_build_preflight()
     host_station_preflight()
+    if owned_debug_enabled():
+        owned_debug_module().verify_abi(ROOT / 'out/windows-logon-control/debug-abi.json')
     native = Native()
     if not native.token_identity(native.kernel.GetCurrentProcess())[1]:
         raise RuntimeError('requires the disposable VM administrator, never requests elevation')

@@ -15,6 +15,65 @@ spec.loader.exec_module(fixture)
 
 
 class NativeStartupControlTests(unittest.TestCase):
+    def test_debug_mode_is_limited_to_loader_and_confirmed_exit(self):
+        module = Mock()
+        traced = module.OwnedTrace.return_value
+        traced.wait.return_value = 0
+        traced.process = fixture.PTR(333)
+        native = self.native()
+        with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
+                patch.object(fixture, 'owned_debug_module', return_value=module):
+            self.invoke(native, mode='loader', marker=b'entered\nbefore-user32-load\nuser32-loaded\ndone\n')
+        self.assertEqual(native.adv.CreateProcessWithTokenW.call_args.args[4], 0x08000406)
+        self.assertTrue(self.state['settled'])
+        traced.close.assert_called_once()
+        native.kernel.TerminateProcess.assert_not_called()
+        module.reset_mock()
+        native = self.native()
+        with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
+                patch.object(fixture, 'owned_debug_module', return_value=module):
+            self.invoke(native, mode='kernel', marker=b'entered\nkernel-only\ndone\n')
+        self.assertEqual(native.adv.CreateProcessWithTokenW.call_args.args[4], 0x08000404)
+        module.OwnedTrace.assert_not_called()
+
+    def test_debugger_failure_or_disagreeing_exit_cannot_settle_control(self):
+        for failed in (False, True):
+            module = Mock(); traced = module.OwnedTrace.return_value
+            traced.process = fixture.PTR(333)
+            traced.wait.return_value = 1114
+            if failed: traced.wait.side_effect = RuntimeError('owned debug continuation unknown')
+            native = self.native()
+            with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
+                    patch.object(fixture, 'owned_debug_module', return_value=module):
+                with self.assertRaises(RuntimeError): self.invoke(native, mode='loader')
+            self.assertFalse(self.state['settled'])
+            native.kernel.TerminateProcess.assert_not_called()
+            traced.close.assert_called_once()
+
+    def test_debugger_handle_cleanup_failure_marks_context_unsafe(self):
+        module = Mock(); traced = module.OwnedTrace.return_value
+        traced.process, traced.wait.return_value = fixture.PTR(333), 0
+        traced.close.side_effect = RuntimeError('owned debug handle unknown')
+        native = self.native()
+        with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
+                patch.object(fixture, 'owned_debug_module', return_value=module):
+            with self.assertRaisesRegex(RuntimeError, 'handle unknown'):
+                self.invoke(native, mode='loader', marker=b'entered\nbefore-user32-load\nuser32-loaded\ndone\n')
+        self.assertFalse(native.context_safe)
+        native.kernel.TerminateProcess.assert_not_called()
+
+    def test_sdk_abi_rejection_precedes_account_creation_at_real_entry(self):
+        module = Mock(); module.enabled.return_value = True
+        module.verify_abi.side_effect = RuntimeError('SDK mismatch')
+        with patch.object(fixture, 'host_guard'), patch.dict(fixture.os.environ, {
+                'NIBOS_CI_STANDARD_USER_APPROVED': 'true', 'NIBOS_CI_READ_SECURITY_APPROVED': 'true',
+                'NIBOS_CI_DESKTOP_ACCESS_APPROVED': 'true', 'NIBOS_CI_OWNED_LOADER_DEBUG_ENABLED': 'true'}, clear=True), \
+                patch.object(fixture, 'owned_debug_module', return_value=module), \
+                patch.object(fixture, 'host_build_preflight'), patch.object(fixture, 'host_station_preflight'), \
+                patch.object(fixture, 'Native') as native:
+            with self.assertRaisesRegex(RuntimeError, 'SDK mismatch'): fixture.probe()
+        native.assert_not_called()
+
     def test_loader_progress_is_bounded_fixed_labels_and_never_a_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'owned-marker'

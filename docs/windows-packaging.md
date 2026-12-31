@@ -241,3 +241,17 @@ a DLL initialization routine failed. This occurs before the installer GUI runs.
 It narrows the native test-context failure but does not identify its cause.
 The later installed-GUI stage remains held; no additional permissions have been
 granted beyond the separately approved read-security bit.
+
+A subsequent read-only context probe confirmed the owned profile hive is loaded
+and the child is not an AppContainer, while the load still returned 1114. Its
+historical-filter query returned one byte rather than the documented DWORD; the
+fixture records that raw response and leaves its interpretation unqualified.
+
+The next diagnostic captures events only from the newly created loader control.
+It adds `DEBUG_ONLY_THIS_PROCESS` only to that control, with the same token,
+desktop, API and access masks. There is no attach-to-PID interface, registry
+debugging configuration, external debugger or privilege adjustment. A native
+SDK layout check precedes account creation; fixed event ownership, bounded reads,
+filtered observations and independent kernel exit confirmation precede cleanup.
+Debugger exit is configured not to kill an unfinished child. These events are
+diagnostic evidence and cannot qualify ordinary GUI startup or card operations.
