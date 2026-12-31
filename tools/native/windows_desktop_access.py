@@ -292,6 +292,19 @@ class DesktopGrant:
                 'raw_scalar': scalar.value if ok and returned.value in (1, 4) else None,
                 'value': bool(scalar.value) if ok and returned.value == 4 else None}
 
+    def restricting_sid_observation(self, token):
+        """Only a bounded count from TokenRestrictedSids; never a policy input."""
+        data, returned = C.create_string_buffer(65536), U32()
+        ok = self.n.adv.GetTokenInformation(token, 11, data, len(data), C.byref(returned))
+        count = None
+        if ok and 4 <= returned.value <= len(data):
+            actual = U32.from_buffer(data).value
+            required = TokenGroups.groups.offset + actual * C.sizeof(SidAttributes) if actual else 4
+            if actual <= 256 and required <= returned.value:
+                count = actual
+        return {'query_status': 0 if ok else C.get_last_error(),
+                'returned_bytes': returned.value, 'count': count}
+
     def startup_metadata(self, process, pid, account_sid):
         """Read-only queries against the exact retained fresh-user child."""
         n = self.n
@@ -311,6 +324,7 @@ class DesktopGrant:
             properties = {}
             for kind, name in ((21, 'child_token_ever_filtered'), (29, 'child_is_app_container')):
                 properties[name] = self.token_boolean_observation(token, kind)
+            properties['child_restricting_sids'] = self.restricting_sid_observation(token)
         finally:
             n.check(n.kernel.CloseHandle(token), 'owned child integrity token close')
         flags = U32()

@@ -4,7 +4,7 @@
 #ifndef NIBOS_CONTROL_KIND
 #define NIBOS_CONTROL_KIND 2
 #endif
-#if NIBOS_CONTROL_KIND < 0 || NIBOS_CONTROL_KIND > 5
+#if NIBOS_CONTROL_KIND < 0 || NIBOS_CONTROL_KIND > 6
 #error Unsupported fixed native control kind
 #endif
 #if NIBOS_CONTROL_KIND == 2
@@ -94,7 +94,7 @@ static void write_observations(const wchar_t *temp, const wchar_t *nonce, PVOID 
 }
 #endif
 
-int wmain(void) {
+static int run_control(void) {
     wchar_t value[64], nonce[64], temp[32768], path[32768];
     DWORD count;
     HANDLE file;
@@ -111,7 +111,7 @@ int wmain(void) {
     BOOL before, after, removed, unloaded = FALSE;
     DWORD load_status, unload_status = 0;
 #endif
-#if NIBOS_CONTROL_KIND == 4 || NIBOS_CONTROL_KIND == 5
+#if NIBOS_CONTROL_KIND == 4 || NIBOS_CONTROL_KIND == 5 || NIBOS_CONTROL_KIND == 6
     HMODULE dependency;
     DWORD dependency_status;
 #endif
@@ -138,6 +138,8 @@ int wmain(void) {
     if (swprintf_s(path, 32768, L"%ls\\nibos-c-win32u-startup-%ls.txt", temp, nonce) < 0) return 14;
 #elif NIBOS_CONTROL_KIND == 5
     if (swprintf_s(path, 32768, L"%ls\\nibos-c-gdi32-startup-%ls.txt", temp, nonce) < 0) return 14;
+#elif NIBOS_CONTROL_KIND == 6
+    if (swprintf_s(path, 32768, L"%ls\\nibos-c-gdi32-gui-startup-%ls.txt", temp, nonce) < 0) return 14;
 #else
     if (swprintf_s(path, 32768, L"%ls\\nibos-c-startup-%ls.txt", temp, nonce) < 0) return 14;
 #endif
@@ -152,7 +154,7 @@ int wmain(void) {
     if (!stage(file, "entered\n", 8)) { CloseHandle(file); return 16; }
 #if NIBOS_CONTROL_KIND == 0
     if (!stage(file, "kernel-only\ndone\n", 17)) { CloseHandle(file); return 20; }
-#elif NIBOS_CONTROL_KIND == 4 || NIBOS_CONTROL_KIND == 5
+#elif NIBOS_CONTROL_KIND == 4 || NIBOS_CONTROL_KIND == 5 || NIBOS_CONTROL_KIND == 6
     /* Fixed system-only dependency controls; no arbitrary DLL or search path. */
     dependency = LoadLibraryExW(
 #if NIBOS_CONTROL_KIND == 4
@@ -210,3 +212,12 @@ int wmain(void) {
     if (!CloseHandle(file)) return 23;
     return 0;
 }
+
+#if NIBOS_CONTROL_KIND == 6
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command, int show) {
+    (void)instance; (void)previous; (void)command; (void)show;
+    return run_control();
+}
+#else
+int wmain(void) { return run_control(); }
+#endif

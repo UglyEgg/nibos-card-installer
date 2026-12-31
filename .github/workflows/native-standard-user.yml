@@ -90,6 +90,8 @@ jobs:
           cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE /DNIBOS_CONTROL_KIND=4 tools\native\windows_logon_control.c /Foout\windows-logon-control\win32u-control.obj /Feout\windows-logon-control\win32u-control.exe
           if errorlevel 1 exit /b %errorlevel%
           cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE /DNIBOS_CONTROL_KIND=5 tools\native\windows_logon_control.c /Foout\windows-logon-control\gdi32-control.obj /Feout\windows-logon-control\gdi32-control.exe
+          if errorlevel 1 exit /b %errorlevel%
+          cl /nologo /W4 /WX /MT /O1 /DUNICODE /D_UNICODE /DNIBOS_CONTROL_KIND=6 tools\native\windows_logon_control.c /Foout\windows-logon-control\gdi32-gui-control.obj /Feout\windows-logon-control\gdi32-gui-control.exe /link /SUBSYSTEM:WINDOWS
           exit /b %errorlevel%
           "@ | Set-Content -LiteralPath 'out/windows-logon-control/build.cmd' -Encoding ascii
             & $env:ComSpec /d /c out\windows-logon-control\build.cmd
@@ -106,6 +108,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'win32u control import observation failed' }
             & $dumpbin /nologo /dependents out/windows-logon-control/gdi32-control.exe > observer-native-gdi32-imports.txt
             if ($LASTEXITCODE -ne 0) { throw 'gdi32 control import observation failed' }
+            & $dumpbin /nologo /dependents out/windows-logon-control/gdi32-gui-control.exe > observer-native-gdi32-gui-imports.txt
+            if ($LASTEXITCODE -ne 0) { throw 'GUI-subsystem gdi32 control import observation failed' }
+            & $dumpbin /nologo /headers out/windows-logon-control/gdi32-gui-control.exe > observer-native-gdi32-gui-headers.txt
+            if ($LASTEXITCODE -ne 0) { throw 'GUI-subsystem control header observation failed' }
+            python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tools'); from build_windows_package import pe_x64; pe_x64(Path('out/windows-logon-control/gdi32-gui-control.exe'))"
+            if ($LASTEXITCODE -ne 0) { throw 'GUI-subsystem control failed independent x64 PE validation before account creation' }
             & $dumpbin /nologo /dependents (Join-Path $env:SystemRoot 'System32/win32u.dll') > observer-system-win32u-imports.txt
             if ($LASTEXITCODE -ne 0) { throw 'win32u system import observation failed' }
             & $dumpbin /nologo /dependents (Join-Path $env:SystemRoot 'System32/gdi32.dll') > observer-system-gdi32-imports.txt
@@ -134,6 +142,8 @@ jobs:
             observer-native-loader-imports.txt
             observer-native-win32u-imports.txt
             observer-native-gdi32-imports.txt
+            observer-native-gdi32-gui-imports.txt
+            observer-native-gdi32-gui-headers.txt
             observer-system-win32u-imports.txt
             observer-system-gdi32-imports.txt
             observer-system-user32-imports.txt

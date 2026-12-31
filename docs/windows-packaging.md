@@ -294,3 +294,13 @@ independently retained system import report lists GDI32 as a User32 dependency.
 This narrows the failing graphics initialization path in the fresh-account test
 context; it does not identify the failed initialization routine or establish a
 missing permission. No further access change is justified by this result alone.
+
+The next comparison adds a GUI-subsystem version of the same fixed GDI32 loader,
+using the normal `wWinMain` CRT entry point. Its x64 GUI PE header is checked
+before any account is created. The caller's API, creation flags, identity checks,
+desktop and permissions stay the same; a successful library load still does not
+qualify a window or the installer. A read-only `TokenRestrictedSids` query on the
+actual retained child token separately records a bounded group count, with
+failed or malformed responses left unknown. This tests the current restricting
+list directly rather than interpreting the historical-filter flag. Native
+results are pending.

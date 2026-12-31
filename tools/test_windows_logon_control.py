@@ -221,7 +221,7 @@ class NativeStartupControlTests(unittest.TestCase):
         self.assertIn('L"win32u.dll"', source)
         self.assertIn('L"gdi32.dll"', source)
         self.assertIn('NULL, LOAD_LIBRARY_SEARCH_SYSTEM32', source)
-        for mode in ('win32u', 'gdi32'):
+        for mode in ('win32u', 'gdi32', 'gdi32_gui'):
             native = self.native()
             result = self.invoke(native, marker=b'entered\nmodule-loaded\ndone\n', mode=mode)
             self.assertTrue(result['native_c_control_completed'])
@@ -229,12 +229,12 @@ class NativeStartupControlTests(unittest.TestCase):
             self.assertFalse(result['current_visible_desktop_verified'])
             self.assertFalse(result['installed_gui_tested'])
             args = native.adv.CreateProcessWithTokenW.call_args.args
-            self.assertEqual(Path(args[2]).name, mode + '-control.exe')
+            self.assertEqual(Path(args[2]).name, mode.replace('_', '-') + '-control.exe')
             self.assertEqual(args[4], 0x08000404)
             native.kernel.TerminateProcess.assert_not_called()
 
     def test_dependency_timeout_cannot_settle_child_or_reach_later_controls(self):
-        for mode in ('win32u', 'gdi32'):
+        for mode in ('win32u', 'gdi32', 'gdi32_gui'):
             native = self.native(wait=258)
             with self.assertRaisesRegex(RuntimeError, 'completion unknown'):
                 self.invoke(native, mode=mode)

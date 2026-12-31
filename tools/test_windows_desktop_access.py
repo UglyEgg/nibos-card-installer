@@ -79,6 +79,11 @@ class DesktopAccessTests(unittest.TestCase):
             return True
         n.adv.OpenProcessToken.side_effect = token
         def information(token, kind, data, size, length):
+            if kind == 11:
+                self.assertEqual((token.value, size), (222, 65536))
+                C.memmove(data, bytes(4), 4)
+                length._obj.value = 4
+                return True
             if kind in (21, 29):
                 self.assertEqual((token.value, size), (222, 4))
                 data._obj.value = 1 if kind == 21 else 0
@@ -102,6 +107,7 @@ class DesktopAccessTests(unittest.TestCase):
         self.assertEqual(result['child_integrity_rid'], 8192)
         self.assertIs(result['child_token_ever_filtered']['value'], True)
         self.assertIs(result['child_is_app_container']['value'], False)
+        self.assertEqual(result['child_restricting_sids'], {'query_status': 0, 'returned_bytes': 4, 'count': 0})
         self.assertTrue(result['win32k_syscalls_disabled'])
         self.assertEqual(result['mitigation_query_status'], 0)
         self.assertEqual(grant.object_label.call_count, 2)
@@ -109,6 +115,31 @@ class DesktopAccessTests(unittest.TestCase):
         n.kernel.SetProcessMitigationPolicy.assert_not_called()
         n.adv.SetTokenInformation.assert_not_called()
         n.user.SetUserObjectSecurity.assert_not_called()
+
+    def test_restricting_sid_count_is_bounded_read_only_and_not_a_filter_history_flag(self):
+        grant, _ = self.grant()
+        for count in (0, 1, 256):
+            def information(token, kind, data, size, length):
+                self.assertEqual((token, kind, size), (222, 11, 65536))
+                C.memmove(data, struct.pack('<I', count), 4)
+                length._obj.value = access.TokenGroups.groups.offset + count * C.sizeof(access.SidAttributes)
+                return True
+            grant.n.adv.GetTokenInformation.side_effect = information
+            self.assertEqual(grant.restricting_sid_observation(222)['count'], count)
+        for count, returned in ((257, 65536), (1, 4), (0, 3), (0, 65537)):
+            def information(token, kind, data, size, length):
+                C.memmove(data, struct.pack('<I', count), 4)
+                length._obj.value = returned
+                return True
+            grant.n.adv.GetTokenInformation.side_effect = information
+            self.assertIsNone(grant.restricting_sid_observation(222)['count'])
+        grant.n.adv.GetTokenInformation.side_effect = lambda *_: False
+        with patch.object(access.C, 'get_last_error', return_value=5, create=True):
+            self.assertEqual(grant.restricting_sid_observation(222),
+                             {'query_status': 5, 'returned_bytes': 0, 'count': None})
+        grant.n.adv.SetTokenInformation.assert_not_called()
+        grant.n.adv.AdjustTokenPrivileges.assert_not_called()
+        grant.n.kernel.CloseHandle.assert_not_called()
 
     def test_foreign_child_cannot_reach_policy_or_label_queries(self):
         for actual_pid, identity in [(124, ('owned', False)), (123, ('foreign', False)), (123, ('owned', True))]:
