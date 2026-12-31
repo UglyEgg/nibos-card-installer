@@ -324,3 +324,12 @@ settlement and exact descriptor-restoration rules. Existing branches do not
 opt into this extra bit. The launch API and flags remain unchanged; the held
 installed-GUI stage is excluded. Native results are pending, and a permission
 hypothesis is not a shipped-app requirement or a release qualification.
+
+The approved station-attribute comparison at `1e123e9` in
+[run 52951239589](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52951239589)
+confirmed the grant masks `0x20337` and `0x200c7`. The kernel and win32u controls
+passed, but the GUI-subsystem GDI32 loader still returned error 1114. This
+additional bit alone was insufficient; it does not identify the cause or justify
+another permission change. The run produced no successful complete preflight
+receipt, so full cleanup and GUI startup remain unqualified. Later controls and
+the held installed-GUI stage did not run.

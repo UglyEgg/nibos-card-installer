@@ -173,3 +173,10 @@ owned helper completion, fixture-right cleanup, no staging leftovers and removal
 of the owned namespace. The native report explicitly records no host block-device
 opens and no ordinary-user consent or GUI-controller qualification. Apple Silicon
 remains pending on this candidate; the result must not be generalized to it.
+
+The Apple Silicon installed-helper job subsequently passed on that same
+`5ae0311` candidate in the same run. Its exact reports independently confirm
+the same layout rejection, terminal completion and owned cleanup checks with
+no host block-device opens. Both Mac architectures now pass this narrow test;
+ordinary consent, GUI card transactions and physical hardware remain separate
+gates.

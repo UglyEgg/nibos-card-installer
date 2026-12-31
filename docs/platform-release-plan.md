@@ -165,3 +165,19 @@ protected namespace, with a separate user-level Finder launcher and no activatio
 Failure history and proprietary Crucible campaigns remain in the private
 repository/VPS. Public source, ordinary regression tests and accurate qualification
 documentation can be published; private campaign artifacts cannot.
+
+## Subsequent diagnostic checkpoint
+
+Candidate `5ae0311` passed all four shared software/current-image jobs in
+[run 52889314327](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52889314327).
+Both Mac architectures also passed the installed-helper invalid-layout rejection
+and cleanup test in
+[run 52889314339](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52889314339).
+The application code remains the frozen `3df07a8` candidate; these later changes
+are test fixtures and documentation.
+
+The separately approved Windows station-attribute comparison at `1e123e9`
+[still failed during GDI32 initialization](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52951239589)
+with error 1114 despite the verified single-bit station grant. Native Windows
+GUI qualification remains unresolved. The experiment does not enable shipped
+card actions or qualify ordinary consent or physical hardware.
