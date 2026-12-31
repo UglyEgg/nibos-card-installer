@@ -68,7 +68,11 @@ int wmain(void) {
 #elif NIBOS_CONTROL_KIND == 3
     if (!stage(file, "before-user32-load\n", 19)) { CloseHandle(file); return 24; }
     module = LoadLibraryExW(L"user32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!module) { CloseHandle(file); return 25; }
+    if (!module) {
+        DWORD error = GetLastError();
+        CloseHandle(file);
+        ExitProcess(error);
+    }
     if (!stage(file, "user32-loaded\n", 14)) { CloseHandle(file); return 26; }
     if (!FreeLibrary(module)) { CloseHandle(file); return 27; }
     if (!stage(file, "done\n", 5)) { CloseHandle(file); return 28; }

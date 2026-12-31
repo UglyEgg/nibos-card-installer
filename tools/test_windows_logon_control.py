@@ -46,6 +46,20 @@ class NativeStartupControlTests(unittest.TestCase):
         self.assertFalse(self.state['settled'])
         native.kernel.TerminateProcess.assert_not_called()
 
+    def test_loader_native_error_is_retained_from_the_settled_kernel_child(self):
+        native = self.native()
+        def exited(process, result):
+            self.assertEqual(process, 101)
+            result._obj.value = 1114
+            return True
+        native.kernel.GetExitCodeProcess.side_effect = exited
+        with patch.object(fixture, 'native_loader_observation', return_value={
+                'state': 'observed', 'last_stage': 'before-user32-load'}):
+            with self.assertRaisesRegex(RuntimeError, 'native-control exit status 1114'):
+                self.invoke(native, mode='loader')
+        self.assertTrue(self.state['settled'])
+        native.kernel.TerminateProcess.assert_not_called()
+
     def native(self, wait=0, identity=('owned-sid', False)):
         native = fixture.Native.__new__(fixture.Native)
         native.kernel, native.adv = Mock(), Mock()
