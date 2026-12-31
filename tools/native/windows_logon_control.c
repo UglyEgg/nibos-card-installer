@@ -4,7 +4,7 @@
 #ifndef NIBOS_CONTROL_KIND
 #define NIBOS_CONTROL_KIND 2
 #endif
-#if NIBOS_CONTROL_KIND < 0 || NIBOS_CONTROL_KIND > 2
+#if NIBOS_CONTROL_KIND < 0 || NIBOS_CONTROL_KIND > 3
 #error Unsupported fixed native control kind
 #endif
 #if NIBOS_CONTROL_KIND == 2
@@ -22,12 +22,15 @@ int wmain(void) {
     wchar_t value[64], nonce[64], temp[32768], path[32768];
     DWORD count;
     HANDLE file;
-#if NIBOS_CONTROL_KIND != 0
+#if NIBOS_CONTROL_KIND == 1 || NIBOS_CONTROL_KIND == 2
     wchar_t name[256];
     DWORD needed = 0;
     HWINSTA station;
     HDESK desktop;
     USEROBJECTFLAGS flags;
+#endif
+#if NIBOS_CONTROL_KIND == 3
+    HMODULE module;
 #endif
 #if NIBOS_CONTROL_KIND == 2
     PWSTR folder = NULL;
@@ -46,14 +49,29 @@ int wmain(void) {
     if (swprintf_s(path, 32768, L"%ls\\nibos-c-kernel-startup-%ls.txt", temp, nonce) < 0) return 14;
 #elif NIBOS_CONTROL_KIND == 1
     if (swprintf_s(path, 32768, L"%ls\\nibos-c-desktop-startup-%ls.txt", temp, nonce) < 0) return 14;
+#elif NIBOS_CONTROL_KIND == 3
+    if (swprintf_s(path, 32768, L"%ls\\nibos-c-loader-startup-%ls.txt", temp, nonce) < 0) return 14;
 #else
     if (swprintf_s(path, 32768, L"%ls\\nibos-c-startup-%ls.txt", temp, nonce) < 0) return 14;
 #endif
-    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    file = CreateFileW(path, GENERIC_WRITE,
+#if NIBOS_CONTROL_KIND == 3
+        FILE_SHARE_READ,
+#else
+        0,
+#endif
+        NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) return 15;
     if (!stage(file, "entered\n", 8)) { CloseHandle(file); return 16; }
 #if NIBOS_CONTROL_KIND == 0
     if (!stage(file, "kernel-only\ndone\n", 17)) { CloseHandle(file); return 20; }
+#elif NIBOS_CONTROL_KIND == 3
+    if (!stage(file, "before-user32-load\n", 19)) { CloseHandle(file); return 24; }
+    module = LoadLibraryExW(L"user32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) { CloseHandle(file); return 25; }
+    if (!stage(file, "user32-loaded\n", 14)) { CloseHandle(file); return 26; }
+    if (!FreeLibrary(module)) { CloseHandle(file); return 27; }
+    if (!stage(file, "done\n", 5)) { CloseHandle(file); return 28; }
 #else
     station = GetProcessWindowStation();
     desktop = GetThreadDesktop(GetCurrentThreadId());

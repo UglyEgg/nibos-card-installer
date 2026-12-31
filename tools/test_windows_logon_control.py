@@ -4,6 +4,7 @@ from io import StringIO
 import importlib.util
 from pathlib import Path
 import stat
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -14,6 +15,37 @@ spec.loader.exec_module(fixture)
 
 
 class NativeStartupControlTests(unittest.TestCase):
+    def test_loader_progress_is_bounded_fixed_labels_and_never_a_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'owned-marker'
+            self.assertEqual(fixture.native_loader_observation(path), {'state': 'absent'})
+            path.write_bytes(b'entered\nbefore-user32-load\nuser32-lo')
+            self.assertEqual(fixture.native_loader_observation(path),
+                             {'state': 'observed', 'last_stage': 'before-user32-load'})
+            for data in (b'private-unexpected-text\n', b'entered\ndone\n', b'x' * 1025, b''):
+                path.write_bytes(data)
+                self.assertEqual(fixture.native_loader_observation(path), {'state': 'invalid'})
+
+    def test_dynamic_load_success_does_not_claim_window_or_desktop_qualification(self):
+        native = self.native()
+        marker = b'entered\nbefore-user32-load\nuser32-loaded\ndone\n'
+        with patch.object(fixture, 'native_loader_observation', return_value={'state': 'observed', 'last_stage': 'done'}):
+            result = self.invoke(native, marker=marker, mode='loader')
+        self.assertTrue(result['user32_dynamic_load_completed'])
+        self.assertFalse(result['current_visible_desktop_verified'])
+        self.assertFalse(result['known_folder_query_completed'])
+        self.assertFalse(result['installed_gui_tested'])
+        self.assertTrue(self.state['settled'])
+
+    def test_loader_progress_cannot_authorize_unknown_child_cleanup(self):
+        native = self.native(wait=258)
+        with patch.object(fixture, 'native_loader_observation', return_value={'state': 'observed', 'last_stage': 'done'}) as observation:
+            with self.assertRaisesRegex(RuntimeError, 'completion unknown'):
+                self.invoke(native, mode='loader')
+        observation.assert_called_once()
+        self.assertFalse(self.state['settled'])
+        native.kernel.TerminateProcess.assert_not_called()
+
     def native(self, wait=0, identity=('owned-sid', False)):
         native = fixture.Native.__new__(fixture.Native)
         native.kernel, native.adv = Mock(), Mock()

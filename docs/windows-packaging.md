@@ -219,3 +219,15 @@ its root cause or establish that more read access would fix it. No mitigation,
 integrity label or broader permission was changed. Unknown child completion
 correctly prevented permission restoration and account cleanup. The installed
 GUI stage remains held pending usable standard-user startup and confirmed cleanup.
+
+The separately approved read-security comparison at `f543646` in
+[run 52873588242](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52873588242)
+added only `READ_CONTROL` to the fresh logon SID's existing entries. Both native
+read-security checks then passed. The kernel-only control completed, while the
+User32 control still timed out without a marker. The extra read bit alone did
+not resolve the startup problem. No later control or installed GUI ran, and
+unknown child state again prevented descriptor restoration and account cleanup.
+The next fixed control imports only Kernel32 and records bounded, flushed stages
+around explicitly loading the system copy of User32. Its stage labels are
+diagnostics, never completion receipts or cleanup authority; no further access
+rights, policy or process-creation changes are included.

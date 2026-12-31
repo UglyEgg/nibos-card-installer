@@ -20,7 +20,7 @@ STARTUP_STAGES = ['entered','host-context-checked','own-token-verified',
                   'before-host-observation','host-observation-returned','receipt-synchronized']
 
 
-def startup_observation(path):
+def _stage_observation(path, stages):
     """Bounded owned-child diagnostics, never a receipt or cleanup authority."""
     try:
         value=path.lstat()
@@ -31,11 +31,19 @@ def startup_observation(path):
         # A concurrent append may leave the final label incomplete. Only full
         # newline-terminated stages are observations; never echo arbitrary data.
         lines=data.split(b'\n')[:-1]
-        labels=[s.encode('ascii') for s in STARTUP_STAGES]
+        labels=[s.encode('ascii') for s in stages]
         if not lines or lines!=labels[:len(lines)]: return {'state':'invalid'}
-        return {'state':'observed','last_stage':STARTUP_STAGES[len(lines)-1]}
+        return {'state':'observed','last_stage':stages[len(lines)-1]}
     except FileNotFoundError: return {'state':'absent'}
     except OSError: return {'state':'unavailable'}
+
+
+def startup_observation(path):
+    return _stage_observation(path, STARTUP_STAGES)
+
+
+def native_loader_observation(path):
+    return _stage_observation(path, ['entered', 'before-user32-load', 'user32-loaded', 'done'])
 
 
 class User1(C.Structure):
@@ -258,6 +266,7 @@ class Native:
     def native_startup_control(self, token, environment, system, sid, grant, temporary, nonce, state, mode='full'):
         """Fixed MSVC /MT control separates native startup from the Rust observer."""
         variants = {'kernel': ('kernel-control.exe', 'nibos-c-kernel-startup-', b'entered\nkernel-only\ndone\n'),
+                    'loader': ('loader-control.exe', 'nibos-c-loader-startup-', b'entered\nbefore-user32-load\nuser32-loaded\ndone\n'),
                     'desktop': ('desktop-control.exe', 'nibos-c-desktop-startup-', b'entered\ndesktop\ndone\n'),
                     'full': ('control.exe', 'nibos-c-startup-', b'entered\ndesktop\nknown-folder\ndone\n')}
         if type(mode) is not str or mode not in variants:
@@ -290,6 +299,8 @@ class Native:
             if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
             resumed = True
             wait = self.kernel.WaitForSingleObject(process.process, 30000)
+            if mode == 'loader':
+                print('OWNED_NATIVE_LOADER_PROGRESS='+json.dumps(native_loader_observation(marker),sort_keys=True),file=sys.stderr)
             if wait != 0:
                 raise RuntimeError('native-control completion unknown; wait status ' + str(wait)
                                    + '; marker present=' + str(os.path.lexists(marker)))
@@ -302,7 +313,8 @@ class Native:
                     or value.st_size != len(expected) or marker.read_bytes() != expected):
                 raise RuntimeError('native-control marker is not the exact complete observation')
             return {'native_c_control_completed': True, 'actual_standard_child_identity_checked': True,
-                    'current_visible_desktop_verified': mode != 'kernel', 'known_folder_query_completed': mode == 'full',
+                    'current_visible_desktop_verified': mode in ('desktop', 'full'), 'known_folder_query_completed': mode == 'full',
+                    'user32_dynamic_load_completed': mode == 'loader',
                     'native_control_kind': mode,
                     'installed_gui_tested': False}
         finally:
@@ -625,7 +637,7 @@ def probe():
                 access = native.read_security_access(token)
                 print('OWNED_READ_SECURITY_ACCESS='+json.dumps(access,sort_keys=True),file=sys.stderr)
                 require_read_security(access)
-            for control_mode in ('kernel', 'desktop', 'full'):
+            for control_mode in ('kernel', 'loader', 'desktop', 'full'):
                 control_state = {'settled': True}
                 settled = False
                 try:

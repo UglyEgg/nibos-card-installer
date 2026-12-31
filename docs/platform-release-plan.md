@@ -65,9 +65,10 @@ and limits are recorded in [Linux packaging](linux-packaging.md).
 Windows MSI construction passed. Its current standard-user GUI preflight is
 blocked at native User32 startup on the hosted desktop. The kernel-only control
 passes, and the basic granted station/desktop access checks succeed; the cause
-is not established. The separately approved read-security experiment adds only
-`READ_CONTROL` for the fresh logon SID; its native result is pending. No installed
-GUI success or permission restoration is inferred
+is not established. The separately approved `READ_CONTROL` experiment permitted
+both security queries but did not resolve User32 startup. A fixed kernel-only
+control that loads User32 explicitly is the next diagnostic; no extra permissions
+are added. No installed GUI success or permission restoration is inferred
 from a child whose completion is unknown.
 
 These are software, owned virtual-media and scoped package observations.
