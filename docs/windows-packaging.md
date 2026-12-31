@@ -314,3 +314,13 @@ empty list (count zero, eight-byte response). This does not establish that every
 token property is unrestricted. It leaves the graphics initialization cause
 unresolved and supplies no installed GUI or complete cleanup qualification.
 No permission or process-launch change followed from this result.
+
+A separately approved station-attribute comparison adds exactly
+`WINSTA_WRITEATTRIBUTES` (`0x10`) to the same fresh logon SID's station entry:
+station `0x20327` becomes `0x20337`; desktop stays `0x200c7`. It has its own
+false-by-default input and `native-windows-station-attributes-approved` branch,
+requires all three earlier approval gates and keeps their existing identity,
+settlement and exact descriptor-restoration rules. Existing branches do not
+opt into this extra bit. The launch API and flags remain unchanged; the held
+installed-GUI stage is excluded. Native results are pending, and a permission
+hypothesis is not a shipped-app requirement or a release qualification.

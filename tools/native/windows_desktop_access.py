@@ -12,12 +12,20 @@ import sys
 U32, PTR, BOOL = C.c_uint32, C.c_void_p, C.c_int32
 MASKS = {'station': 0x327, 'desktop': 0xc7}
 READ_CONTROL = 0x20000
+WINSTA_WRITEATTRIBUTES = 0x10
 
 
-def grant_masks(read_control=False):
+def grant_masks(read_control=False, *, station_attributes=False):
     if type(read_control) is not bool:
         raise RuntimeError('read-security scope must be an explicit boolean')
-    return {kind: mask | (READ_CONTROL if read_control else 0) for kind, mask in MASKS.items()}
+    if type(station_attributes) is not bool:
+        raise RuntimeError('station-attribute scope must be an explicit boolean')
+    if station_attributes and not read_control:
+        raise RuntimeError('station-attribute scope requires read-security scope')
+    masks = {kind: mask | (READ_CONTROL if read_control else 0) for kind, mask in MASKS.items()}
+    if station_attributes:
+        masks['station'] |= WINSTA_WRITEATTRIBUTES
+    return masks
 
 
 def logon_sid_bytes(sid):
@@ -53,10 +61,10 @@ def ace_fields(ace):
     return kind, flags, mask, sid
 
 
-def plan_entries(entries, sid, kind, *, read_control=False):
+def plan_entries(entries, sid, kind, *, read_control=False, station_attributes=False):
     """Keep every original ACE byte/order; one explicit non-inheriting allow."""
     logon_sid_bytes(sid)
-    masks = grant_masks(read_control)
+    masks = grant_masks(read_control, station_attributes=station_attributes)
     if type(kind) is not str or kind not in masks or type(entries) is not tuple or not entries or len(entries) > 256:
         raise RuntimeError('unsupported object or empty/oversized DACL')
     inherited, allow_seen, insertion = False, False, len(entries)
@@ -98,8 +106,8 @@ class TokenGroups(C.Structure):
 
 
 class DesktopGrant:
-    def __init__(self, native, token, account_sid, *, read_control=False):
-        self.masks = grant_masks(read_control)
+    def __init__(self, native, token, account_sid, *, read_control=False, station_attributes=False):
+        self.masks = grant_masks(read_control, station_attributes=station_attributes)
         self.read_control = read_control
         if (sys.platform != 'win32' or C.sizeof(PTR) != 8 or os.environ.get('GITHUB_ACTIONS') != 'true'
                 or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
@@ -109,6 +117,8 @@ class DesktopGrant:
         if read_control and any(os.environ.get(key) != 'true' for key in
                 ('NIBOS_CI_STANDARD_USER_APPROVED', 'NIBOS_CI_READ_SECURITY_APPROVED')):
             raise RuntimeError('separate read-security permission approval is required')
+        if station_attributes and os.environ.get('NIBOS_CI_STATION_ATTRIBUTES_APPROVED') != 'true':
+            raise RuntimeError('separate station-attribute permission approval is required')
         # The existing fixture's hosted/admin/new-account guard runs first.
         self.n = native
         self.states = []
@@ -135,7 +145,7 @@ class DesktopGrant:
                 self._identity(state)
                 state['original'] = self._snapshot(handle)
                 state['plan'] = plan_entries(state['original']['entries'], self.sid, kind,
-                                             read_control=read_control)
+                                             read_control=read_control, station_attributes=station_attributes)
         except Exception:
             self.close()
             raise

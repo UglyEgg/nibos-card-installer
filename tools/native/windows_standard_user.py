@@ -605,6 +605,19 @@ def read_security_approved(environ):
         raise RuntimeError('read-security scope requires account and desktop approval')
     return enabled
 
+def station_attributes_approved(environ):
+    value = environ.get('NIBOS_CI_STATION_ATTRIBUTES_APPROVED')
+    if value not in (None, 'false', 'true'):
+        raise RuntimeError('invalid separate station-attribute approval value')
+    enabled = value == 'true'
+    if enabled and any(environ.get(key) != 'true' for key in
+            ('NIBOS_CI_STANDARD_USER_APPROVED', 'NIBOS_CI_DESKTOP_ACCESS_APPROVED',
+             'NIBOS_CI_READ_SECURITY_APPROVED')):
+        raise RuntimeError('station-attribute scope requires account, desktop and read-security approval')
+    return enabled
+
+
+
 def require_read_security(observed):
     if (type(observed) is not dict or set(observed) !=
             {'station_read_control_verified', 'station_status', 'desktop_read_control_verified', 'desktop_status'}
@@ -622,6 +635,7 @@ def probe():
     if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') not in (None, 'false', 'true'):
         raise RuntimeError('invalid separate desktop approval value')
     read_control = read_security_approved(os.environ)
+    station_attributes = station_attributes_approved(os.environ)
     host_build_preflight()
     host_station_preflight()
     native = Native()
@@ -686,8 +700,10 @@ def probe():
         if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') == 'true':
             from windows_desktop_access import DesktopGrant
             native.ensure_users_only(name, sid)
-            grant = DesktopGrant(native, token, sid, read_control=read_control)
+            grant = DesktopGrant(native, token, sid, read_control=read_control,
+                                 station_attributes=station_attributes)
             grant.apply()
+            print('OWNED_INTERACTIVE_GRANT=' + json.dumps(grant.report(), sort_keys=True), file=sys.stderr)
             if read_control:
                 access = native.read_security_access(token)
                 print('OWNED_READ_SECURITY_ACCESS='+json.dumps(access,sort_keys=True),file=sys.stderr)

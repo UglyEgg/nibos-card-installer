@@ -1,7 +1,7 @@
 name: Owned Windows standard-user preflight (separate approval required)
 on:
   push:
-    branches: [native-windows-standard-user-approved, native-windows-desktop-access-approved, native-windows-read-control-approved]
+    branches: [native-windows-standard-user-approved, native-windows-desktop-access-approved, native-windows-read-control-approved, native-windows-station-attributes-approved]
   workflow_dispatch:
     inputs:
       confirm_standard_user:
@@ -19,18 +19,24 @@ on:
         type: boolean
         required: true
         default: false
+      confirm_station_attributes:
+        description: 'Also authorize only station WINSTA_WRITEATTRIBUTES 0x10 for the same fresh logon SID; desktop unchanged'
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
   standard-user:
-    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-windows-standard-user-approved' || github.ref == 'refs/heads/native-windows-desktop-access-approved' || github.ref == 'refs/heads/native-windows-read-control-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_standard_user) }}
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/native-windows-standard-user-approved' || github.ref == 'refs/heads/native-windows-desktop-access-approved' || (github.ref == 'refs/heads/native-windows-read-control-approved' || github.ref == 'refs/heads/native-windows-station-attributes-approved'))) || (github.event_name == 'workflow_dispatch' && inputs.confirm_standard_user) }}
     runs-on: windows-2022
     timeout-minutes: 15
     env:
       CARGO_BUILD_JOBS: 1
       NIBOS_CI_STANDARD_USER_APPROVED: 'true'
-      NIBOS_CI_DESKTOP_ACCESS_APPROVED: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/native-windows-desktop-access-approved' || github.ref == 'refs/heads/native-windows-read-control-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_desktop_access)) && 'true' || 'false' }}
-      NIBOS_CI_READ_SECURITY_APPROVED: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/native-windows-read-control-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_read_security)) && 'true' || 'false' }}
+      NIBOS_CI_DESKTOP_ACCESS_APPROVED: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/native-windows-desktop-access-approved' || (github.ref == 'refs/heads/native-windows-read-control-approved' || github.ref == 'refs/heads/native-windows-station-attributes-approved'))) || (github.event_name == 'workflow_dispatch' && inputs.confirm_desktop_access)) && 'true' || 'false' }}
+      NIBOS_CI_READ_SECURITY_APPROVED: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/native-windows-read-control-approved' || github.ref == 'refs/heads/native-windows-station-attributes-approved')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_read_security)) && 'true' || 'false' }}
+      NIBOS_CI_STATION_ATTRIBUTES_APPROVED: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/native-windows-station-attributes-approved') || (github.event_name == 'workflow_dispatch' && inputs.confirm_station_attributes)) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -47,6 +53,7 @@ jobs:
           python -m unittest discover -s tools -p 'test_windows_logon_control.py'
           python -m unittest discover -s tools -p 'test_windows_read_security.py'
           python -m unittest discover -s tools -p 'test_windows_read_security_scope.py'
+          python -m unittest discover -s tools -p 'test_windows_station_attributes.py'
           cargo test --locked --manifest-path tools/native-worker/Cargo.toml
           cargo build --locked --manifest-path tools/native-worker/Cargo.toml
       - name: Retain dynamic imports and match the shipped static-CRT build contract
