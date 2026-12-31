@@ -280,6 +280,16 @@ class DesktopGrant:
             raise RuntimeError('mandatory-label ACE lies outside its ACL')
         return {'query_status': 0, 'label_present': True} | mandatory_label(C.string_at(ace, 20))
 
+    def token_boolean(self, token, kind):
+        if type(kind) is not int or kind not in (21, 29):
+            raise RuntimeError('unsupported read-only child token selector')
+        scalar, returned = U32(), U32()
+        self.n.check(self.n.adv.GetTokenInformation(token, kind, C.byref(scalar), 4, C.byref(returned)),
+                     'owned child token context query')
+        if returned.value != 4:
+            raise RuntimeError('owned child token context is not a native DWORD')
+        return bool(scalar.value)
+
     def startup_metadata(self, process, pid, account_sid):
         """Read-only queries against the exact retained fresh-user child."""
         n = self.n
@@ -296,12 +306,15 @@ class DesktopGrant:
             label = C.cast(data, C.POINTER(SidAttributes)).contents
             if not label.attributes & 0x20: raise RuntimeError('child token lacks an integrity label')
             rid = integrity_rid(self._sid(data, label.sid, length.value))
+            properties = {}
+            for kind, name in ((21, 'child_token_ever_filtered'), (29, 'child_is_app_container')):
+                properties[name] = self.token_boolean(token, kind)
         finally:
             n.check(n.kernel.CloseHandle(token), 'owned child integrity token close')
         flags = U32()
         ok = n.kernel.GetProcessMitigationPolicy(process, 4, C.byref(flags), C.sizeof(flags))
         status = 0 if ok else C.get_last_error()
-        return {'child_integrity_rid': rid, 'mitigation_query_status': status,
+        return properties | {'child_integrity_rid': rid, 'mitigation_query_status': status,
                 'win32k_syscalls_disabled': bool(flags.value & 1) if ok else None,
                 'system_call_policy_flags': flags.value if ok else None,
                 'interactive_object_labels': {s['kind']: self.object_label(s) for s in self.states}}

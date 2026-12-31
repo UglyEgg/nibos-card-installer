@@ -87,11 +87,14 @@ class NativeStartupControlTests(unittest.TestCase):
             'win32k_syscalls_disabled': False, 'system_call_policy_flags': 0, 'interactive_object_labels': {}}
         self.grant, self.state = grant, state
         info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(marker), st_file_attributes=0)
-        with redirect_stderr(StringIO()), patch.object(Path, 'is_symlink', return_value=alias), patch.object(Path, 'is_file', return_value=True), \
+        with redirect_stderr(StringIO()), patch.object(fixture, 'profile_unloaded', return_value=False) as profile, \
+                patch.object(Path, 'is_symlink', return_value=alias), patch.object(Path, 'is_file', return_value=True), \
                 patch.object(Path, 'stat', return_value=info), patch.object(Path, 'lstat', return_value=info), \
                 patch.object(Path, 'read_bytes', return_value=marker), patch.object(fixture.os.path, 'lexists', return_value=existing):
-            return native.native_startup_control(1, None, 'C:/Windows', 'owned-sid', grant,
-                                                 Path('owned-profile/Temp'), 'a' * 32, state, mode)
+            result = native.native_startup_control(1, None, 'C:/Windows', 'owned-sid', grant,
+                                                   Path('owned-profile/Temp'), 'a' * 32, state, mode)
+            profile.assert_called_once_with('owned-sid')
+            return result
 
     def test_control_variants_are_fixed_and_do_not_overclaim_ui_from_kernel_only(self):
         for mode, marker, filename in [('kernel', b'entered\nkernel-only\ndone\n', 'kernel-control.exe'),

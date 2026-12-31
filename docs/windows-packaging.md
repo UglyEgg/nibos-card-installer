@@ -231,3 +231,13 @@ The next fixed control imports only Kernel32 and records bounded, flushed stages
 around explicitly loading the system copy of User32. Its stage labels are
 diagnostics, never completion receipts or cleanup authority; no further access
 rights, policy or process-creation changes are included.
+
+The explicit-load control subsequently reached its pre-load marker and returned
+promptly. A follow-up preserving the actual `GetLastError` value at `ae1bb68` in
+[run 52875538130](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52875538130)
+reported error 1114. Microsoft defines this as
+[`ERROR_DLL_INIT_FAILED`](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--1000-1299-):
+a DLL initialization routine failed. This occurs before the installer GUI runs.
+It narrows the native test-context failure but does not identify its cause.
+The later installed-GUI stage remains held; no additional permissions have been
+granted beyond the separately approved read-security bit.

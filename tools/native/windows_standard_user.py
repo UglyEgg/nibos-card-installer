@@ -295,6 +295,7 @@ class Native:
             grant.verify_child(process.process, sid)
             metadata = grant.startup_metadata(process.process, process.pid, sid)
             metadata['fresh_logon_read_security'] = self.read_security_access(token)
+            metadata['owned_profile_loaded_before_resume'] = not profile_unloaded(sid)
             print('OWNED_NATIVE_STARTUP_POLICY=' + json.dumps({'kind': mode} | metadata, sort_keys=True), file=sys.stderr)
             if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
             resumed = True

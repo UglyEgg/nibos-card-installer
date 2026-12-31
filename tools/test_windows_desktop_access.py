@@ -24,6 +24,29 @@ def ace(subject, mask=1, kind=0, flags=0):
 
 
 class DesktopAccessTests(unittest.TestCase):
+    def test_child_token_booleans_are_fixed_read_only_bounded_queries(self):
+        for kind in (21, 29):
+            for value, length in ((0, 4), (1, 4), (2, 4), (0xffffffff, 4), (1, 0), (1, 8)):
+                grant, _ = self.grant()
+                def information(token, selector, output, size, returned):
+                    self.assertEqual((token, selector, size), (222, kind, 4))
+                    output._obj.value, returned._obj.value = value, length
+                    return True
+                grant.n.adv.GetTokenInformation.side_effect = information
+                if length == 4:
+                    self.assertIs(grant.token_boolean(222, kind), bool(value))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'native DWORD'):
+                        grant.token_boolean(222, kind)
+                grant.n.adv.SetTokenInformation.assert_not_called()
+                grant.n.adv.AdjustTokenPrivileges.assert_not_called()
+                grant.n.kernel.CloseHandle.assert_not_called()
+        for kind in (None, True, 20, 25, '21'):
+            grant, _ = self.grant()
+            with self.assertRaisesRegex(RuntimeError, 'unsupported read-only'):
+                grant.token_boolean(222, kind)
+            grant.n.adv.GetTokenInformation.assert_not_called()
+
     def test_integrity_labels_are_numeric_observations_not_account_or_logon_sids(self):
         label_sid = sid(8192, authority=16)
         label = struct.pack('<BBHI', 17, 0, 20, 1) + label_sid
@@ -47,6 +70,11 @@ class DesktopAccessTests(unittest.TestCase):
             return True
         n.adv.OpenProcessToken.side_effect = token
         def information(token, kind, data, size, length):
+            if kind in (21, 29):
+                self.assertEqual((token.value, size), (222, 4))
+                data._obj.value = 1 if kind == 21 else 0
+                length._obj.value = 4
+                return True
             self.assertEqual((token.value, kind, size), (222, 25, 4096))
             subject = sid(8192, authority=16)
             pointer = C.addressof(data) + C.sizeof(access.SidAttributes)
@@ -63,6 +91,8 @@ class DesktopAccessTests(unittest.TestCase):
                                               'integrity_rid': None, 'policy_mask': None})
         result = grant.startup_metadata(111, 123, 'owned')
         self.assertEqual(result['child_integrity_rid'], 8192)
+        self.assertTrue(result['child_token_ever_filtered'])
+        self.assertFalse(result['child_is_app_container'])
         self.assertTrue(result['win32k_syscalls_disabled'])
         self.assertEqual(result['mitigation_query_status'], 0)
         self.assertEqual(grant.object_label.call_count, 2)
