@@ -528,12 +528,33 @@ def cleanup(native, name, sid, profile, identity, settled):
         raise RuntimeError('owned account removal was not confirmed')
 
 
+def read_security_approved(environ):
+    value = environ.get('NIBOS_CI_READ_SECURITY_APPROVED')
+    if value not in (None, 'false', 'true'):
+        raise RuntimeError('invalid separate read-security approval value')
+    enabled = value == 'true'
+    if enabled and any(environ.get(key) != 'true' for key in
+            ('NIBOS_CI_STANDARD_USER_APPROVED', 'NIBOS_CI_DESKTOP_ACCESS_APPROVED')):
+        raise RuntimeError('read-security scope requires account and desktop approval')
+    return enabled
+
+def require_read_security(observed):
+    if (type(observed) is not dict or set(observed) !=
+            {'station_read_control_verified', 'station_status', 'desktop_read_control_verified', 'desktop_status'}
+            or any(observed[key] is not True for key in
+                   ('station_read_control_verified', 'desktop_read_control_verified'))
+            or any(type(observed[key]) is not int or observed[key] != 0 for key in
+                   ('station_status', 'desktop_status'))):
+        raise RuntimeError('approved read-security access was not verified; do not launch child')
+
+
 def probe():
     host_guard()
     if os.environ.get('NIBOS_CI_STANDARD_USER_APPROVED') != 'true':
         raise RuntimeError('separate standard-account fixture approval is required')
     if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') not in (None, 'false', 'true'):
         raise RuntimeError('invalid separate desktop approval value')
+    read_control = read_security_approved(os.environ)
     host_build_preflight()
     host_station_preflight()
     native = Native()
@@ -598,8 +619,12 @@ def probe():
         if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') == 'true':
             from windows_desktop_access import DesktopGrant
             native.ensure_users_only(name, sid)
-            grant = DesktopGrant(native, token, sid)
+            grant = DesktopGrant(native, token, sid, read_control=read_control)
             grant.apply()
+            if read_control:
+                access = native.read_security_access(token)
+                print('OWNED_READ_SECURITY_ACCESS='+json.dumps(access,sort_keys=True),file=sys.stderr)
+                require_read_security(access)
             for control_mode in ('kernel', 'desktop', 'full'):
                 control_state = {'settled': True}
                 settled = False

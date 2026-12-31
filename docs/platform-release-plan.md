@@ -54,11 +54,21 @@ on both architectures with the same application code, exact tested-package
 retention and stricter release-payload checks. A constructed package and a separately installed package
 must not be treated as the same binary without matching hashes.
 
-The current AppImage passed packaged image checks and local extract-mode CLI
-startup. Normal FUSE startup was unavailable in the local execution context.
-The new Flatpak source is staged; the earlier built/installed Flatpak result
-belongs to its earlier candidate. Windows MSI construction passed; its current
-standard-user GUI preflight is blocked by the hosted desktop's access rules.
+The current AppImage passed packaged image checks and normal host CLI startup
+without extraction overrides. Its preceding FUSE failure was specific to the
+command sandbox. The frozen `3df07a8` Flatpak has now built and passed native
+bundle parsing, isolated install/run/uninstall and both beta 5 image inspections
+through temporary read-only document grants. Independent full-image expansion,
+wrong-checksum rejection and grant revocation passed. Exact package identities
+and limits are recorded in [Linux packaging](linux-packaging.md).
+
+Windows MSI construction passed. Its current standard-user GUI preflight is
+blocked at native User32 startup on the hosted desktop. The kernel-only control
+passes, and the basic granted station/desktop access checks succeed; the cause
+is not established. The separately approved read-security experiment adds only
+`READ_CONTROL` for the fresh logon SID; its native result is pending. No installed
+GUI success or permission restoration is inferred
+from a child whose completion is unknown.
 
 These are software, owned virtual-media and scoped package observations.
 Native Windows/Mac GUI card actions remain disabled. Installed positive card

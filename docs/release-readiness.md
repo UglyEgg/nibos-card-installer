@@ -136,10 +136,11 @@ Its [AppImage construction and packaged CLI checks](https://github.com/UglyEgg/n
 also passed on the Ubuntu 24.04 build baseline. This does not establish older
 Linux compatibility, FUSE execution or installed Flatpak portal/helper behavior.
 The [refreshed Flatpak checkpoint](linux-packaging.md#refreshed-flatpak-checkpoint)
-adds an actual build of frozen `1dfedaf` sources, native bundle validation,
-isolated install/run/uninstall and both current-image inspections through
-read-only document access. File-picker UI, helper authorization and card
-operations remain separate gates.
+now includes frozen `3df07a8` sources, native bundle validation, isolated
+install/run/uninstall and both beta 5 image inspections through read-only
+document access, including independent expansion and wrong-checksum controls.
+The earlier `1dfedaf` checkpoint remains recorded separately. File-picker UI,
+helper authorization and card operations remain separate gates.
 
 The [Windows owned MSI fixture](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52745360755)
 passed install, production helper trust, shortcut-target resolution, same-version

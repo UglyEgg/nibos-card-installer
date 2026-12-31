@@ -11,6 +11,13 @@ import sys
 
 U32, PTR, BOOL = C.c_uint32, C.c_void_p, C.c_int32
 MASKS = {'station': 0x327, 'desktop': 0xc7}
+READ_CONTROL = 0x20000
+
+
+def grant_masks(read_control=False):
+    if type(read_control) is not bool:
+        raise RuntimeError('read-security scope must be an explicit boolean')
+    return {kind: mask | (READ_CONTROL if read_control else 0) for kind, mask in MASKS.items()}
 
 
 def logon_sid_bytes(sid):
@@ -46,10 +53,11 @@ def ace_fields(ace):
     return kind, flags, mask, sid
 
 
-def plan_entries(entries, sid, kind):
+def plan_entries(entries, sid, kind, *, read_control=False):
     """Keep every original ACE byte/order; one explicit non-inheriting allow."""
     logon_sid_bytes(sid)
-    if kind not in MASKS or type(entries) is not tuple or not entries or len(entries) > 256:
+    masks = grant_masks(read_control)
+    if type(kind) is not str or kind not in masks or type(entries) is not tuple or not entries or len(entries) > 256:
         raise RuntimeError('unsupported object or empty/oversized DACL')
     inherited, allow_seen, insertion = False, False, len(entries)
     for index, entry in enumerate(entries):
@@ -63,7 +71,7 @@ def plan_entries(entries, sid, kind):
             if inherited or (ace_kind == 1 and allow_seen):
                 raise RuntimeError('original explicit ACE order is not supported')
             allow_seen |= ace_kind == 0
-    grant = struct.pack('<BBHI', 0, 0, 8 + len(sid), MASKS[kind]) + sid
+    grant = struct.pack('<BBHI', 0, 0, 8 + len(sid), masks[kind]) + sid
     return entries[:insertion] + (grant,) + entries[insertion:]
 
 
@@ -90,12 +98,17 @@ class TokenGroups(C.Structure):
 
 
 class DesktopGrant:
-    def __init__(self, native, token, account_sid):
+    def __init__(self, native, token, account_sid, *, read_control=False):
+        self.masks = grant_masks(read_control)
+        self.read_control = read_control
         if (sys.platform != 'win32' or C.sizeof(PTR) != 8 or os.environ.get('GITHUB_ACTIONS') != 'true'
                 or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
             raise RuntimeError('desktop grant requires a disposable hosted Windows x64 VM')
         if os.environ.get('NIBOS_CI_DESKTOP_ACCESS_APPROVED') != 'true':
             raise RuntimeError('separate interactive-object permission approval is required')
+        if read_control and any(os.environ.get(key) != 'true' for key in
+                ('NIBOS_CI_STANDARD_USER_APPROVED', 'NIBOS_CI_READ_SECURITY_APPROVED')):
+            raise RuntimeError('separate read-security permission approval is required')
         # The existing fixture's hosted/admin/new-account guard runs first.
         self.n = native
         self.states = []
@@ -121,7 +134,8 @@ class DesktopGrant:
                 self.states.append(state)
                 self._identity(state)
                 state['original'] = self._snapshot(handle)
-                state['plan'] = plan_entries(state['original']['entries'], self.sid, kind)
+                state['plan'] = plan_entries(state['original']['entries'], self.sid, kind,
+                                             read_control=read_control)
         except Exception:
             self.close()
             raise
@@ -414,7 +428,7 @@ class DesktopGrant:
 
     def report(self):
         return {'temporary_logon_sid_grant_used': self.changed, 'original_descriptors_restored': self.restored,
-                'station_mask': MASKS['station'], 'desktop_mask': MASKS['desktop']}
+                'station_mask': self.masks['station'], 'desktop_mask': self.masks['desktop']}
 
     def close(self):
         failures = []

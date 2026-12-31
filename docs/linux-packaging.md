@@ -156,6 +156,15 @@ normal AppImage runtime without extraction overrides, new dependencies or helper
 installation. That is CLI startup evidence, not a graphical desktop, reader or
 card-operation qualification.
 
+The retained `3df07a8` AppImage also passed normal `--build-info` startup on
+Fedora 45 without extraction overrides. Its SHA-256 is
+`cd36f5217cee598c862d61fc677fe3f9582094b0790f887bee548087b66962bb`,
+and its returned build report matched the packaged report. A preceding run
+inside the command sandbox failed before application startup because FUSE was
+unavailable there; the same artifact succeeded outside that sandbox. This
+distinguishes the test environment limitation from host runtime behavior and
+does not establish GUI, helper, reader or card-operation qualification.
+
 The earlier Flatpak bundle whose staged sources matched `4af5435` also passed a
 native install/run/uninstall smoke check on Fedora 45 with Flatpak 1.18.6. It used
 an isolated per-user installation through the documented
@@ -167,6 +176,26 @@ removed. App data was preserved. This does not qualify the current UI source,
 default desktop registration, file portals, host-helper authorization or a card.
 
 ## Refreshed Flatpak checkpoint
+
+Frozen application sources at `3df07a8` have also built successfully with the
+existing Freedesktop 26.08 SDK and Rust extension. The resulting development
+bundle has SHA-256
+`236cdc316831a2d5d092e080a31cab6c2a46162848949b5b85fd03b8b6f9e2af`.
+Native import of that exact bundle reproduced application commit
+`208c3a0938124cf967c1a1b83c73e4b09dd0b4496fef7cebf22fbbffec13e032`.
+An isolated user installation passed its installed `--build-info` entry point
+with network, device access and session/system buses disabled. Dependency and
+related-ref installation were disabled; the existing system runtime was used.
+The application commit was checked again before uninstall, and the owned app
+ref was removed without deleting app data. The temporary build memory policy
+was also removed. A subsequent isolated install of the same bundle inspected
+both official beta 5 editions through temporary read-only document grants.
+Independent strict XZ expansion matched each complete 7,265,583,104-byte image;
+wrong checksums were rejected at the checksum boundary. All eight grants were
+revoked and checked for loss of access, temporary image inputs were removed,
+and the exact owned app ref was uninstalled. This qualifies package construction,
+installed CLI startup and image inspection through document access. File-picker
+UI, normal consent, helper and physical-card qualification remain separate.
 
 Application sources frozen at `1dfedaf` subsequently built and exported with the
 already installed Freedesktop 26.08 SDK and Rust extension. The bundle exporter

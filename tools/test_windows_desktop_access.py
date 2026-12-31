@@ -176,18 +176,20 @@ class DesktopAccessTests(unittest.TestCase):
                 access.DesktopGrant(native, 1, 'owned')
         self.assertEqual(native.mock_calls, [])
 
-    def grant(self):
+    def grant(self, read_control=False):
         grant = access.DesktopGrant.__new__(access.DesktopGrant)
         grant.n = Mock()
         grant.n.check = lambda ok, label: None if ok else self.fail(label)
         grant.changed = grant.restored = False
+        grant.masks = access.grant_masks(read_control)
+        grant.read_control = read_control
         grant.states = []
         current = {}
         for kind in ['station', 'desktop']:
             original = {'raw': (kind + '-original').encode(), 'entries': self.entries(),
                         'revision': 2, 'owners': (b'owner', b'group'), 'control': 0x8004, 'defaulted': False}
             state = {'kind': kind, 'name': kind, 'handle': kind, 'original': original,
-                     'plan': access.plan_entries(original['entries'], LOGON, kind), 'expected': None, 'attempted': False}
+                     'plan': access.plan_entries(original['entries'], LOGON, kind, read_control=read_control), 'expected': None, 'attempted': False}
             grant.states.append(state)
             current[kind] = copy.deepcopy(original)
         grant._identity = Mock()

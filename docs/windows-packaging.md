@@ -172,15 +172,15 @@ and unchanged shared namespaces. Unknown completion or identity prevents cleanup
 the disposable VM is left for teardown. No foreign process or guessed path is
 removed.
 
-The hosted runner currently denies the new user access to its station and
-desktop, so this preflight does not qualify a standard-user GUI. The guard stops
+The account-only hosted preflight denies the new user access to its station and
+desktop, so that preflight does not qualify a standard-user GUI. The guard stops
 the suspended child before resume. A proper interactive Windows session or a
 separately authorized, bounded test-only permission change remains necessary.
 The first stage does not itself qualify installed GUI startup, event-loop
 behavior, ordinary UAC consent, interactive controls or card operations. Native
 card-operation gates stay disabled pending their required integration gates.
 
-The latest query-only diagnostic found matching caller, original logon-token
+The account-only query diagnostic found matching caller, original logon-token
 and suspended-child session IDs. This rejects a session mismatch as the cause;
 it does not establish desktop access. The existing access guard still refuses
 to resume the observer. No desktop permission or production privilege-guard
@@ -200,6 +200,22 @@ unknown completion prevent rollback and account cleanup.
 This is a test-context adjustment, not a shipped permission change. It uses a
 separate default-false dispatch input or the explicitly approved
 `native-windows-desktop-access-approved` branch. The account-only branch does
-not opt into it. Pure planning/rejection/restoration controls passed locally;
-native execution remains pending. No product privilege guard is bypassed, and
+not opt into it. Pure planning/rejection/restoration controls passed locally. Native descriptor
+and effective-access checks passed after the scoped grant, but the complete
+standard-user startup and cleanup stage remains unqualified. No product privilege guard is bypassed, and
 GUI startup would still leave normal UAC consent and card operations unqualified.
+
+
+The subsequent native comparison at `a322a56` in
+[run 52865893912](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52865893912)
+completed its kernel-only C control and exact marker. A control adding User32
+stalled before its marker, as the Rust observer had done earlier. Read/execute
+and basic window-object access checks succeeded. Read-only diagnostics recorded
+no Win32k-disable flag, child integrity RID 8192 and object integrity RID 4096;
+the fresh logon was denied `READ_CONTROL` on both objects.
+
+These facts narrow the test-environment startup problem; they do not identify
+its root cause or establish that more read access would fix it. No mitigation,
+integrity label or broader permission was changed. Unknown child completion
+correctly prevented permission restoration and account cleanup. The installed
+GUI stage remains held pending usable standard-user startup and confirmed cleanup.
