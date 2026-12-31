@@ -43,21 +43,49 @@ def startup_observation(path):
 
 
 def native_loader_observation(path):
-    return _stage_observation(path, ['entered', 'before-user32-load', 'user32-loaded', 'done'])
+    return _stage_observation(path, ['entered', 'before-user32-load', 'user32-load-returned', 'user32-loaded', 'done'])
 
 
-def owned_debug_module():
-    if __package__:
-        from . import windows_debug_events
-    else:
-        import windows_debug_events
-    return windows_debug_events
+def native_loader_diagnostics(path):
+    """A bounded diagnostic snapshot, never admission or cleanup authority."""
+    try:
+        item = path.lstat()
+        if (not stat.S_ISREG(item.st_mode) or item.st_nlink != 1 or item.st_size > 4096
+                or getattr(item, 'st_file_attributes', 0) & 0x400):
+            return {'state': 'invalid'}
+        with path.open('rb') as stream:
+            raw = stream.read(4097)
+        if len(raw) > 4096: return {'state': 'invalid'}
+        value = json.loads(raw)
+        booleans = {'observer_registered', 'observer_removed', 'self_test_before_caught',
+                    'self_test_after_caught', 'module_loaded', 'unload_attempted'}
+        integers = {'load_status', 'unload_status', 'total'}
+        if (type(value) is not dict or set(value) != booleans | integers | {'samples'}
+                or any(type(value[k]) is not bool for k in booleans)
+                or any(type(value[k]) is not int or not 0 <= value[k] <= 0xffffffff for k in integers)
+                or type(value['samples']) is not list or len(value['samples']) > 16
+                or len(value['samples']) > value['total']):
+            return {'state': 'invalid'}
+        for sample in value['samples']:
+            if (type(sample) is not dict or set(sample) != {'code', 'flags', 'phase'}
+                    or any(type(sample[k]) is not int or not 0 <= sample[k] <= 0xffffffff for k in ('code', 'flags'))
+                    or type(sample['phase']) is not int or sample['phase'] not in (0, 1, 2)):
+                return {'state': 'invalid'}
+        before = [i for i, s in enumerate(value['samples']) if s == {'code': 0xe0424e49, 'flags': 0, 'phase': 0}]
+        after = [i for i, s in enumerate(value['samples']) if s == {'code': 0xe0424e4a, 'flags': 0, 'phase': 0}]
+        window = (len(before) == len(after) == 1 and before[0] < after[0]
+            and all(before[0] < i < after[0] for i, s in enumerate(value['samples']) if s['phase'] == 1)
+            and all(i > after[0] for i, s in enumerate(value['samples']) if s['phase'] == 2))
+        value['sensor_self_test_passed'] = (value['observer_registered'] and value['self_test_before_caught']
+            and value['self_test_after_caught'] and window)
+        value['records_snapshot_complete'] = value['total'] == len(value['samples']) and value['total'] <= 16
+        value['records_truncated'] = value['total'] > 16
+        return {'state': 'observed'} | value
+    except FileNotFoundError: return {'state': 'absent'}
+    except OSError: return {'state': 'unavailable'}
+    except (ValueError, UnicodeError): return {'state': 'invalid'}
 
 
-def owned_debug_enabled():
-    if os.environ.get('NIBOS_CI_OWNED_LOADER_DEBUG_ENABLED') in (None, 'false'):
-        return False
-    return owned_debug_module().enabled(os.environ)
 
 
 class User1(C.Structure):
@@ -280,7 +308,7 @@ class Native:
     def native_startup_control(self, token, environment, system, sid, grant, temporary, nonce, state, mode='full'):
         """Fixed MSVC /MT control separates native startup from the Rust observer."""
         variants = {'kernel': ('kernel-control.exe', 'nibos-c-kernel-startup-', b'entered\nkernel-only\ndone\n'),
-                    'loader': ('loader-control.exe', 'nibos-c-loader-startup-', b'entered\nbefore-user32-load\nuser32-loaded\ndone\n'),
+                    'loader': ('loader-control.exe', 'nibos-c-loader-startup-', b'entered\nbefore-user32-load\nuser32-load-returned\nuser32-loaded\ndone\n'),
                     'desktop': ('desktop-control.exe', 'nibos-c-desktop-startup-', b'entered\ndesktop\ndone\n'),
                     'full': ('control.exe', 'nibos-c-startup-', b'entered\ndesktop\nknown-folder\ndone\n')}
         if type(mode) is not str or mode not in variants:
@@ -288,9 +316,10 @@ class Native:
         filename, prefix, expected = variants[mode]
         executable = ROOT / 'out/windows-logon-control' / filename
         marker = temporary / (prefix + nonce + '.txt')
+        diagnostic = temporary / ('nibos-c-loader-diagnostic-' + nonce + '.json')
         if (len(nonce) != 32 or any(c not in '0123456789abcdef' for c in nonce)
                 or executable.is_symlink() or not executable.is_file() or executable.stat().st_file_attributes & 0x400
-                or os.path.lexists(marker)):
+                or os.path.lexists(marker) or (mode == 'loader' and os.path.lexists(diagnostic))):
             raise RuntimeError('fixed native control or new marker identity is invalid')
         effective = self.observer_access(token, executable)
         print('OWNED_NATIVE_CONTROL_ACCESS=' + json.dumps({'kind': mode} | effective, sort_keys=True), file=sys.stderr)
@@ -299,12 +328,10 @@ class Native:
             raise RuntimeError('fresh user lacks effective native-control or interactive-object access')
         command = C.create_unicode_buffer(subprocess.list2cmdline([str(executable)]))
         startup = Startup(cb=C.sizeof(Startup), desktop=grant.launch_desktop())
-        process, resumed, trace = Process(), False, None
-        trace_enabled = mode == 'loader' and owned_debug_enabled()
+        process, resumed, identity_verified = Process(), False, False
         try:
             state['settled'] = False
-            self.check(self.adv.CreateProcessWithTokenW(token, 1, str(executable), command,
-                0x08000404 | (2 if trace_enabled else 0),
+            self.check(self.adv.CreateProcessWithTokenW(token, 1, str(executable), command, 0x08000404,
                 environment, system, C.byref(startup), C.byref(process)), 'owned native-control suspended creation')
             if self.token_identity(process.process) != (sid, False):
                 raise RuntimeError('native-control child SID or elevation differs')
@@ -312,23 +339,19 @@ class Native:
             metadata = grant.startup_metadata(process.process, process.pid, sid)
             metadata['fresh_logon_read_security'] = self.read_security_access(token)
             metadata['owned_profile_loaded_before_resume'] = not profile_unloaded(sid)
+            identity_verified = True
             print('OWNED_NATIVE_STARTUP_POLICY=' + json.dumps({'kind': mode} | metadata, sort_keys=True), file=sys.stderr)
-            if trace_enabled:
-                trace = owned_debug_module().OwnedTrace(self, process, sid)
             if self.kernel.ResumeThread(process.thread) != 1: raise RuntimeError('native-control resume failed')
             resumed = True
-            traced_code = trace.wait() if trace is not None else None
-            handle = trace.process if trace is not None else process.process
-            wait = 0 if trace is not None else self.kernel.WaitForSingleObject(handle, 30000)
+            wait = self.kernel.WaitForSingleObject(process.process, 30000)
             if mode == 'loader':
                 print('OWNED_NATIVE_LOADER_PROGRESS='+json.dumps(native_loader_observation(marker),sort_keys=True),file=sys.stderr)
+                print('OWNED_NATIVE_LOADER_DIAGNOSTICS='+json.dumps(native_loader_diagnostics(diagnostic),sort_keys=True),file=sys.stderr)
             if wait != 0:
                 raise RuntimeError('native-control completion unknown; wait status ' + str(wait)
                                    + '; marker present=' + str(os.path.lexists(marker)))
             code = U32()
-            self.check(self.kernel.GetExitCodeProcess(handle, C.byref(code)), 'native-control exit')
-            if trace is not None and code.value != traced_code:
-                raise RuntimeError('owned debug child exit changed after confirmation')
+            self.check(self.kernel.GetExitCodeProcess(process.process, C.byref(code)), 'native-control exit')
             state['settled'] = True
             if code.value != 0: raise RuntimeError('native-control exit status ' + str(code.value))
             value = marker.lstat()
@@ -341,18 +364,13 @@ class Native:
                     'native_control_kind': mode,
                     'installed_gui_tested': False}
         finally:
+            if process.process and not identity_verified:
+                self.context_safe = False
             if process.process and not resumed:
                 self.kernel.TerminateProcess(process.process, 1)
                 state['settled'] = self.kernel.WaitForSingleObject(process.process, 5000) == 0
-            trace_failure = None
-            if trace is not None:
-                try: trace.close()
-                except Exception as error:
-                    self.context_safe = False
-                    trace_failure = error
             for handle in (process.thread, process.process):
                 if handle: self.kernel.CloseHandle(handle)
-            if trace_failure is not None: raise trace_failure
 
 
     def read_security_access(self, token):
@@ -599,8 +617,6 @@ def probe():
     read_control = read_security_approved(os.environ)
     host_build_preflight()
     host_station_preflight()
-    if owned_debug_enabled():
-        owned_debug_module().verify_abi(ROOT / 'out/windows-logon-control/debug-abi.json')
     native = Native()
     if not native.token_identity(native.kernel.GetCurrentProcess())[1]:
         raise RuntimeError('requires the disposable VM administrator, never requests elevation')

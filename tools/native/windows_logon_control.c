@@ -18,6 +18,82 @@ static int stage(HANDLE file, const char *text, DWORD length) {
     return WriteFile(file, text, length, &written, NULL) && written == length && FlushFileBuffers(file);
 }
 
+#if NIBOS_CONTROL_KIND == 3
+#define OBSERVATION_LIMIT 16
+#define SELF_TEST_BEFORE ((DWORD)0xe0424e49)
+#define SELF_TEST_AFTER ((DWORD)0xe0424e4a)
+typedef struct {
+    volatile LONG ready;
+    DWORD code;
+    DWORD flags;
+    LONG phase;
+} observation;
+static observation observations[OBSERVATION_LIMIT];
+static volatile LONG observed_count;
+static volatile LONG observed_phase;
+
+static LONG CALLBACK observe_exception(PEXCEPTION_POINTERS pointers) {
+    if (pointers && pointers->ExceptionRecord) {
+        LONG index = InterlockedIncrement(&observed_count) - 1;
+        if (index >= 0 && index < OBSERVATION_LIMIT) {
+            observations[index].code = pointers->ExceptionRecord->ExceptionCode;
+            observations[index].flags = pointers->ExceptionRecord->ExceptionFlags;
+            observations[index].phase = observed_phase;
+            InterlockedExchange(&observations[index].ready, 1);
+        }
+    }
+    /* No allocation, locks, I/O, context modification or exception consumption. */
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static BOOL sensor_test(DWORD code) {
+    BOOL caught = FALSE;
+    __try { RaiseException(code, 0, 0, NULL); }
+    __except ((DWORD)GetExceptionCode() == code ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        caught = TRUE;
+    }
+    return caught;
+}
+
+static void write_observations(const wchar_t *temp, const wchar_t *nonce, PVOID observer,
+                               BOOL removed, BOOL before, BOOL after, BOOL loaded,
+                               DWORD load_status, BOOL unload_attempted, DWORD unload_status) {
+    wchar_t path[32768];
+    char report[4096];
+    int used, added, comma = 0;
+    LONG index;
+    DWORD total = (DWORD)InterlockedCompareExchange(&observed_count, 0, 0);
+    HANDLE output;
+    used = _snprintf_s(report, sizeof(report), _TRUNCATE,
+        "{\"observer_registered\":%s,\"observer_removed\":%s,\"self_test_before_caught\":%s,"
+        "\"self_test_after_caught\":%s,\"module_loaded\":%s,\"load_status\":%lu,"
+        "\"unload_attempted\":%s,\"unload_status\":%lu,\"total\":%lu,\"samples\":[",
+        observer ? "true" : "false", removed ? "true" : "false", before ? "true" : "false",
+        after ? "true" : "false", loaded ? "true" : "false", (unsigned long)load_status,
+        unload_attempted ? "true" : "false", (unsigned long)unload_status, (unsigned long)total);
+    if (used < 0) return;
+    for (index = 0; index < OBSERVATION_LIMIT; ++index) {
+        if (InterlockedCompareExchange(&observations[index].ready, 0, 0)) {
+            added = _snprintf_s(report + used, sizeof(report) - (size_t)used, _TRUNCATE,
+                "%s{\"code\":%lu,\"flags\":%lu,\"phase\":%ld}", comma ? "," : "",
+                (unsigned long)observations[index].code, (unsigned long)observations[index].flags,
+                (long)observations[index].phase);
+            if (added < 0) return;
+            used += added;
+            comma = 1;
+        }
+    }
+    added = _snprintf_s(report + used, sizeof(report) - (size_t)used, _TRUNCATE, "]}\n");
+    if (added < 0) return;
+    used += added;
+    if (swprintf_s(path, 32768, L"%ls\\nibos-c-loader-diagnostic-%ls.json", temp, nonce) < 0) return;
+    output = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (output == INVALID_HANDLE_VALUE) return;
+    (void)stage(output, report, (DWORD)used);
+    (void)CloseHandle(output);
+}
+#endif
+
 int wmain(void) {
     wchar_t value[64], nonce[64], temp[32768], path[32768];
     DWORD count;
@@ -31,6 +107,9 @@ int wmain(void) {
 #endif
 #if NIBOS_CONTROL_KIND == 3
     HMODULE module;
+    PVOID observer;
+    BOOL before, after, removed, unloaded = FALSE;
+    DWORD load_status, unload_status = 0;
 #endif
 #if NIBOS_CONTROL_KIND == 2
     PWSTR folder = NULL;
@@ -66,15 +145,26 @@ int wmain(void) {
 #if NIBOS_CONTROL_KIND == 0
     if (!stage(file, "kernel-only\ndone\n", 17)) { CloseHandle(file); return 20; }
 #elif NIBOS_CONTROL_KIND == 3
+    observer = AddVectoredExceptionHandler(1, observe_exception);
+    before = sensor_test(SELF_TEST_BEFORE);
     if (!stage(file, "before-user32-load\n", 19)) { CloseHandle(file); return 24; }
+    InterlockedExchange(&observed_phase, 1);
     module = LoadLibraryExW(L"user32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!module) {
-        DWORD error = GetLastError();
-        CloseHandle(file);
-        ExitProcess(error);
+    load_status = module ? 0 : GetLastError();
+    InterlockedExchange(&observed_phase, 0);
+    if (!stage(file, "user32-load-returned\n", 21)) { CloseHandle(file); return 29; }
+    if (module && !stage(file, "user32-loaded\n", 14)) { CloseHandle(file); return 26; }
+    after = sensor_test(SELF_TEST_AFTER);
+    if (module) {
+        InterlockedExchange(&observed_phase, 2);
+        unloaded = FreeLibrary(module);
+        unload_status = unloaded ? 0 : GetLastError();
+        InterlockedExchange(&observed_phase, 0);
     }
-    if (!stage(file, "user32-loaded\n", 14)) { CloseHandle(file); return 26; }
-    if (!FreeLibrary(module)) { CloseHandle(file); return 27; }
+    removed = observer ? RemoveVectoredExceptionHandler(observer) != 0 : FALSE;
+    write_observations(temp, nonce, observer, removed, before, after, module != NULL,
+                       load_status, module != NULL, unload_status);
+    if (!module || !unloaded) { CloseHandle(file); ExitProcess(module ? unload_status : load_status); }
     if (!stage(file, "done\n", 5)) { CloseHandle(file); return 28; }
 #else
     station = GetProcessWindowStation();

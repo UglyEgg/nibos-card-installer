@@ -247,11 +247,19 @@ and the child is not an AppContainer, while the load still returned 1114. Its
 historical-filter query returned one byte rather than the documented DWORD; the
 fixture records that raw response and leaves its interpretation unqualified.
 
-The next diagnostic captures events only from the newly created loader control.
-It adds `DEBUG_ONLY_THIS_PROCESS` only to that control, with the same token,
-desktop, API and access masks. There is no attach-to-PID interface, registry
-debugging configuration, external debugger or privilege adjustment. A native
-SDK layout check precedes account creation; fixed event ownership, bounded reads,
-filtered observations and independent kernel exit confirmation precede cleanup.
-Debugger exit is configured not to kill an unfinished child. These events are
-diagnostic evidence and cannot qualify ordinary GUI startup or card operations.
+A diagnostic at `0f8f46e` in
+[run 52880906118](https://github.com/UglyEgg/nibos-card-installer/actions/runs/52880906118)
+passed the native SDK layout check, but `CreateProcessWithTokenW` rejected its
+debug-launch flags with status 87 before event capture. No debugger lifetime or
+event behavior was qualified. That unsupported path was removed from the active
+fixture; its source and result remain in history.
+
+The next diagnostic uses an observer inside the existing loader control with
+the original launch flags. It records at most 16 numeric exception observations,
+allocates no memory and performs no I/O in its callback, and always continues
+normal exception handling. Controlled exceptions before and after loading check
+that the observer sees events without consuming them. Observations and partial
+snapshots are diagnostic only; they cannot authorize cleanup or establish the
+absence of access failures. No attach API, new process API, registry debugging
+configuration, external debugger or privilege adjustment is involved. Unexpected
+child identity keeps cleanup unsafe even after a never-resumed child is stopped.

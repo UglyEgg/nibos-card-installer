@@ -2,6 +2,7 @@ import ctypes as C
 from contextlib import redirect_stderr
 from io import StringIO
 import importlib.util
+import json
 from pathlib import Path
 import stat
 import tempfile
@@ -15,64 +16,62 @@ spec.loader.exec_module(fixture)
 
 
 class NativeStartupControlTests(unittest.TestCase):
-    def test_debug_mode_is_limited_to_loader_and_confirmed_exit(self):
-        module = Mock()
-        traced = module.OwnedTrace.return_value
-        traced.wait.return_value = 0
-        traced.process = fixture.PTR(333)
-        native = self.native()
-        with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
-                patch.object(fixture, 'owned_debug_module', return_value=module):
-            self.invoke(native, mode='loader', marker=b'entered\nbefore-user32-load\nuser32-loaded\ndone\n')
-        self.assertEqual(native.adv.CreateProcessWithTokenW.call_args.args[4], 0x08000406)
-        self.assertTrue(self.state['settled'])
-        traced.close.assert_called_once()
+    def diagnostics(self):
+        return {'observer_registered': True, 'observer_removed': True,
+            'self_test_before_caught': True, 'self_test_after_caught': True,
+            'module_loaded': False, 'load_status': 1114, 'unload_attempted': False,
+            'unload_status': 0, 'total': 3, 'samples': [
+                {'code': 0xe0424e49, 'flags': 0, 'phase': 0},
+                {'code': 0xc0000022, 'flags': 0, 'phase': 1},
+                {'code': 0xe0424e4a, 'flags': 0, 'phase': 0}]}
+
+    def test_exception_sensor_requires_both_observations_and_normal_seh_handling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'owned-diagnostic.json'
+            self.assertEqual(fixture.native_loader_diagnostics(path), {'state': 'absent'})
+            report = self.diagnostics(); path.write_text(json.dumps(report))
+            result = fixture.native_loader_diagnostics(path)
+            self.assertTrue(result['sensor_self_test_passed'])
+            self.assertTrue(result['records_snapshot_complete'])
+            self.assertEqual(result['load_status'], 1114)
+            for key in ('observer_registered', 'self_test_before_caught', 'self_test_after_caught'):
+                path.write_text(json.dumps(report | {key: False}))
+                self.assertFalse(fixture.native_loader_diagnostics(path)['sensor_self_test_passed'])
+            bad_order = report | {'samples': list(reversed(report['samples']))}
+            path.write_text(json.dumps(bad_order))
+            self.assertFalse(fixture.native_loader_diagnostics(path)['sensor_self_test_passed'])
+            path.write_text(json.dumps(report | {'total': 17}))
+            partial = fixture.native_loader_diagnostics(path)
+            self.assertTrue(partial['records_truncated'])
+            self.assertFalse(partial['records_snapshot_complete'])
+
+    def test_invalid_exception_diagnostics_are_never_echoed_or_normalized_to_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'owned-diagnostic.json'
+            for report in (self.diagnostics() | {'SECRET': 'private'},
+                           self.diagnostics() | {'total': True},
+                           self.diagnostics() | {'samples': [{'code': 'SECRET', 'phase': 1, 'flags': 0}]},
+                           self.diagnostics() | {'samples': [{'code': 1, 'phase': 3, 'flags': 0}]}):
+                path.write_text(json.dumps(report))
+                self.assertEqual(fixture.native_loader_diagnostics(path), {'state': 'invalid'})
+            path.write_bytes(b'x' * 4097)
+            self.assertEqual(fixture.native_loader_diagnostics(path), {'state': 'invalid'})
+
+    def test_diagnostic_success_cannot_settle_unknown_native_child(self):
+        native = self.native(wait=258)
+        with patch.object(fixture, 'native_loader_diagnostics', return_value={
+                'state': 'observed', 'sensor_self_test_passed': True}):
+            with self.assertRaisesRegex(RuntimeError, 'completion unknown'):
+                self.invoke(native, mode='loader')
+        self.assertFalse(self.state['settled'])
         native.kernel.TerminateProcess.assert_not_called()
-        module.reset_mock()
-        native = self.native()
-        with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
-                patch.object(fixture, 'owned_debug_module', return_value=module):
-            self.invoke(native, mode='kernel', marker=b'entered\nkernel-only\ndone\n')
-        self.assertEqual(native.adv.CreateProcessWithTokenW.call_args.args[4], 0x08000404)
-        module.OwnedTrace.assert_not_called()
 
-    def test_debugger_failure_or_disagreeing_exit_cannot_settle_control(self):
-        for failed in (False, True):
-            module = Mock(); traced = module.OwnedTrace.return_value
-            traced.process = fixture.PTR(333)
-            traced.wait.return_value = 1114
-            if failed: traced.wait.side_effect = RuntimeError('owned debug continuation unknown')
-            native = self.native()
-            with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
-                    patch.object(fixture, 'owned_debug_module', return_value=module):
-                with self.assertRaises(RuntimeError): self.invoke(native, mode='loader')
-            self.assertFalse(self.state['settled'])
-            native.kernel.TerminateProcess.assert_not_called()
-            traced.close.assert_called_once()
-
-    def test_debugger_handle_cleanup_failure_marks_context_unsafe(self):
-        module = Mock(); traced = module.OwnedTrace.return_value
-        traced.process, traced.wait.return_value = fixture.PTR(333), 0
-        traced.close.side_effect = RuntimeError('owned debug handle unknown')
+    def test_failed_kernel_exit_query_cannot_settle_control(self):
         native = self.native()
-        with patch.object(fixture, 'owned_debug_enabled', return_value=True), \
-                patch.object(fixture, 'owned_debug_module', return_value=module):
-            with self.assertRaisesRegex(RuntimeError, 'handle unknown'):
-                self.invoke(native, mode='loader', marker=b'entered\nbefore-user32-load\nuser32-loaded\ndone\n')
-        self.assertFalse(native.context_safe)
+        native.kernel.GetExitCodeProcess.side_effect = lambda *_: False
+        with self.assertRaisesRegex(RuntimeError, 'native-control exit'): self.invoke(native)
+        self.assertFalse(self.state['settled'])
         native.kernel.TerminateProcess.assert_not_called()
-
-    def test_sdk_abi_rejection_precedes_account_creation_at_real_entry(self):
-        module = Mock(); module.enabled.return_value = True
-        module.verify_abi.side_effect = RuntimeError('SDK mismatch')
-        with patch.object(fixture, 'host_guard'), patch.dict(fixture.os.environ, {
-                'NIBOS_CI_STANDARD_USER_APPROVED': 'true', 'NIBOS_CI_READ_SECURITY_APPROVED': 'true',
-                'NIBOS_CI_DESKTOP_ACCESS_APPROVED': 'true', 'NIBOS_CI_OWNED_LOADER_DEBUG_ENABLED': 'true'}, clear=True), \
-                patch.object(fixture, 'owned_debug_module', return_value=module), \
-                patch.object(fixture, 'host_build_preflight'), patch.object(fixture, 'host_station_preflight'), \
-                patch.object(fixture, 'Native') as native:
-            with self.assertRaisesRegex(RuntimeError, 'SDK mismatch'): fixture.probe()
-        native.assert_not_called()
 
     def test_loader_progress_is_bounded_fixed_labels_and_never_a_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -87,7 +86,7 @@ class NativeStartupControlTests(unittest.TestCase):
 
     def test_dynamic_load_success_does_not_claim_window_or_desktop_qualification(self):
         native = self.native()
-        marker = b'entered\nbefore-user32-load\nuser32-loaded\ndone\n'
+        marker = b'entered\nbefore-user32-load\nuser32-load-returned\nuser32-loaded\ndone\n'
         with patch.object(fixture, 'native_loader_observation', return_value={'state': 'observed', 'last_stage': 'done'}):
             result = self.invoke(native, marker=marker, mode='loader')
         self.assertTrue(result['user32_dynamic_load_completed'])
@@ -121,6 +120,7 @@ class NativeStartupControlTests(unittest.TestCase):
 
     def native(self, wait=0, identity=('owned-sid', False)):
         native = fixture.Native.__new__(fixture.Native)
+        native.context_safe = True
         native.kernel, native.adv = Mock(), Mock()
         native.token_identity = Mock(return_value=identity)
         native.observer_access = Mock(return_value={'new_user_read_execute_access_verified': True,
@@ -200,6 +200,7 @@ class NativeStartupControlTests(unittest.TestCase):
             self.grant.verify_child.assert_not_called()
             native.kernel.TerminateProcess.assert_called_once_with(101, 1)
             self.assertTrue(self.state['settled'])
+            self.assertFalse(native.context_safe)
 
     def test_partial_or_unexpected_marker_is_not_native_startup_evidence(self):
         for marker in [b'entered\n', b'entered\ndesktop\nknown-folder\ndoneX', b'']:
