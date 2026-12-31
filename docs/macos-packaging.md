@@ -157,3 +157,11 @@ a layout-specific terminal failure before native admission. This preserves the
 existing fixed absent targets, credential lifetime, protected namespace checks,
 terminal acknowledgement and cleanup. It adds no storage operation or release
 qualification; native results are pending.
+
+The first Intel run of that control failed its expected-error check: the 64 KiB
+expanded fixture hit the existing 8 MiB minimum before reaching the MBR check.
+That was a harness assumption, with no admitted card. The fixture now expands
+to exactly 8 MiB (1,356 compressed bytes); both sizes have been checked through
+the retained packaged inspector, which returns the short-image and missing-MBR
+errors respectively. The production size floor and parser are unchanged. The
+corrected native result remains pending.

@@ -24,10 +24,10 @@ class InstalledRustGuardTests(unittest.TestCase):
         self.assertLess(len(encoded), 16384)
         self.assertEqual(hashlib.sha256(encoded).hexdigest(), digest[1])
         decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
-        raw = decoder.decompress(encoded, max_length=65537)
+        raw = decoder.decompress(encoded, max_length=8*1024*1024 + 1)
         self.assertTrue(decoder.eof)
         self.assertEqual(decoder.unused_data, b'')
-        self.assertEqual(raw, bytes(65536))
+        self.assertEqual(raw, bytes(8*1024*1024))
         self.assertEqual(len(raw) % 512, 0)
         self.assertNotEqual(raw[510:512], b'\x55\xaa')
         with self.assertRaises(lzma.LZMAError):

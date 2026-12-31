@@ -105,7 +105,11 @@ def probe():
                 raise RuntimeError('owned authorizer changed before use')
             if {p.name for p in DOMAIN.iterdir()} != expected_domain:
                 raise RuntimeError('unexpected private staging entry before operation')
-            authorized_operation(APP / FILES[0], case, authorizer)
+            try:
+                authorized_operation(APP / FILES[0], case, authorizer)
+            except Exception as error:
+                # Case is from the fixed tuple above; never print credentials or wire data.
+                raise RuntimeError('owned Rust fixed case failed: ' + case) from error
             if {p.name for p in DOMAIN.iterdir()} != expected_domain:
                 raise RuntimeError('private staging entry remained after operation')
         command(DRIVER, '--installed-pair')
